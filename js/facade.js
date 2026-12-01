@@ -6,7 +6,7 @@ import * as THREE from 'three';
 // window types
 export const T = { PUNCHED: 0, RIBBON: 1, CURTAIN: 2, GIANT: 3, GRID: 4, DEEP: 6, GARAGE: 7, PIERS: 8, PLAIN: 9, ARCHED: 10, IRREG: 11, PAVILION: 12 };
 // wall materials
-export const MAT = { SMOOTH: 0, BRICK: 1, CONCRETE: 2, METAL: 3, STONE: 4, SIDING: 5, CLINKER: 6 };
+export const MAT = { SMOOTH: 0, BRICK: 1, CONCRETE: 2, METAL: 3, STONE: 4, SIDING: 5, CLINKER: 6, FLATSEAM: 7 };
 // ground floor treatments
 export const G = { SAME: 0, SHOP: 1, LOBBY: 2, ARCADE: 3, HOUSE: 4 };
 
@@ -60,11 +60,13 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
     float j = max(1.0 - smoothstep(0.0, 0.012 + fw.x / 3.0, pj.x), 1.0 - smoothstep(0.0, 0.03 + fw.y / 1.5, pj.y));
     wc *= 1.0 - j * 0.22;
     fH -= j * 0.012;
-  } else if (fmat == 3.0) { // metal panels
+  } else if (fmat == 3.0 || fmat == 7.0) { // metal panels and fine flat-seam stainless cladding
     vec2 pq = m / vec2(1.5, 0.9); vec2 pj = fract(pq);
     float j = max(1.0 - smoothstep(0.0, 0.02 + fw.x / 1.5, pj.x), 1.0 - smoothstep(0.0, 0.04 + fw.y / 0.9, pj.y));
-    wc = wall * (0.94 + 0.08 * fh(floor(pq) + seed)) * (1.0 - j * 0.3);
-    fRough = 0.32; fMetal = 0.55;
+    bool flatseam = fmat == 7.0;
+    wc = wall * (0.94 + 0.08 * fh(floor(pq) + seed)) * (1.0 - j * (flatseam ? 0.12 : 0.30));
+    fRough = flatseam ? 0.43 : 0.32;
+    fMetal = flatseam ? 0.45 : 0.55;
   } else if (fmat == 4.0) { // ashlar stone
     vec2 sq = m / vec2(1.25, 0.62); sq.x += mod(floor(sq.y), 2.0) * 0.5; vec2 sf = fract(sq);
     float j = max(1.0 - smoothstep(0.0, 0.02 + fw.x / 1.25, sf.x), 1.0 - smoothstep(0.0, 0.045 + fw.y / 0.62, sf.y));

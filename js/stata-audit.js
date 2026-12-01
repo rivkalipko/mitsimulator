@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { Acc, addBox, hash1 } from './world.js';
 import { FacadeAcc, T, MAT, G } from './facade.js';
 import { STATA_POINTS, STATA_SECTIONS, STATA_TRIANGLES, STATA_WALL_PLANES } from './stata-geometry.js';
-import { cutStataGarageWall, withinStataGaragePortal } from './central-campus-grades.js';
+import { cutStataGarageWall, keepDertouzosStageClear, withinStataGaragePortal } from './central-campus-grades.js';
+import { buildStataPassage, cutStataPassage, isDreyfoosCanopyFace, stataDreyfoosSections, withinStataPassage } from './stata-passage.js';
+import {
+  buildStataVassarFacades, fitStataTwinCollision, stataGiraffeFaces, stataTwinTriangles, stataVassarBrickFaces, stataVassarCurtainFaces,
+} from './stata-vassar-facades.js';
+import { buildStataGatesVassar, fitStataVassarCanopyCollision, stataVassarCanopyTriangles } from './stata-gates-vassar.js';
+import { buildStataEastFacades, stataEastBrickFaces, stataEastFoldFaces, stataEastReplacedTriangles } from './stata-east-facades.js';
+import { buildStataCampusCourt, cutStataComptonStairs, stataCourtRoofFinish, stataCourtWallFinish, withinStataComptonStairs } from './stata-campus-court.js';
 
 const REF = '32';
 const C = (hex) => new THREE.Color(hex);
@@ -10,8 +17,10 @@ const C = (hex) => new THREE.Color(hex);
 export function prepareStataBuilding(data) {
   const i = data.B.findIndex((b) => b.ref === REF);
   if (i < 0 || data.B[i].surveyedStata) return;
+  keepDertouzosStageClear(data);
   const original = data.B[i], next = data.B.filter((b) => b.ref !== REF && b.n !== 'Dertouzos Amphitheater');
-  next.splice(i, 0, ...STATA_SECTIONS.map(([base, top, ring, holes]) => ({
+  const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(STATA_SECTIONS)), ...stataDreyfoosSections];
+  next.splice(i, 0, ...sections.map(([base, top, ring, holes]) => ({
     n: original.n, ref: REF, p: ring, o: holes, m: base, h: top, k: 'university', part: 1, surveyedStata: true,
   })));
   data.B = next;
@@ -19,9 +28,14 @@ export function prepareStataBuilding(data) {
 
 const normal = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
 const edge = new THREE.Vector3();
+// The brick wings frame the metal Dreyfoos bays and the court opposite the underpass.
+const dreyfoosBrick = new Set([877, 879, 881, 883, 897, 899, 901, 903, 1219, 1221, 1223]);
 // Cambridge's survey models the amphitheater seats as a continuous inclined
 // surface. The measured, walkable treads replace these particular faces.
 const isAmphitheaterSlope = (id) => (id >= 44 && id <= 67) || (id >= 1286 && id <= 1291);
+const amphitheaterRetainingFaces = new Set([217, 232]);
+const isReplacedTriangle = id => isAmphitheaterSlope(id) || stataTwinTriangles.has(id) ||
+  stataVassarCanopyTriangles.has(id) || stataEastReplacedTriangles.has(id);
 const wallFront = new THREE.Vector3(), wallA = new THREE.Vector3(), wallB = new THREE.Vector3(), wallC = new THREE.Vector3();
 const wallEdge = new THREE.Vector3();
 
@@ -32,12 +46,26 @@ const common = {
 };
 const brick = { ...common, wall: C('#a8764e'), frame: C('#b8b5a4') };
 const steel = { ...common, mat: MAT.METAL, wall: C('#b9c4c7'), frame: C('#c4ccca'), winW: 0.45, winH: 0.48 };
+const giraffe = { ...steel, wall: C('#bdc7c6'), bayW: 2.9, winW: .53 };
+const eastFold = { ...steel, mat: MAT.FLATSEAM, wall: C('#ced2ce'), frame: C('#adb9b9'), bayW: 4.3, winW: .49 };
+const eastBrick = { ...brick, wall: C('#ac7b53'), frame: C('#c7c3ac'), bayW: 3.8, winW: .41 };
 const ochre = { ...common, mat: MAT.METAL, wall: C('#b99742'), frame: C('#9c977e'), winW: 0.43, winH: 0.48 };
 const glass = {
   ...common, mat: MAT.METAL, type: T.CURTAIN, wall: C('#9da9a9'), frame: C('#91a0a0'),
   winW: 1, winH: 1, bayW: 1.27, tint: 2, mcols: 1, mrows: 2,
 };
+const twinGlazing = { ...glass, wall: C('#677b7a'), frame: C('#9daaa7'), bayW: 1.46 };
 const dark = { ...common, mat: MAT.METAL, type: T.PLAIN, wall: C('#68777d') };
+const courtBrick = { ...brick, wall: C('#a97b58'), frame: C('#b7aea0'), bayW: 3.12, winW: .43 };
+const courtWalls = {
+  brick: courtBrick,
+  childcare: { ...courtBrick, windowFloor: 4.15 },
+  plain: { ...courtBrick, winW: 0, type: T.PLAIN },
+  glass: { ...twinGlazing, winW: 0, type:T.PLAIN, wall: C('#3d5050') },
+  silver: { ...giraffe, mat: MAT.FLATSEAM, wall: C('#b9bcb7'), frame: C('#b6b7af'), bayW: 3.3, winW: .43, windowProjection: .35 },
+  kiva: { ...ochre, mat: MAT.FLATSEAM, wall: C('#dfb52e'), winW: 0, type: T.PLAIN },
+};
+
 
 function wallMaterial(x, y, z, n) {
   const front = n.x < -0.22 && n.z < -0.56;
@@ -77,11 +105,13 @@ function windowBays(ids, n, surface, trim) {
   const d0 = n.dot(readPoint(wallA,ids[0],0));
   const angle = Math.atan2(-uz,ux);
   const frame = surface.frame, pane = C('#415862');
+  const isGlass = surface === glass || surface === twinGlazing;
   const bayCount = Math.max(1,Math.round((hi-lo)/surface.bayW));
   const pitch = (hi-lo)/bayCount;
   const halfWidth = Math.min(pitch*surface.winW*0.5,pitch*.5-0.14);
-  const halfHeight = surface === glass ? 1.42 : 0.79;
-  const boxWindow = surface === steel && Math.abs(n.y) > 0.13 && Math.abs(n.y) < 0.35 && hi-lo>3.4;
+  const halfHeight = surface === twinGlazing ? 1.10 : isGlass ? 1.42 : 0.79;
+  const boxWindow = surface.windowProjection || surface === giraffe || surface === eastFold ||
+    (surface === steel && Math.abs(n.y) > 0.13 && Math.abs(n.y) < 0.35 && hi-lo>3.4);
   if(halfWidth<.22)return;
   const atFace = (u, y, inset) => {
     const distance = (d0 - n.y * y) / flat;
@@ -99,25 +129,32 @@ function windowBays(ids, n, surface, trim) {
     }
   };
   const top = maximum(1);
-  const start = Math.max(surface===glass?2.18:1.82, Math.ceil((minimum(1)+halfHeight-1.82)/4)*4+1.82);
+  const firstFloor = Math.max(minimum(1), surface.windowFloor ?? -.25);
+  const start = surface === twinGlazing ? firstFloor + 1.34 :
+    Math.max(isGlass ? 2.18 : 1.82, Math.ceil((firstFloor+halfHeight-1.82)/4)*4+1.82);
+  const step = surface === twinGlazing ? 2.62 : 4;
   for(let k=0;k<bayCount;k++) {
     const u=lo+(k+.5)*pitch;
-    for(let y=start; y+halfHeight+.10<top; y+=4) {
+    for(let y=start; y+halfHeight+.10<top; y+=step) {
       const w = halfWidth + 0.10, h = halfHeight + 0.10;
       const samples = [[-w,-h],[-w,h],[w,-h],[w,h],[0,-h],[0,h],[-w,0],[w,0],[0,0]];
-      if (!samples.every(([x,z])=>inside(u+x,y+z) && !withinStataGaragePortal(...atFace(u+x,y+z,0)))) continue;
+      if (!samples.every(([x,z])=> {
+        const p = atFace(u+x,y+z,0);
+        return inside(u+x,y+z) && !withinStataGaragePortal(...p) && !withinStataPassage(...p) && !withinStataComptonStairs(...p);
+      })) continue;
       if(boxWindow && y >= 4.8){
         const [x,,z]=atFace(u,y,0);
         // Carry the frame back to the inclined wall across the full height of the bay.
-        addBox(trim, x-ax*.05, y, z-az*.05, 2*halfWidth, 2*halfHeight, .64, angle, frame);
-        addBox(trim, x+ax*.286, y, z+az*.286, 2*halfWidth-.12, 2*halfHeight-.12, .028, angle, pane);
-        addBox(trim, x+ax*.305, y, z+az*.305, .043, 2*halfHeight-.11, .033, angle, frame);
+        const projection = surface.windowProjection ?? (surface === giraffe ? .49 : surface === eastFold ? .38 + .14 * hash1(k + y) : .27);
+        addBox(trim, x+ax*(projection-.38)/2, y, z+az*(projection-.38)/2, 2*halfWidth, 2*halfHeight, projection+.38, angle, frame);
+        addBox(trim, x+ax*(projection+.016), y, z+az*(projection+.016), 2*halfWidth-.12, 2*halfHeight-.12, .028, angle, pane);
+        addBox(trim, x+ax*(projection+.035), y, z+az*(projection+.035), .043, 2*halfHeight-.11, .033, angle, frame);
       } else {
         rectangle(u-halfWidth,u+halfWidth,y-halfHeight,y+halfHeight,.017,frame);
         frameReturns(u-halfWidth,u+halfWidth,y-halfHeight,y+halfHeight);
         rectangle(u-halfWidth+.056,u+halfWidth-.056,y-halfHeight+.053,y+halfHeight-.053,.024,pane);
         if(surface.mcols>1)rectangle(u-.026,u+.026,y-halfHeight+.052,y+halfHeight-.052,.035,frame);
-        if(surface===glass)rectangle(u-halfWidth,u+halfWidth,y-.023,y+.023,.035,frame);
+        if(isGlass)rectangle(u-halfWidth,u+halfWidth,y-.023,y+.023,.035,frame);
       }
     }
   }
@@ -130,19 +167,23 @@ export function buildStataBuilding(world) {
   const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc();
   const silverRoof = C('#a8abad'), paleRoof = C('#bfc1bb'), concrete = C('#8e8b7e'), soffit = C('#777976');
   const skins = [];
-  for (const [triangles,[x,y,z]] of STATA_WALL_PLANES) {
-    const ids = triangles.filter(id => !isAmphitheaterSlope(id));
+  for (const [plane, [triangles, [x, y, z]]] of STATA_WALL_PLANES.entries()) {
+    const ids = triangles.filter(id => !isReplacedTriangle(id));
     if (!ids.length) continue;
     readPoint(wallA,ids[0],0); readPoint(wallB,ids[0],1); readPoint(wallC,ids[0],2);
     wallFront.subVectors(wallB,wallA).cross(wallEdge.subVectors(wallC,wallA)).normalize();
-    const surface = wallMaterial(x, y, z, wallFront);
+    const surface = courtWalls[stataCourtWallFinish(plane)] ?? (
+      stataGiraffeFaces.has(plane) ? giraffe : stataVassarCurtainFaces.has(plane) ? twinGlazing :
+        stataEastFoldFaces.has(plane) ? eastFold : stataEastBrickFaces.has(plane) ? eastBrick :
+        stataVassarBrickFaces.has(plane) || dreyfoosBrick.has(ids[0]) ? brick : wallMaterial(x, y, z, wallFront)
+    );
     const seed = 8.4 * hash1(Math.floor(x / 14) + Math.floor(z / 14) * 71);
-    if(y>0.55) windowBays(ids,wallFront,surface,trim);
+    if (y > .55 && !isDreyfoosCanopyFace(ids[0]) && !amphitheaterRetainingFaces.has(plane)) windowBays(ids,wallFront,surface,trim);
     const s = { ...surface, seed, type:T.PLAIN };
     for (const id of ids) skins[id] = s;
   }
   for (let i = 0; i < STATA_TRIANGLES.length; i += 3) {
-    if (isAmphitheaterSlope(i / 3)) continue;
+    if (isReplacedTriangle(i / 3)) continue;
     a.fromArray(STATA_POINTS, STATA_TRIANGLES[i] * 3);
     b.fromArray(STATA_POINTS, STATA_TRIANGLES[i + 1] * 3);
     c.fromArray(STATA_POINTS, STATA_TRIANGLES[i + 2] * 3);
@@ -150,11 +191,12 @@ export function buildStataBuilding(world) {
     normal.subVectors(b, a).cross(edge.subVectors(c, a));
     if (normal.lengthSq() < 0.000025) continue;
     normal.normalize();
-    const clipped = cutStataGarageWall([a, b, c]);
+    const clipped = cutStataGarageWall([a, b, c]).flatMap(points => cutStataPassage(points, i / 3)).flatMap(cutStataComptonStairs);
     const facePoints = clipped.flatMap(points => points.slice(1, -1).flatMap((point,k) => [points[0], point, points[k+2]]));
     const y = (a.y + b.y + c.y) / 3;
     if (Math.abs(normal.y) > 0.73) {
-      const roof = y < 4.5 ? concrete : y < 17 ? paleRoof : silverRoof;
+      const finish = stataCourtRoofFinish(i / 3, y, (a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3);
+      const roof = finish ?? (y < 4.5 ? concrete : y < 17 ? paleRoof : silverRoof);
       const color = normal.y > 0 ? roof : soffit;
       for (const p of facePoints) terrain.v(p.x, p.y, p.z, normal.x, normal.y, normal.z, color);
       continue;
@@ -177,6 +219,11 @@ export function buildStataBuilding(world) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
+  buildStataVassarFacades(world, group);
+  buildStataEastFacades(group);
+  buildStataGatesVassar(world, group);
+  buildStataCampusCourt(world, group);
   world.group.add(group);
+  buildStataPassage(world);
   return group;
 }

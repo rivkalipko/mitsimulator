@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addWalls, offsetRing } from './world.js';
 import { exposedFaces, campusBrickMaterial } from './west-campus-buildings.js';
 import { buildMitNanoExterior, prepareMitNanoExterior } from './mit-nano-exterior.js';
+import { drawFairchildVestibule, fairchildLanding, fairchildVestibuleCenter, prepareFairchildEntrance } from './fairchild-entrance.js';
 
 export const CENTRAL_FACADE_DETAILS_REFS = ['7A', '9', '11', '12', '13', '16', '18', '24', '26', '31', '33', '34', '35'];
 
@@ -157,7 +158,47 @@ function piecesFor(ref, source, f) {
   return masonry[ref] ?? blank;
 }
 
+function fairchildEntranceFace(parts, f) {
+  const {lo, hi, low, high} = f;
+  const sill = Math.max(low, fairchildLanding), roof = high - 0.22;
+  const frame = C('#404c49'), brace = C('#7c988c');
+  const [x, z] = fairchildVestibuleCenter;
+  const door = (x - f.x) * f.tx + (z - f.z) * f.tz;
+  const nearDoor = Math.abs((x - f.x) * f.nx + (z - f.z) * f.nz) < 1.11;
+  const openingY = sill + 2.51;
+  front(parts.trim, f, lo, hi, low, sill + 0.12, 0.016, frame);
+  front(parts.trim, f, lo, hi, roof, high, 0.016, frame);
+  const bays = Math.max(1, Math.round((hi - lo) / 1.3));
+  const rows = Math.max(1, Math.round((roof - sill) / 2.6));
+  for (let j = 0; j < rows; j++) {
+    const base = sill + (roof - sill) * j / rows;
+    const top = sill + (roof - sill) * (j + 1) / rows;
+    for (let i = 0; i < bays; i++) {
+      const a = lo + (hi - lo) * i / bays, b = lo + (hi - lo) * (i + 1) / bays;
+      const color = C('#52716e').lerp(C('#a1b2a3'), 0.16 * (1 + Math.sin(i * 2 + j * 4.5 + f.x)));
+      if (nearDoor && base < openingY && b > door - 0.84 && a < door + 0.84) {
+        front(parts.glass, f, a, Math.min(b, door - 0.84), base, Math.min(top, openingY), -0.045, color);
+        front(parts.glass, f, Math.max(a, door + 0.84), b, base, Math.min(top, openingY), -0.045, color);
+        front(parts.glass, f, a, b, openingY, top, -0.045, color);
+      } else {
+        front(parts.glass, f, a, b, base, top, -0.045, color);
+        const y0 = i % 2 ? top - 0.05 : base + 0.09, y1 = i % 2 ? base + 0.09 : top - 0.05;
+        connect(parts.trim, fp(f, a, y0 - 0.055, -0.01), fp(f, b, y1 - 0.055, -0.01),
+          fp(f, b, y1 + 0.055, -0.01), fp(f, a, y0 + 0.055, -0.01), brace);
+      }
+      const postBase = nearDoor && Math.abs(a - door) < 0.84 ? Math.max(base, openingY) : base;
+      front(parts.trim, f, a, a + 0.065, postBase, top, 0.012, frame);
+    }
+    front(parts.trim, f, lo, hi, top - 0.042, top + 0.042, 0.020, frame);
+  }
+  front(parts.trim, f, hi - 0.060, hi, nearDoor && Math.abs(hi - door) < 0.84 ? openingY : sill, roof, 0.018, frame);
+}
+
 function facadeFace(world, parts, ref, source, f) {
+  if (ref === '34' && source.mat === 'glass' && source.h < 14 && f.L > 1.9 && f.nz < -0.48 && f.high - f.low > 8) {
+    fairchildEntranceFace(parts, f);
+    return;
+  }
   const s = piecesFor(ref,source,f);
   const wall = s.brick ? parts.brick : parts.masonry;
   const tint = C(s.wall), { lo,hi,low,high,L } = f;
@@ -301,6 +342,7 @@ function mesh(root, acc, name, material) {
 export function prepareCentralFacadeDetails(data) {
   for (const b of data.B) if (!b.ref && b.n?.startsWith('7A ')) b.ref = '7A';
   prepareMitNanoExterior(data);
+  prepareFairchildEntrance(data);
   const sloan = data.B.find((b) => b.ref === '35');
   if (sloan && !sloan.sloanSection) {
     data.B = data.B.filter((b) => b.ref !== '35');
@@ -346,6 +388,7 @@ export function buildCentralFacadeDetails(world) {
       }
     }
     specialDetails(world,ref,parts,acc);
+    if (ref === '34') drawFairchildVestibule(world, building, acc.trim);
     for (const [key,list] of Object.entries(acc)) mesh(building,list,ref + ' ' + key,materials[key]);
   }
   return root;

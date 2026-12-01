@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { Acc, addBox } from './world.js';
+import { Acc, addBox, addFlatPoly } from './world.js';
 import { centralCampusLawnFacets } from './central-campus-grade-survey.js';
 import { registerHaydenNorthApproach } from './hayden-north-approach.js';
+import { registerStataPassage } from './stata-passage.js';
+import { registerStataCampusCourt } from './stata-campus-court.js';
 
 // The Vassar crossing and exposed ramp track the City of Cambridge basemap and
 // 2021 USGS ground returns. Beyond the survey's sightline, the model ends at a service bay.
@@ -131,6 +133,7 @@ export function buildStataGarage(world) {
     data.add(mesh);
   }
   world.group.add(data);
+  buildAmphitheaterTerraces(world);
   buildAmphitheaterRails(world);
   return data;
 }
@@ -152,28 +155,82 @@ function curvedSector(r0, r1, start, end, count = 46) {
   return [...indices.flatMap(i => boundary(r1, i)), ...indices.reverse().flatMap(i => boundary(r0, i))];
 }
 
-function dertouzos(site) {
-  const left = r => radialStairs.map(a => a - Math.asin(0.83 / r));
-  const right = r => radialStairs.map(a => a + Math.asin(0.83 / r));
-  const runs = [[arcStart, r => left(r)[0], 18], [r => right(r)[0], r => left(r)[1], 24], [r => right(r)[1], arcEnd, 13]];
-  const at = i => THREE.MathUtils.lerp(inner, outer, i / rows);
-  const level = i => THREE.MathUtils.lerp(amphFloor, terrace, i / rows);
-  for (let i = 0; i < rows; i++) for (const [start, end, samples] of runs) {
-    site.add(curvedSector(at(i), at(i + 1), start, end, samples), level(i + 1), 'granite');
+const radialBoundary = (r, k, side) => radialStairs[k] + side * Math.asin(.83 / r);
+const rowRadius = i => THREE.MathUtils.lerp(inner, outer, i / rows);
+const rowHeight = i => THREE.MathUtils.lerp(amphFloor, terrace, i / rows);
+const seatRuns = [
+  [arcStart, r => radialBoundary(r, 0, -1), 18],
+  [r => radialBoundary(r, 0, 1), r => radialBoundary(r, 1, -1), 24],
+  [r => radialBoundary(r, 1, 1), arcEnd, 13],
+];
+
+function dertouzosTiers(visit) {
+  for (let i = 0; i < rows; i++) for (const [start, end, count] of seatRuns) {
+    visit(curvedSector(rowRadius(i), rowRadius(i + 1), start, end, count), rowHeight(i), rowHeight(i + 1), true);
   }
   for (let i = 0; i < rows * 3; i++) for (let k = 0; k < radialStairs.length; k++) {
-    const treads = curvedSector(at(i / 3), at((i + 1) / 3), r => left(r)[k], r => right(r)[k], 8);
-    site.add(treads, level((i + 1) / 3), 'granite');
+    const start = r => radialBoundary(r, k, -1), end = r => radialBoundary(r, k, 1);
+    visit(curvedSector(rowRadius(i / 3), rowRadius((i + 1) / 3), start, end, 8),
+      rowHeight(i / 3), rowHeight((i + 1) / 3), false);
   }
-  const stage = Array.from({ length: 31 }, (_, i) => {
-    const a = THREE.MathUtils.lerp(arcStart(inner), arcEnd(inner), i / 30);
-    return [amphX + inner * Math.cos(a), amphZ + inner * Math.sin(a)];
-  });
-  const apron = [...stage.flat(), 190.65, -211.18, 190.05, -203.05];
-  site.add(apron, amphFloor, 'granite');
+}
+
+const amphStage = Array.from({ length: 31 }, (_, i) => {
+  const angle = THREE.MathUtils.lerp(arcStart(inner), arcEnd(inner), i / 30);
+  return [amphX + inner * Math.cos(angle), amphZ + inner * Math.sin(angle)];
+}).flat().concat([190.65,-211.18,190.05,-203.05]);
+
+export function keepDertouzosStageClear(data) {
+  (data.lampKeepouts ??= []).push(amphStage);
+}
+
+function dertouzos(site) {
+  dertouzosTiers((ring, _, height) => site.add(ring, height, 'deck'));
+  site.add(amphStage, amphFloor, 'granite');
   site.add([190.65,-211.18, 194.1,-210.86, 193.6,-202.90, 190.05,-203.05],
     x => THREE.MathUtils.lerp(amphFloor, .057, THREE.MathUtils.clamp((x - 190.45) / 3.35, 0, 1)), 'granite');
   site.areas.push({ n: 'Dertouzos Amphitheater', p: curvedSector(inner,outer,arcStart,arcEnd) });
+}
+
+function buildAmphitheaterTerraces(world) {
+  const concrete = new Acc(true, world.groundTex.concrete.size), brick = new Acc(true, world.groundTex.pavers.size);
+  const tread = new THREE.Color('#dcd1be'), stair = new THREE.Color('#aaa79c');
+  const brickTint = new THREE.Color('#fff4dc').multiplyScalar(1.22);
+  dertouzosTiers((ring, low, high, seat) => {
+    addFlatPoly(concrete, ring, null, high, seat ? tread : stair);
+    // The inner arc alone fronts the previous tread. The rear edge faces the
+    // next tier and has no visible retaining wall beneath the lower tiers.
+    const start = ring.length / 2;
+    for (let i = start; i + 3 < ring.length; i += 2) {
+      const x0 = ring[i], z0 = ring[i + 1], x1 = ring[i + 2], z1 = ring[i + 3];
+      if (!seat) {
+        concrete.quad([x0,low,z0],[x0,high,z0],[x1,high,z1],[x1,low,z1],stair);
+        continue;
+      }
+      const cap = high - .078;
+      concrete.quad([x0,cap,z0],[x0,high,z0],[x1,high,z1],[x1,cap,z1],tread);
+      const dx = x1 - x0, dz = z1 - z0, length = Math.hypot(dx, dz);
+      const uv = (x, z) => {
+        const angle = (Math.atan2(z - amphZ, x - amphX) + Math.PI * 2) % (Math.PI * 2);
+        return angle * Math.hypot(x - amphX, z - amphZ) / brick.uvs;
+      };
+      const u0 = uv(x0,z0), u1 = uv(x1,z1);
+      for (const [x,y,z,u] of [[x0,low,z0,u0],[x0,cap,z0,u0],[x1,cap,z1,u1],
+        [x0,low,z0,u0],[x1,cap,z1,u1],[x1,low,z1,u1]]) {
+        brick.v(x,y,z,dz/length,0,-dx/length,brickTint,u,y/brick.uvs);
+      }
+    }
+  });
+  for (const [acc, textures, name] of [
+    [concrete, world.groundTex.concrete, 'Dertouzos cast stone seats and stair treads'],
+    [brick, world.groundTex.pavers, 'Dertouzos brick risers'],
+  ]) {
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, map: textures.map, roughness: .88 });
+    const mesh = new THREE.Mesh(acc.geometry(), material);
+    mesh.receiveShadow = mesh.castShadow = true;
+    mesh.name = name;
+    world.group.add(mesh);
+  }
 }
 
 function buildAmphitheaterRails(world) {
@@ -216,8 +273,8 @@ function comptonCourt(site) {
   // The two upper flights adjoin a separate lower accessible approach visible in the municipal plan.
   const first = [114.79,-149.53], landing = [125.42,-154.29], turn = [126.27,-157.06], deck = [124.91,-176.03];
   const lowerFlight = ribbon(first,landing,3.44), upperFlight = ribbon(turn,deck,3.52);
-  site.steps(lowerFlight,first,landing,.31,2.54,12);
-  site.steps(upperFlight,turn,deck,2.54,5.88,18);
+  site.steps(lowerFlight,first,landing,.31,2.54,12,'plaza');
+  site.steps(upperFlight,turn,deck,2.54,5.88,18,'plaza');
   const landingCenter = [(landing[0]+turn[0])/2,(landing[1]+turn[1])/2];
   const facing = ([x,z]) => Math.atan2(z-landingCenter[1],x-landingCenter[0]);
   const joining = [lowerFlight.slice(4,6),lowerFlight.slice(6,8),upperFlight.slice(0,2),upperFlight.slice(2,4)];
@@ -330,6 +387,8 @@ function surveyedLawns(site) {
 export function registerCentralCampusGrades(site) {
   dertouzos(site);
   comptonCourt(site);
+  registerStataPassage(site);
+  registerStataCampusCourt(site);
   haydenApproach(site);
   registerHaydenNorthApproach(site);
   surveyedLawns(site);

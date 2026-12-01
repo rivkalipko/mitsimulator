@@ -15,6 +15,7 @@ import { buildKresgeOval, kresgeOvalHeight, kresgeOvalMatches, STRATTON_SCULPTUR
 import { fixtureLanes } from './fixture-clearance.js';
 import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-courtyard.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
+import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
 
 export const WATER_Y = -1.3;
 export const STEP = 0.55;
@@ -369,6 +370,7 @@ export class World {
     this.terrainCuts = opts.terrainCuts ?? [];
     this.rails = new Map();
     prepareNextCourtyard(data);
+    this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
     if (this.site) this.data.A.push(...this.site.areas);
     if (this.site?.trees) this.data.T.push(...this.site.trees);
     this.group = new THREE.Group(); scene.add(this.group);
@@ -917,6 +919,7 @@ export class World {
     };
     const yellow = C('#d9b13b'), white = C('#e9e8e2');
     for (const r of d.R) {
+      if (r.vassarCycleTrack) continue;
       const onBridge = r.b && r.n === 'Massachusetts Avenue';
       if (['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k)) {
         const y = onBridge ? 0.14 : 0.06;
@@ -932,11 +935,14 @@ export class World {
       if (major && r.w >= 9) {
         addRibbon(marks, r.p, 0.13, y + 0.012, yellow, 0.14); addRibbon(marks, r.p, 0.13, y + 0.012, yellow, -0.14);
         if (r.w >= 12) for (const s of [r.w / 4, -r.w / 4]) for (const dsh of dashes(r.p, 3, 6)) addRibbon(marks, dsh, 0.13, y + 0.012, white, s);
-        for (const s of [r.w / 2 - 0.35, -(r.w / 2 - 0.35)]) addRibbon(marks, r.p, 0.12, y + 0.012, white, s);
+        if (!this.vassarCycleTracks || !vassarCycleTrackRoad(r)) {
+          for (const s of [r.w / 2 - 0.35, -(r.w / 2 - 0.35)]) addRibbon(marks, r.p, 0.12, y + 0.012, white, s);
+        }
       } else if (['residential', 'unclassified'].includes(r.k) && r.w >= 7) {
         for (const dsh of dashes(r.p, 2.5, 5)) addRibbon(marks, dsh, 0.1, y + 0.012, C('#d8d4c8'));
       }
     }
+    if (this.vassarCycleTracks) drawVassarCycleTracks(this, roads, white);
     const roadMat = new THREE.MeshStandardMaterial({ map: GT.asphalt.map, normalMap: GT.asphalt.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 });
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -8 });
@@ -1243,7 +1249,7 @@ export class World {
     g.lineJoin = 'round'; g.lineCap = 'round';
     for (const r of this.data.R) {
       const foot = ['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k);
-      g.strokeStyle = foot ? '#f1ede6' : '#fdfcfa'; g.lineWidth = foot ? 1.6 : r.w;
+      g.strokeStyle = r.vassarCycleTrack ? '#b6b6ad' : foot ? '#f1ede6' : '#fdfcfa'; g.lineWidth = foot ? 1.6 : r.w;
       g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke();
     }
     if (this.bridge) { const b = this.bridge; g.strokeStyle = '#fdfcfa'; g.lineWidth = 21; g.beginPath(); g.moveTo(b.ax, b.az); g.lineTo(b.bx, b.bz); g.stroke(); }

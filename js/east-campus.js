@@ -9,6 +9,7 @@ import { addMediaCampusGrades, addMemorialParkingGrades, addSloanNorthGarden, dr
 import { drawHaydenWestRails, registerCentralCampusGrades } from './central-campus-grades.js';
 import { drawHaydenNorthFixtures } from './hayden-north-approach.js';
 import { addKendallOpenSpace, buildKendallOpenSpace } from './kendall-open-space.js';
+import { drawFairchildEntranceFixtures, registerFairchildEntrance } from './fairchild-entrance.js';
 
 const STONE = '#e9ddc9';
 const clamp = THREE.MathUtils.clamp;
@@ -355,6 +356,7 @@ export class EastCampus {
     addSloanNorthGarden(this);
     addKendallOpenSpace(this);
     registerCentralCampusGrades(this);
+    registerFairchildEntrance(this);
   }
 
   add(ring, height, kind, holes) {
@@ -463,11 +465,13 @@ export class EastCampus {
     const mulch = new Acc(true, world.groundTex.roof.size), granite = new Acc(true, 2.05), checker = new Acc(true, 2.22);
     const planting = new Acc();
     const surfaceColors = { lot: color('#eeeee9').multiplyScalar(1.66), plaza: color(STONE),
-      garden: color('#b5bb8a'), mulch: color('#817054'), granite: color('#c3c1b8'), checker: color('#ffffff') };
+      garden: color('#b5bb8a'), mulch: color('#817054'), granite: color('#c3c1b8'), checker: color('#ffffff'),
+      cycleway: color('#d4d1cb').multiplyScalar(1.35), cycleEdge: color('#b9b5a9') };
     const wall = color('#c8bb9f');
     const ground = (x, z) => this.heightAt(x, z);
     const asphaltWall = color('#a49d8e');
-    for (const s of this.surfaces) if (s.kind !== 'deck') s.draw({ lot: asphalt, plaza: paving, garden: grass, mulch, granite, checker }[s.kind],
+    for (const s of this.surfaces) if (s.kind !== 'deck') s.draw({ lot: asphalt, plaza: paving, garden: grass, mulch, granite, checker,
+      cycleway: asphalt, cycleEdge: paving }[s.kind],
       s.kind === 'granite' ? stairWalls : walls,
       surfaceColors[s.kind], s.kind === 'lot' ? asphaltWall : s.kind === 'granite' ? color('#99988e') : wall, ground);
     const others = new Acc(true, world.groundTex.asphalt.size), otherPaint = new Acc();
@@ -569,6 +573,7 @@ export class EastCampus {
     drawHaydenWestRails(world, group);
     drawHaydenNorthFixtures(world, group);
     buildKendallOpenSpace(group);
+    drawFairchildEntranceFixtures(world, group);
     world.group.add(group);
     const parking = new THREE.Group(); parking.name = 'Orthophoto surface parking';
     for (const [acc, map, bias] of [[others, world.groundTex.asphalt.map, -8], [otherPaint, null, -11],
@@ -589,7 +594,8 @@ export class EastCampus {
   }
 
   drawMap(context) {
-    const fills = { lot: '#b8b8b1', plaza: '#d7c4a7', garden: '#a9c28e', mulch: '#b5aa85', granite: '#c5c0b8', checker: '#b9aea0', deck: '#a58d73' };
+    const fills = { lot: '#b8b8b1', plaza: '#d7c4a7', garden: '#a9c28e', mulch: '#b5aa85', granite: '#c5c0b8', checker: '#b9aea0', deck: '#a58d73',
+      cycleway: '#b6b6ad', cycleEdge: '#cfc9be' };
     const path = (ring) => {
       context.moveTo(ring[0], ring[1]);
       for (let i = 2; i < ring.length; i += 2) context.lineTo(ring[i], ring[i + 1]);
