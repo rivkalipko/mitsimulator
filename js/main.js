@@ -1,0 +1,1562 @@
+import { setClouds } from './cloudshadow.js';
+import * as THREE from 'three';
+import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
+import { Sky, cambridgeNow, seasonFor, weatherFor, tempAt, sunPosition } from './sky.js';
+import { leafSun } from './nature.js';
+import { Birds, Squirrels } from './ambient.js';
+import { buildPerson, disposePerson, animatePerson, buildBeaver, buildBike, Cyclists, Crowd, Geese, LINES, TIM_LINES, turn, LOOK_OPTIONS, buildHackProp } from './actors.js';
+import { Renderer } from './render.js';
+import { Trees, GrassField, windTime } from './nature.js';
+import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
+import { Traffic, Boats } from './traffic.js';
+import { buildStreet } from './street.js';
+import { Corridor, CORRIDOR_LEN } from './corridor.js';
+import { Sound } from './audio.js';
+import { buildSkyline } from './skyline.js';
+import { buildFiller } from './filler.js';
+import { Rats } from './collectibles.js';
+import { EastCampus } from './east-campus.js';
+import { buildSiteFences } from './site-fences.js';
+import { buildNorthCampusBuildings, prepareNorthCampusBuildings } from './north-campus-buildings.js';
+import { buildWestCampusBuildings, WEST_CAMPUS_REFS } from './west-campus-buildings.js';
+import { buildLindeMusic, prepareLindeMusic } from './linde-music.js';
+import { buildComputingBuilding, prepareComputingBuilding } from './computing-building.js';
+import { buildVassarBuildingSite } from './vassar-building-site.js';
+import { buildNewHouse, prepareNewHouse } from './new-house.js';
+import { prepareCampusAuditGeometry } from './campus-audit-geometry.js';
+import { WEST_BUILDING_AUDIT_REFS, buildWestBuildingAudit, prepareWestBuildingAudit } from './west-building-audit.js';
+import { CENTRAL_AUDIT_REFS, buildCentralCampusAudit, prepareCentralCampusAudit } from './central-campus-audit.js';
+import { EAST_BUILDING_AUDIT_REFS, buildEastBuildingAudit, prepareEastBuildingAudit } from './east-building-audit.js';
+import { kendallTransitCuts } from './kendall-transit.js';
+import { NORTH_BUILDING_AUDIT_REFS, buildNorthBuildingAudit, prepareNorthBuildingAudit } from './north-building-audit.js';
+import { CENTRAL_FACADE_DETAILS_REFS, buildCentralFacadeDetails, prepareCentralFacadeDetails } from './central-facade-details.js';
+import { buildStataBuilding, prepareStataBuilding } from './stata-audit.js';
+import { COGENERATION_AUDIT_REFS, buildCogenerationAudit } from './cogeneration-audit.js';
+import { CAMPUS_RIVER_DETAILS_REFS, buildCampusRiverDetails, prepareCampusRiverDetails } from './campus-river-details.js';
+import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.js';
+import { buildCampusBenches } from './campus-benches.js';
+const sfx = new Sound();
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const TAU = Math.PI * 2;
+
+// ------------------------------------------------------------------ persistence (best effort)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('mitsim:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('mitsim:' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+};
+const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
+const settings = Object.assign({ quality: 'high', time: 'live', snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
+const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
+const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
+const saveSettings = () => store.set('settings', settings);
+const saveProgress = () => store.set('progress', progress);
+
+// ------------------------------------------------------------------ renderer
+const canvas = $('gl');
+let R3;
+try {
+  R3 = new Renderer(canvas);
+} catch (e) {
+  $('loadText').textContent = 'This game needs WebGL, which is turned off or unavailable in this browser.';
+  throw e;
+}
+const renderer = R3.r;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
+camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
+
+let world, sky, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, grass, landmarks, traffic, cyclists, boats, street, rats, geese, birds, squirrels;
+let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit;
+let state = 'loading';
+let inside = false, corridor = null, exits = {};
+const env = () => (inside ? corridor : world);
+let time = 0;
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  R3.resize(); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const mm = $('minimap'); const r = mm.getBoundingClientRect(); const dpr = Math.min(2, devicePixelRatio || 1);
+  mm.width = Math.max(1, r.width * dpr | 0); mm.height = Math.max(1, r.height * dpr | 0);
+  if (!$('mapView').hidden) { resizeBigMap(); drawBigMap(); }
+}
+addEventListener('resize', resize);
+function applyQuality() {
+  const q = settings.quality;
+  R3.setup(scene, camera, q);
+  if (inside && corridor) R3.setScene(corridor.scene);
+  sky?.setShadows(q === 'high' ? 4096 : q === 'medium' ? 2048 : 0, q === 'high' ? 180 : 100);
+  world?.setWaterQuality(q);
+  if (grass) grass.mesh.visible = q === 'high';
+  resize();
+}
+
+// ------------------------------------------------------------------ player state
+let nightLevel = 0; const _v3a = new THREE.Vector3(), _c3a = new THREE.Color();
+const player = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, heading: Math.PI, onGround: true, climbing: false, swimming: false, gliding: false, riding: false, jumps: 0, wall: null, wallT: -1, speed: 0, airT: 0, climbStartY: 0 };
+const cam = { yaw: 0, pitch: 0.3, dist: 6.5, cur: 6.5, fp: false, lastLook: -10, presets: [6.5, 11, 3.6] };
+let spawn = { x: 0, z: 0, heading: Math.PI }, killian = { x: 0, z: 0 }, axis = { x: 0.218, z: 0.976 };
+let waypoint = null;
+
+// ------------------------------------------------------------------ boot
+function setLoad(f, text) { $('loadFill').style.width = (f * 100).toFixed(0) + '%'; if (text) $('loadText').textContent = text; }
+
+async function boot(hot) {
+  setLoad(0.05, 'Fetching the campus map');
+  let data;
+  try {
+    const res = await fetch('campus.json');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = +res.headers.get('content-length') || 0;
+    if (res.body && total) {
+      const reader = res.body.getReader(); const chunks = []; let got = 0;
+      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; setLoad(0.05 + 0.4 * got / total); }
+      const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+      data = JSON.parse(new TextDecoder().decode(buf));
+    } else data = await res.json();
+  } catch (e) {
+    $('loadText').textContent = 'Could not load the campus map (' + e.message + '). Reload the page to try again.';
+    return;
+  }
+  now = cambridgeNow(); weather = weatherFor(now);
+  gameMinutes = startMinutes();
+  const season = settings.season && settings.season !== 'auto' ? settings.season : seasonFor(now.m);
+  prepareCampusAuditGeometry(data);
+  prepareWestBuildingAudit(data);
+  prepareCentralCampusAudit(data);
+  prepareEastBuildingAudit(data);
+  prepareNorthBuildingAudit(data);
+  prepareNorthCampusBuildings(data);
+  prepareLindeMusic(data);
+  prepareComputingBuilding(data);
+  prepareNewHouse(data);
+  prepareCentralFacadeDetails(data);
+  prepareStataBuilding(data);
+  prepareCampusRiverDetails(data);
+  world = new World(data, scene, { season, quality: settings.quality,
+    hideRefs: [
+      ...LANDMARK_REFS, ...WEST_CAMPUS_REFS, ...WEST_BUILDING_AUDIT_REFS, ...CENTRAL_AUDIT_REFS,
+      ...EAST_BUILDING_AUDIT_REFS, ...NORTH_BUILDING_AUDIT_REFS, ...CENTRAL_FACADE_DETAILS_REFS, ...COGENERATION_AUDIT_REFS,
+      ...CAMPUS_RIVER_DETAILS_REFS,
+      'N4', '32', '45', '46', 'W18', 'W70',
+    ], site: new EastCampus(), terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts] });
+  await world.build(setLoad);
+  setLoad(0.9, 'Planting trees');
+  await new Promise((r) => requestAnimationFrame(r));
+  trees = new Trees(scene, world, season, settings.quality);
+  grass = new GrassField(scene, world, season);
+  try { await Promise.race([document.fonts.load('600 64px Cinzel'), new Promise((r) => setTimeout(r, 2500))]); } catch { /* fallback serif */ }
+  landmarks = buildLandmarks(scene, world);
+  buildNorthCampusBuildings(world);
+  computingBuilding = buildComputingBuilding(world);
+  buildVassarBuildingSite(world);
+  buildNewHouse(world);
+  buildWestBuildingAudit(world);
+  buildCentralCampusAudit(world);
+  buildCentralFacadeDetails(world);
+  buildStataBuilding(world);
+  buildStataGarage(world);
+  buildCogenerationAudit(world);
+  buildCampusRiverDetails(world);
+  eastBuildingAudit = buildEastBuildingAudit(world);
+  buildNorthBuildingAudit(world);
+  westBuildings = buildWestCampusBuildings(scene, world);
+  lindeMusic = buildLindeMusic(world);
+  world.fences = buildSiteFences(scene, world);
+  buildCampusBenches(scene, world);
+  street = buildStreet(scene, world);
+  buildSkyline(scene, world);
+  buildFiller(scene, world);
+  rats = new Rats(scene, world, progress);
+  setLoad(0.95, 'Waking up the students');
+  await new Promise((r) => requestAnimationFrame(r));
+  sky = new Sky(scene, renderer);
+  applyQuality();
+  crowd = new Crowd(scene, world, 96);
+  traffic = new Traffic(scene, world, 90);
+  for (const [name, positions] of world.site.parked) traffic.addParked(positions, name);
+  cyclists = new Cyclists(scene, traffic, 16);
+  boats = new Boats(scene, world);
+  $('statB').textContent = data.B.length.toLocaleString(); $('statT').textContent = (world.drawnTrees.length / 2).toLocaleString();
+
+  // landmarks
+  const gd = world.greatDome || { cx: 10, cz: -15, top: 51, R: 6 };
+  if (landmarks.axis) axis = landmarks.axis;
+  killian = landmarks.court ? { x: landmarks.court.x, z: landmarks.court.z } : { x: gd.cx + axis.x * 88, z: gd.cz + axis.z * 88 };
+  const open = findOpenSpot(killian.x, killian.z); killian = open;
+  spawn = { x: killian.x, z: killian.z, heading: Math.atan2(gd.cx - killian.x, gd.cz - killian.z) };
+  setupActivities();
+  { // chatting groups and geese
+    const px = -axis.z, pz = axis.x, spots = [];
+    const tryAdd = (x, z) => { const s = findOpenSpot(x, z); if (world.isLand(s.x, s.z) && !world.solidAt(s.x, 0.5, s.z)) spots.push(s); };
+    tryAdd(killian.x + px * 18, killian.z + pz * 18); tryAdd(killian.x - px * 22 + axis.x * 20, killian.z - pz * 22 + axis.z * 20);
+    const w16 = world.byRef.get('W16'), w20 = world.byRef.get('W20'), s32 = world.byRef.get('32'), g54 = world.byRef.get('54');
+    if (w16 && w20) tryAdd((w16.cx + w20.cx) / 2, (w16.cz + w20.cz) / 2);
+    if (s32) tryAdd(s32.cx + 5, s32.cz + 48);
+    if (g54) tryAdd(g54.cx + 18, g54.cz + 40);
+    crowd.addGroups(spots);
+    crowd.addSitters(world.benches, 18);
+    const gs = [];
+    for (let t = 0; t < 600 && gs.length < 2; t++) {
+      const x = -650 + Math.random() * 1100, z = Math.random() * 500;
+      if (world.typeAt(x, z) === 3 && world.typeAt(x, z + 28) === 1 && !world.isBoston(x, z) && gs.every((g) => Math.hypot(g.x - x, g.z - z) > 200)) gs.push({ x, z });
+    }
+    geese = new Geese(scene, world, gs);
+    birds = new Birds(scene, 4, 11); squirrels = new Squirrels(scene, world, 22);
+    // sky reflections/ambient from the environment map, scaled to the lighting balance
+    { const seen = new Set(); scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial && !seen.has(m)) { seen.add(m); m.envMapIntensity *= sky.tune.env; } }); }
+  }
+  { const g8 = world.byRef.get('8'); const l7 = landmarks.lobby7;
+    if (g8 && l7) { let dx = g8.cx - l7.x, dz = g8.cz - l7.z; const l = Math.hypot(dx, dz); dx /= l; dz /= l; const s = findOpenSpot(g8.cx + dx * 30, g8.cz + dz * 30); exits.east = { x: s.x - dx * 5, z: s.z - dz * 5, ux: dx, uz: dz }; } }
+
+  person = buildPerson(look); scene.add(person.root);
+  tim = buildBeaver(); scene.add(tim.root);
+  Object.assign(timState, findOpenSpot(killian.x + 30, killian.z - 10)); timState.target = null;
+  bike = buildBike(); bike.root.visible = false; scene.add(bike.root);
+
+  const h = hot && hot.p ? hot : null;
+  teleport(h ? h.p[0] : spawn.x, h ? h.p[2] : spawn.z, h ? h.heading : spawn.heading);
+  cam.yaw = h ? h.yaw : spawn.heading + Math.PI;
+  if (progress.hacks.length) placeHack(progress.hacks[progress.hacks.length - 1]);
+
+  $('loading').hidden = true;
+  if (h && h.playing) startPlay(); else { state = 'title'; $('title').hidden = false; }
+  resize();
+}
+
+function findOpenSpot(x, z) {
+  for (let r = 0; r < 80; r += 2) {
+    for (let a = 0; a < TAU; a += r ? 0.6 / Math.max(1, r / 6) : TAU) {
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      const grade = world.gradeAt(px, pz);
+      if (!world.solidAt(px, grade + 0.8, pz) && world.isLand(px, pz) &&
+        !traffic?.carAt(px, pz, 0.6, grade) && !world.collide({ x: px, z: pz }, grade, 0.6)) return { x: px, z: pz };
+    }
+  }
+  return { x, z };
+}
+
+function teleport(x, z, heading) {
+  if (player.riding) dismount();
+  if (inside) setInside(false);
+  let y = world.groundAt(x, z, 400);
+  const parkedTop = world.site?.parkedTopAt(x, z) ?? 0;
+  if ((parkedTop > 0 && Math.abs(y - parkedTop) < 0.05) || traffic?.carAt(x, z, 0.34, y)) {
+    const open = findOpenSpot(x, z);
+    x = open.x; z = open.z; y = world.groundAt(x, z, 400);
+  }
+  player.x = x; player.z = z; player.vx = player.vz = player.vy = 0;
+  player.y = y;
+  player.bikeBlocked = false;
+  if (heading !== undefined) player.heading = heading;
+  player.climbing = false; player.swimming = false;
+}
+
+function startMinutes() {
+  const t = settings.time;
+  if (t === 'live' || t === 'cycle') return cambridgeNow().minutes;
+  if (t === 'golden') {
+    let early = 12 * 60, late = 22 * 60;
+    for (let i = 0; i < 13; i++) {
+      const m = (early + late) / 2;
+      if (sunPosition(m, now.doy, now.dst).elev > 5.5) early = m;
+      else late = m;
+    }
+    return (early + late) / 2;
+  }
+  return { morning: 9 * 60 + 40, noon: 12 * 60 + 30, night: 22 * 60 + 10 }[t] ?? 12 * 60;
+}
+
+// ------------------------------------------------------------------ input
+const keys = new Set(), pressed = new Set();
+const touch = { active: false, x: 0, y: 0, run: false, jump: false, jumpPressed: false, stickId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
+const overlayOpen = () => !$('panel').hidden || !$('mapView').hidden;
+
+addEventListener('keydown', (e) => {
+  const tag = e.target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { if (e.code === 'Escape') e.target.blur(); return; }
+  if (state !== 'play') return;
+  if (overlayOpen()) {
+    if (e.code === 'Escape') closeOverlays();
+    else if (e.code === 'KeyM' && !$('mapView').hidden) closeOverlays();
+    else if (e.code === 'KeyJ' && panelKind === 'missions') closeOverlays();
+    return;
+  }
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.code)) e.preventDefault();
+  if (!e.repeat) pressed.add(e.code);
+  keys.add(e.code);
+  if (e.repeat) return;
+  switch (e.code) {
+    case 'KeyE': interact(); break;
+    case 'KeyB': callBike(); break;
+    case 'KeyM': openMap(); break;
+    case 'KeyJ': openPanel('missions'); break;
+    case 'KeyV': cam.fp = !cam.fp; $('crosshair').hidden = !cam.fp; break;
+    case 'KeyF': { const i = cam.presets.indexOf(cam.dist); cam.dist = cam.presets[(i + 1) % cam.presets.length]; break; }
+    case 'KeyH': settings.help = !settings.help; $('help').hidden = !settings.help; saveSettings(); break;
+    case 'KeyP': togglePhoto(); break;
+    case 'Backspace': if (run) endRun(false, 'You quit the run.'); break;
+    case 'Escape': openPanel('settings'); break;
+  }
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+function readInput() {
+  let x = 0, y = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) y += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) y -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) x += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
+  if (touch.stickId !== null) { x += touch.x; y += touch.y; }
+  return {
+    x: clamp(x, -1, 1), y: clamp(y, -1, 1),
+    run: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.run,
+    jumpHeld: keys.has('Space') || touch.jump,
+    jumpPressed: pressed.has('Space') || touch.jumpPressed,
+  };
+}
+
+// mouse / touch look
+let drag = null;
+const lookBy = (dx, dy) => { cam.yaw -= dx * 0.0042 * settings.sens; cam.pitch = clamp(cam.pitch + dy * 0.0036 * settings.sens, -0.45, 1.35); cam.lastLook = time; };
+canvas.addEventListener('pointerdown', (e) => {
+  if (state !== 'play') return;
+  canvas.focus();
+  if (e.pointerType === 'touch') {
+    showTouch();
+    if (e.clientX < innerWidth * 0.45 && touch.stickId === null) {
+      touch.stickId = e.pointerId; touch.ox = e.clientX; touch.oy = e.clientY; touch.x = touch.y = 0;
+      const s = $('stick'); s.style.display = 'block'; s.style.left = e.clientX + 'px'; s.style.top = e.clientY + 'px'; $('knob').style.transform = '';
+    } else if (touch.lookId === null) { touch.lookId = e.pointerId; touch.lx = e.clientX; touch.ly = e.clientY; }
+    canvas.setPointerCapture?.(e.pointerId);
+    return;
+  }
+  drag = { x: e.clientX, y: e.clientY, moved: 0 };
+  canvas.setPointerCapture?.(e.pointerId);
+  if (e.button === 0 && canvas.requestPointerLock && document.pointerLockElement !== canvas) {
+    try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* optional */ }
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (state !== 'play') return;
+  if (e.pointerType === 'touch') {
+    if (e.pointerId === touch.stickId) {
+      let dx = e.clientX - touch.ox, dy = e.clientY - touch.oy; const d = Math.hypot(dx, dy); const R = 50;
+      if (d > R) { dx = dx / d * R; dy = dy / d * R; }
+      touch.x = dx / R; touch.y = -dy / R; $('knob').style.transform = `translate(${dx}px, ${dy}px)`;
+      touch.run = touch.run || d > R * 1.6;
+    } else if (e.pointerId === touch.lookId) { lookBy((e.clientX - touch.lx) * 1.3, (e.clientY - touch.ly) * 1.3); touch.lx = e.clientX; touch.ly = e.clientY; }
+    return;
+  }
+  if (document.pointerLockElement === canvas) lookBy(e.movementX, e.movementY);
+  else if (drag) { lookBy(e.clientX - drag.x, e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY; }
+});
+const endPointer = (e) => {
+  if (e.pointerId === touch.stickId) { touch.stickId = null; touch.x = touch.y = 0; $('stick').style.display = 'none'; if (!$('tRun').classList.contains('on')) touch.run = false; }
+  if (e.pointerId === touch.lookId) touch.lookId = null;
+  if (e.pointerType !== 'touch') drag = null;
+};
+canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', (e) => { if (state !== 'play') return; e.preventDefault(); cam.dist = clamp(cam.dist * (e.deltaY > 0 ? 1.12 : 0.89), 2.2, photo ? 120 : 40); }, { passive: false });
+
+function showTouch() {
+  if (!touch.active) $('tipsList').replaceChildren();
+  touch.active = true; $('touch').hidden = photo;
+}
+if (matchMedia('(pointer: coarse)').matches) touch.active = true;
+const tb = (id, down, up) => { const el = $(id); el.addEventListener('pointerdown', (e) => { e.preventDefault(); down(); }); if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up); } };
+tb('tJump', () => { touch.jump = true; touch.jumpPressed = true; }, () => { touch.jump = false; });
+tb('tRun', () => { touch.run = !touch.run; $('tRun').classList.toggle('on', touch.run); });
+tb('tAct', () => interact());
+tb('tBike', () => callBike());
+
+// ------------------------------------------------------------------ player update
+function freeGroundSpot(x, z, feet, radius, heading) {
+  const b = world.bounds;
+  if (x <= b.x0 + 3 || x >= b.x1 - 3 || z <= b.z0 + 3 || z >= b.z1 - 3) return null;
+  const y = world.groundAt(x, z, feet);
+  if (Math.abs(y - feet) > STEP || (world.typeAt(x, z) === 1 && y <= WATER_Y + 0.05)) return null;
+  if (traffic.carAt(x, z, radius, y, 1.75, heading) || world.collide({ x, z }, y, radius)) return null;
+  return { x, y, z };
+}
+
+function recoverFromVehicle(pos, radius) {
+  let open = freeGroundSpot(player.x, player.z, player.y, radius, pos.heading);
+  for (const d of [0.45, 0.85, 1.35, 1.9, 2.8, 4, 5.8, 8, 11]) {
+    if (open) break;
+    for (let k = 0; k < 12 && !open; k++) {
+      const a = k * TAU / 12;
+      open = freeGroundSpot(pos.x + Math.cos(a) * d, pos.z + Math.sin(a) * d, player.y, radius, pos.heading);
+    }
+  }
+  if (open) { pos.x = open.x; pos.z = open.z; }
+}
+
+function collidePlayer(pos, radius, previous = player) {
+  let wall = env().collide(pos, player.y, radius, 1.75, previous);
+  if (inside) return { wall, vehicle: null };
+  const vehicle = traffic.collide(pos, player.y, radius, previous);
+  if (vehicle) wall = world.collide(pos, player.y, radius, 1.75, previous) || wall;
+  if (traffic.carAt(pos.x, pos.z, radius, player.y, 1.75, pos.heading)) recoverFromVehicle(pos, radius);
+  return { wall, vehicle };
+}
+
+function updatePlayer(dt) {
+  const inp = overlayOpen() ? { x: 0, y: 0, run: false, jumpHeld: false, jumpPressed: false } : readInput();
+  const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+  let wx = fx * inp.y + rx * inp.x, wz = fz * inp.y + rz * inp.x;
+  const mag = Math.hypot(wx, wz); const m = Math.min(1, mag);
+  if (mag > 1e-3) { wx /= mag; wz /= mag; }
+  const fun = settings.fun;
+  const wasSwimming = player.swimming;
+  const b = world.bounds;
+
+  if (player.riding) {
+    const previous = { x: player.x, z: player.z, heading: player.heading };
+    const backwardInput = wx * Math.sin(previous.heading) + wz * Math.cos(previous.heading) < -0.60;
+    const backing = player.bikeBlocked && m > 0.1 && backwardInput;
+    const maxS = (inp.run ? 12.5 : 8.5) * (fun.speed ? 1.6 : 1);
+    const target = m * (backing ? 2.8 : maxS);
+    player.speed += (target - player.speed) * Math.min(1, dt * (target > player.speed ? 1.5 : 2.8));
+    if (m > 0.1 && !backing) { const rate = 2.8 * (0.35 + 0.65 * Math.min(1, player.speed / 5)); player.heading = turn(player.heading, Math.atan2(wx, wz), rate * dt + (player.speed < 0.6 ? dt * 3 : 0)); }
+    const step = player.speed * dt * (backing ? -1 : 1);
+    const pos = { x: player.x + Math.sin(player.heading) * step, z: player.z + Math.cos(player.heading) * step, heading: player.heading };
+    const { wall, vehicle } = collidePlayer(pos, 0.45, previous);
+    if (wall) player.speed *= 0.9;
+    if (vehicle) player.speed *= 0.6;
+    // A brief pause at a bumper must still allow a reverse roll.
+    const inFront = player.bikeBlocked && traffic.carAt(pos.x + Math.sin(pos.heading) * 0.15,
+      pos.z + Math.cos(pos.heading) * 0.15, 0.45, player.y, 1.75, pos.heading);
+    player.bikeBlocked = backing || !!vehicle || !!inFront;
+    player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3);
+  } else {
+    let maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? 7.6 : 4.1;
+    if (fun.speed && !player.swimming) maxS *= 1.9;
+    const acc = player.onGround || player.swimming ? 12 : 3.2;
+    player.vx += (wx * maxS * m - player.vx) * Math.min(1, dt * acc);
+    player.vz += (wz * maxS * m - player.vz) * Math.min(1, dt * acc);
+    if (player.climbing) { player.vx = 0; player.vz = 0; }
+    const pos = { x: player.x + player.vx * dt, z: player.z + player.vz * dt };
+    if (player.climbing && player.wall) { pos.x -= player.wall.nx * 0.6 * dt; pos.z -= player.wall.nz * 0.6 * dt; }
+    const { wall: hit, vehicle } = collidePlayer(pos, 0.34);
+    if (vehicle) {
+      const into = Math.min(0, player.vx * vehicle.nx + player.vz * vehicle.nz);
+      player.vx -= vehicle.nx * into; player.vz -= vehicle.nz * into;
+    }
+    if (inside) { player.x = pos.x; player.z = pos.z; } else { player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3); }
+    if (hit) { player.wall = hit; player.wallT = time; }
+    const touching = player.wall && time - player.wallT < 0.15;
+    const pushing = touching && m > 0.2 && (wx * -player.wall.nx + wz * -player.wall.nz) > 0.3;
+    if (!player.swimming && touching && pushing && inp.jumpHeld && player.y < player.wall.top - 0.02) {
+      if (!player.climbing) player.climbStartY = player.y;
+      player.climbing = true;
+    } else if (player.climbing) {
+      player.climbing = false;
+      if (player.y - player.climbStartY > 30) unlock('climber');
+    }
+    if (player.climbing) { player.vy = fun.fastClimb ? 10 : 4.4; player.heading = turn(player.heading, Math.atan2(-player.wall.nx, -player.wall.nz), dt * 12); }
+    else if (m > 0.1) player.heading = turn(player.heading, Math.atan2(wx, wz), dt * 11);
+  }
+
+  // vertical motion
+  const g = fun.moon ? 6.5 : 24;
+  player.gliding = false;
+  if (!player.climbing) {
+    player.vy -= g * dt;
+    if (fun.glider && inp.jumpHeld && player.vy < -2 && !player.onGround && !player.swimming && player.airT > 0.25 && !player.riding) { player.vy = Math.max(player.vy, -2.2); player.gliding = true; }
+  }
+  if (inp.jumpPressed && !player.climbing && !player.swimming) {
+    if (player.onGround) { player.vy = player.riding ? 5.5 : 7.4; player.onGround = false; player.jumps = 1; }
+    else if (fun.doubleJump && player.jumps < 2 && !player.riding) { player.vy = 7.8; player.jumps = 2; }
+  }
+  player.y += player.vy * dt;
+  const gy = env().groundAt(player.x, player.z, player.y);
+  if (player.y <= gy) {
+    if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);
+    player.y = gy; if (player.vy < 0) player.vy = 0; player.onGround = true; player.jumps = 0; player.airT = 0;
+  } else { player.onGround = player.y - gy < 0.06 && player.vy <= 0; if (player.onGround) player.y = gy; player.airT += dt; }
+  // A jump can pass above a car, then land inside it between horizontal sweeps.
+  if (!inside) {
+    const radius = player.riding ? 0.45 : 0.34, heading = player.riding ? player.heading : undefined;
+    if (traffic.carAt(player.x, player.z, radius, player.y, 1.75, heading)) {
+      const p = { x: player.x, z: player.z, heading };
+      const { vehicle } = collidePlayer(p, radius, p);
+      player.x = p.x; player.z = p.z;
+      if (player.riding && vehicle) { player.bikeBlocked = true; player.speed *= 0.6; }
+    }
+  }
+  player.swimming = !inside && world.typeAt(player.x, player.z) === 1 && player.y <= WATER_Y + 0.05;
+  if (player.swimming && !wasSwimming) {
+    if (player.riding) { dismount(); bike.root.visible = false; toast('Splash', 'Your bike sank to the bottom of the Charles. Press B for another one.'); }
+    unlock('dip'); sfx.splash();
+    if (run && run.kind === 'smoot') endRun(false, 'You went for a swim. That run is over.');
+  }
+  if (!inside && player.y > 85 && world.distToRef('54', player.x, player.z) === 0) unlock('green');
+  if (!inside && world.isBoston(player.x, player.z)) unlock('boston');
+  if (inside && player.y > 4.2 && player.x > 22 && player.x < 98 && Math.abs(player.z) < 2) player.y = Math.min(player.y, 3.9 - 1.8);
+
+  // pose
+  const hs = player.riding ? player.speed : Math.hypot(player.vx, player.vz);
+  let mode = 'walk';
+  if (player.riding) mode = 'ride';
+  else if (player.climbing) mode = 'climb';
+  else if (player.swimming) mode = 'swim';
+  else if (player.gliding) mode = 'glide';
+  else if (!player.onGround && player.airT > 0.12) mode = 'air';
+  // bike: turn rate drives steering and lean; the rider's legs follow the cranks
+  if (player.riding) {
+    let tr = player.heading - (player.prevHeading ?? player.heading); while (tr > Math.PI) tr -= 2 * Math.PI; while (tr < -Math.PI) tr += 2 * Math.PI;
+    player.turnRate = (player.turnRate || 0) + (tr / Math.max(dt, 1e-3) - (player.turnRate || 0)) * Math.min(1, dt * 8);
+    bike.update(dt, { speed: player.speed, turnRate: player.turnRate, riding: true, night: nightLevel });
+  } else if (bike.root.visible) bike.update(dt, { speed: 0, riding: false, night: nightLevel });
+  player.prevHeading = player.heading;
+  animatePerson(person, dt, { speed: hs, mode, crank: bike.crank, steer: bike.steerA });
+  const stepIdx = Math.floor(person.phase / Math.PI);
+  if (stepIdx !== player.stepIdx) {
+    player.stepIdx = stepIdx;
+    if (mode === 'walk' && hs > 0.6 && player.onGround) sfx.step(inside ? 'tile' : world.typeAt(player.x, player.z) === 3 ? 'grass' : 'stone');
+    else if (mode === 'swim') sfx.stroke();
+    else if (mode === 'climb') sfx.step('stone');
+  }
+  if (player.riding) { player.tickT = (player.tickT || 0) + player.speed * dt; if (player.tickT > 1.6) { player.tickT = 0; sfx.tick(); } }
+  if (player.riding) {
+    bike.root.position.set(player.x, player.y, player.z); bike.root.rotation.y = player.heading;
+    person.root.position.set(player.x - Math.sin(player.heading) * 0.12, player.y, player.z - Math.cos(player.heading) * 0.12);
+  } else {
+    person.root.position.set(player.x, player.y + (player.swimming ? -1.1 : 0), player.z);
+  }
+  person.root.rotation.y = player.heading; person.root.rotation.z = player.riding ? bike.roll : 0;
+  person.root.visible = !cam.fp;
+}
+
+// ------------------------------------------------------------------ bike
+function nearbyBikeSpot(radius, distance, side, footprintHeading) {
+  const { x, y, z, heading } = player;
+  for (const turn of [side, -side, 0, 4, 1, -1, 3, -3]) {
+    const angle = heading + turn * Math.PI / 4;
+    const spot = freeGroundSpot(x + Math.sin(angle) * distance, z + Math.cos(angle) * distance, y, radius, footprintHeading);
+    if (spot) return spot;
+  }
+  return null;
+}
+
+function callBike() {
+  if (inside || player.riding || player.swimming || state !== 'play') return;
+  const spot = nearbyBikeSpot(0.45, 1.3, -2, player.heading) ?? freeGroundSpot(player.x, player.z, player.y, 0.45, player.heading);
+  if (!spot) { toast('Bike', 'There’s no room for a bike here.'); return; }
+  Object.assign(bike, spot, { heading: player.heading });
+  bike.root.position.set(bike.x, bike.y, bike.z); bike.root.rotation.y = bike.heading; bike.root.visible = true;
+  toast('Bike', 'A bike rolled up next to you. Press E to ride.');
+}
+function mount() {
+  const spot = freeGroundSpot(bike.x, bike.z, bike.y, 0.45, bike.heading) ?? nearbyBikeSpot(0.45, 1.3, -2, bike.heading);
+  if (!spot) { toast('Bike', 'There’s no room to mount here.'); return; }
+  Object.assign(player, spot, { riding: true, heading: bike.heading, bikeBlocked: false, speed: 0, vx: 0, vy: 0, vz: 0 });
+}
+function dismount() {
+  player.riding = false;
+  player.bikeBlocked = false;
+  bike.x = player.x; bike.z = player.z; bike.y = player.y; bike.heading = player.heading;
+  bike.root.position.set(bike.x, bike.y, bike.z); bike.root.rotation.y = bike.heading;
+  const spot = player.swimming ? null : nearbyBikeSpot(0.34, 0.8, 2);
+  if (spot) Object.assign(player, spot);
+  player.speed = 0;
+}
+
+// ------------------------------------------------------------------ Tim the Beaver
+const timState = { x: 0, z: 0, heading: 0, target: null, stuck: 0, talkT: 0, bubble: '', wait: 0 };
+function updateTim(dt) {
+  const t = timState;
+  if (t.talkT > 0) { t.talkT -= dt; t.heading = turn(t.heading, Math.atan2(player.x - t.x, player.z - t.z), dt * 6); }
+  else if (t.wait > 0) t.wait -= dt;
+  else {
+    if (!t.target) { const a = Math.random() * TAU, r = 10 + Math.random() * 70; t.target = findOpenSpot(killian.x + Math.cos(a) * r - axis.x * 20, killian.z + Math.sin(a) * r - axis.z * 20); }
+    const dx = t.target.x - t.x, dz = t.target.z - t.z; const d = Math.hypot(dx, dz);
+    if (d < 1) { t.target = null; t.wait = 2 + Math.random() * 5; }
+    else {
+      const p = { x: t.x + dx / d * 1.4 * dt, z: t.z + dz / d * 1.4 * dt };
+      const before = Math.hypot(p.x - t.x, p.z - t.z);
+      world.collide(p, 0, 0.45);
+      if (Math.hypot(p.x - t.x, p.z - t.z) < before * 0.3) { t.stuck += dt; if (t.stuck > 1.5) { t.target = null; t.stuck = 0; } }
+      t.x = p.x; t.z = p.z; t.heading = turn(t.heading, Math.atan2(dx, dz), dt * 4);
+    }
+  }
+  tim.phase += dt;
+  tim.root.position.set(t.x, 0, t.z); tim.root.rotation.y = t.heading;
+  tim.rig.position.y = Math.abs(Math.sin(tim.phase * 4)) * 0.05;
+  // a beaver's waddle: the body rocks side to side while walking
+  const walking = !(t.talkT > 0) && !(t.wait > 0) && !!t.target; tim.rig.rotation.z += ((walking ? Math.sin(tim.phase * 8) * 0.09 : 0) - tim.rig.rotation.z) * Math.min(1, dt * 10);
+  tim.tail.rotation.x = Math.sin(tim.phase * (t.talkT > 0 ? 14 : 3)) * (t.talkT > 0 ? 0.5 : 0.15);
+}
+
+// ------------------------------------------------------------------ interactions
+let interactTarget = null;
+function setInside(v) {
+  inside = v;
+  (v ? corridor.scene : scene).add(person.root);
+  R3.setScene(v ? corridor.scene : scene);
+  for (const t2 of tagPool) t2.el.hidden = true;
+}
+function enterCorridor(where) {
+  if (player.riding) dismount();
+  if (!corridor) { corridor = new Corridor(renderer); rats.attachInterior(corridor.scene); }
+  setInside(true);
+  if (where === 'lobby10') { player.x = 111; player.z = 10.5; player.heading = Math.PI; }
+  else if (where === 'east') { player.x = CORRIDOR_LEN + 1; player.z = 0; player.heading = -Math.PI / 2; }
+  else { player.x = -8; player.z = 0; player.heading = Math.PI / 2; }
+  player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
+  cam.yaw = player.heading + Math.PI; cam.pitch = 0.12;
+  toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
+}
+function leaveCorridor(where) {
+  if (run && run.kind === 'sprint') endRun(false, 'You left the corridor. That run is over.');
+  setInside(false);
+  const e = where === 'east' ? exits.east : landmarks[where];
+  if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
+}
+function watchMIThenge() {
+  closeOverlays();
+  now.doy = 316; // November 12
+  let best = 16 * 60, bestA = -2;
+  for (let m = 14 * 60; m < 17.5 * 60; m += 0.5) {
+    const s = sunPosition(m, now.doy, now.dst); if (s.elev < 0.5) continue;
+    const hl = Math.hypot(s.dir.x, s.dir.z); const a = (s.dir.x / hl) * -0.898 + (s.dir.z / hl) * 0.44;
+    if (a > bestA) { bestA = a; best = m; }
+  }
+  settings.time = 'live'; gameMinutes = best - 2.5;
+  enterCorridor('lobby10'); player.x = 150; player.z = 1.15; player.heading = -Math.PI / 2; cam.yaw = player.heading + Math.PI; cam.pitch = 0.05;
+  toast('MIThenge', 'November 12, just before sunset. Face west down the corridor and wait for it.', 7);
+}
+function findInteraction() {
+  if (inside) {
+    if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
+    if (player.x > 98 && player.x < 124 && player.z > 11) return { key: 'E', text: 'Go out to Killian Court', act: () => leaveCorridor('lobby10') };
+    if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
+    const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
+    if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = LINES[Math.floor(Math.random() * LINES.length)]; } };
+    return null;
+  }
+  if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
+  if (Math.hypot(timState.x - player.x, timState.z - player.z) < 3) return { key: 'E', text: 'Say hi to Tim the Beaver', act: talkTim };
+  const n = crowd.nearest(player.x, player.z, 2.6);
+  if (n && Math.abs(player.y) < 1) return { key: 'E', text: `Talk to ${n.npc.name}`, act: () => talkTo(n.npc) };
+  if (bike.root.visible && Math.hypot(bike.x - player.x, bike.z - player.z) < 2.4 && !player.swimming) return { key: 'E', text: 'Ride the bike', act: mount };
+  for (const [k, label] of [['lobby7', 'Enter Lobby 7 and the Infinite Corridor'], ['lobby10', 'Enter Lobby 10 and the Infinite Corridor']]) {
+    const e = landmarks[k]; if (e && Math.hypot(e.x - player.x, e.z - player.z) < 4.5 && player.y < 3) return { key: 'E', text: label, act: () => enterCorridor(k) };
+  }
+  if (!run) for (const a of Object.values(ACTS)) if (a.start && Math.hypot(a.start.x - player.x, a.start.z - player.z) < 4.5 && Math.abs(player.y) < 2) return { key: 'E', text: `Start ${a.name}`, act: () => startRun(a.id) };
+  if (player.wall && time - player.wallT < 0.2 && !player.climbing && player.onGround && !player.swimming) return { key: 'Space', text: 'Hold while pushing into the wall to climb', act: null };
+  return null;
+}
+function interact() { if (state !== 'play' || overlayOpen()) return; const t = findInteraction(); if (t && t.act) t.act(); }
+function talkTo(n) {
+  n.talkT = 5.5;
+  let line = LINES[Math.floor(Math.random() * LINES.length)];
+  if (!run && Math.random() < 0.18) line = 'Free food just got posted. Want to race me? Open Activities with J.';
+  n.bubble = line;
+}
+function talkTim() {
+  timState.talkT = 4.5; timState.bubble = TIM_LINES[Math.floor(Math.random() * TIM_LINES.length)];
+  unlock('tim');
+}
+
+// ------------------------------------------------------------------ markers & labels
+const beamTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 128; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 128, 0, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.06, 'rgba(255,255,255,0.8)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128); const t = new THREE.CanvasTexture(c); return t; })();
+const ringTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,0.0)'); gr.addColorStop(0.62, 'rgba(255,255,255,0.08)'); gr.addColorStop(0.8, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.86, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+function makeMarker(color, icon) {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.2), new THREE.MeshBasicMaterial({ color, map: ringTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 }));
+  disc.rotation.x = -Math.PI / 2; disc.position.y = 0.12; g.add(disc);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 70, 10, 1, true), new THREE.MeshBasicMaterial({ color, map: beamTex, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+  beam.position.y = 35; g.add(beam);
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.42), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.6, roughness: 0.3 }));
+  gem.scale.set(1, 1.5, 1); gem.position.y = 2.6; g.add(gem); g.userData.gem = gem;
+  if (icon) { icon.position.y = 1.2; g.add(icon); g.userData.icon = icon; gem.position.y = 3.2; }
+  scene.add(g); markers.add(g); return g;
+}
+const markers = new Set();
+function animateMarkers(t) {
+  for (const m of markers) {
+    if (!m.parent) { markers.delete(m); continue; }
+    m.visible = state === 'play' && !photo && (!m.userData.act || !run);
+    const gem = m.userData.gem; if (gem) { gem.rotation.y = t * 1.6; gem.position.y = (m.userData.icon ? 3.2 : 2.6) + Math.sin(t * 2.2) * 0.18; }
+    m.children[0].material.opacity = 0.75 + Math.sin(t * 3) * 0.25;
+    const dcam = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
+    m.children[1].material.opacity = Math.min(0.55, Math.max(0, (dcam - 10) / 40));
+  }
+}
+function pizzaBox() {
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.9), new THREE.MeshStandardMaterial({ color: 0xe9e1cf, roughness: 0.9 }));
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 0.9), new THREE.MeshStandardMaterial({ color: 0xd7cdb6 }));
+  lid.position.set(0, 0.3, -0.42); lid.rotation.x = -1.1;
+  const pie = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.05, 20), new THREE.MeshStandardMaterial({ color: 0xe2a13f, roughness: 0.7 }));
+  pie.position.y = 0.08; g.add(box, lid, pie); return g;
+}
+
+const tagPool = [];
+function tag(i) {
+  if (!tagPool[i]) { const d = document.createElement('div'); d.className = 'tag'; d.innerHTML = '<div class="bub" hidden></div><div class="nm"></div>'; $('labels').appendChild(d); tagPool[i] = { el: d, bub: d.firstChild, nm: d.lastChild, key: '' }; }
+  return tagPool[i];
+}
+const proj = new THREE.Vector3();
+function updateLabels() {
+  const items = [];
+  if (state === 'play' && inside) {
+    for (const n of corridor.npcs) { const d = Math.hypot(n.x - player.x, n.z - player.z); if (d < 16) items.push({ x: n.x, y: 2.05, z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' }); if (n.talkT > 0) n.talkT -= 0.016; }
+  } else if (state === 'play') {
+    for (const n of crowd.npcs) {
+      const d = Math.hypot(n.x - player.x, n.z - player.z);
+      if (d < 22 || n.talkT > 0 && d < 40) items.push({ x: n.x, y: world.gradeAt(n.x, n.z) + (n.sit ? 1.65 : 2.05), z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' });
+    }
+    const td = Math.hypot(timState.x - player.x, timState.z - player.z);
+    if (td < 30) items.push({ x: timState.x, y: 2.25, z: timState.z, d: td, name: 'Tim the Beaver', sub: '', bub: timState.talkT > 0 ? timState.bubble : '' });
+    for (const mk of markerList()) {
+      const d = Math.hypot(mk.x - player.x, mk.z - player.z);
+      if (d < 600) items.push({ x: mk.x, y: mk.y ?? 4, z: mk.z, d: 0, dd: d, name: mk.label, sub: `${Math.round(d)} m`, marker: true });
+    }
+  }
+  items.sort((a, b) => a.d - b.d);
+  const W = innerWidth, H = innerHeight; let used = 0;
+  for (const it of items) {
+    if (used >= 12) break;
+    proj.set(it.x, it.y + (it.marker ? 0 : player.riding ? 0 : 0), it.z).project(camera);
+    if (proj.z > 1 || proj.z < -1) continue;
+    const sx = (proj.x * 0.5 + 0.5) * W, sy = (-proj.y * 0.5 + 0.5) * H;
+    if (sx < -100 || sx > W + 100 || sy < -100 || sy > H + 100) continue;
+    const t = tag(used++);
+    t.el.hidden = false; t.el.className = 'tag' + (it.marker ? ' marker' : '');
+    const key = it.name + '|' + it.sub + '|' + it.bub;
+    if (t.key !== key) {
+      t.key = key;
+      t.nm.innerHTML = '';
+      t.nm.append(it.name); if (it.sub) { const s = document.createElement('span'); s.textContent = ' · ' + it.sub; t.nm.append(s); }
+      t.bub.hidden = !it.bub; t.bub.textContent = it.bub;
+    }
+    t.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+  for (let i = used; i < tagPool.length; i++) tagPool[i].el.hidden = true;
+}
+
+// ------------------------------------------------------------------ activities
+const ACTS = {};
+let run = null, hackProp = null;
+const HACKS = ['cruiser', 'firetruck', 'cone'];
+const HACK_NAMES = { cruiser: 'a police cruiser', firetruck: 'a fire truck', cone: 'a giant traffic cone' };
+const FOOD_REFS = ['10', '32', 'W20', '26', '76', 'E14', '4', '50', 'W16', '14', '66', 'E52', '2', '6', '8', '54', 'W79', 'W7', 'E25', '16', '56', '68', '36', '34', 'E62', 'E51', 'W1', 'W4', '1', '3', '5', '7', '13', '24', '46', 'E15', 'E17', 'E19', 'E23', 'W11', 'W31', 'W35'];
+const FOODS = ['pizza', 'bagels', 'dumplings', 'burritos', 'cookies', 'sandwiches', 'samosas', 'donuts', 'pad thai', 'cupcakes', 'leftover catering'];
+const TOUR = [
+  { id: 'killian', name: 'Killian Court' }, { id: 'lobby7', name: 'Lobby 7', ref: '7' }, { id: 'stata', name: 'Stata Center', ref: '32' },
+  { id: 'green', name: 'Green Building', ref: '54' }, { id: 'kresge', name: 'Kresge Auditorium', ref: 'W16' }, { id: 'chapel', name: 'MIT Chapel', ref: 'W15' },
+  { id: 'stud', name: 'Student Center', ref: 'W20' }, { id: 'baker', name: 'Baker House', ref: 'W7' }, { id: 'simmons', name: 'Simmons Hall', ref: 'W79' },
+  { id: 'briggs', name: 'Briggs Field', area: 'Briggs Field' }, { id: 'media', name: 'Media Lab', ref: 'E14' }, { id: 'koch', name: 'Koch Institute', ref: '76' },
+  { id: 'bridge', name: 'Harvard Bridge' }, { id: 'dome', name: 'Top of the Great Dome' }, { id: 'corridor', name: 'Infinite Corridor' },
+];
+const ACH = {
+  dip: ['Took a dip', 'Fell into the Charles River.'],
+  smoot: ['Measured in smoots', 'Crossed the Harvard Bridge in a timed run.'],
+  dome: ['Hacker', 'Put a hack on top of the Great Dome.'],
+  food: ['Free food champion', 'Grabbed five free-food drops in a row.'],
+  tim: ['Found Tim', 'Said hi to Tim the Beaver.'],
+  green: ['Above it all', 'Stood on the roof of the Green Building.'],
+  climber: ['Wall climber', 'Climbed more than 30 m in one go.'],
+  boston: ['Across the river', 'Walked into Boston.'],
+  tour: ['Tour guide', 'Visited every stop on the campus tour.'],
+  sprint: ['Infinite and beyond', 'Ran the whole Infinite Corridor in a timed sprint.'],
+  mithenge: ['MIThenge', 'Watched the sunset line up with the Infinite Corridor.'],
+  rats: ['Brass Rat collector', 'Found all twelve Brass Rats hidden around campus.'],
+};
+
+function setupActivities() {
+  const br = world.bridge;
+  const gd = world.greatDome;
+  if (br) ACTS.smoot = { id: 'smoot', name: 'Smoot the Bridge', start: { x: br.bx + br.ux * 5, z: br.bz + br.uz * 5 } };
+  if (gd) ACTS.dome = { id: 'dome', name: 'Hack the Dome', start: { x: killian.x, z: killian.z } };
+  ACTS.food = { id: 'food', name: 'Free Food Run' };
+  ACTS.sprint = { id: 'sprint', name: 'Infinite Sprint' };
+  ACTS.mithenge = { id: 'mithenge', name: 'Watch MIThenge' };
+  for (const a of Object.values(ACTS)) if (a.start) { a.marker = makeMarker(0xe25569); a.marker.userData.act = true; a.marker.position.set(a.start.x, world.groundAt(a.start.x, a.start.z, 5), a.start.z); }
+  for (let i = TOUR.length - 1; i >= 0; i--) if (TOUR[i].ref && !world.byRef.has(TOUR[i].ref)) TOUR.splice(i, 1);
+  ACTS.foodRefs = FOOD_REFS.filter((r) => world.byRef.has(r));
+}
+function markerList() {
+  const out = [];
+  if (run && run.target) out.push(run.target);
+  else if (!run) for (const a of [ACTS.smoot, ACTS.dome]) if (a) out.push({ x: a.start.x, z: a.start.z, y: 4, label: a.name });
+  if (waypoint) out.push({ ...waypoint, y: 3, label: 'Waypoint' });
+  return out;
+}
+function smootsAt(x, z) { const b = world.bridge; return ((x - b.ax) * b.ux + (z - b.az) * b.uz) / SMOOT; }
+function lateral(x, z) { const b = world.bridge; return (x - b.ax) * b.px + (z - b.az) * b.pz; }
+function onBridge(x, z) { if (!world.bridge) return false; const s = smootsAt(x, z); return s > -2 && s < 366.5 && Math.abs(lateral(x, z)) < 11.5; }
+
+function startRun(id) {
+  if (id === 'mithenge') { watchMIThenge(); return; }
+  if (run) endRun(false);
+  closeOverlays();
+  if (id === 'sprint') {
+    enterCorridor('lobby7'); player.x = 0.6; player.z = 0; player.heading = Math.PI / 2; cam.yaw = player.heading + Math.PI;
+    run = { kind: 'sprint', name: 'Infinite Sprint', t: 0, countdown: 3 };
+    $('tracker').hidden = false; $('tName').textContent = run.name; toast(run.name, 'Get ready…');
+    return;
+  }
+  for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = false;
+  if (id === 'smoot') {
+    const a = ACTS.smoot; teleport(a.start.x, a.start.z, Math.atan2(-world.bridge.ux, -world.bridge.uz)); cam.yaw = player.heading + Math.PI;
+    run = { kind: 'smoot', name: 'Smoot the Bridge', t: 0, countdown: 3, target: { x: world.bridge.ax, z: world.bridge.az, y: 4, label: 'Boston end' } };
+  } else if (id === 'dome') {
+    const gd = world.greatDome;
+    teleport(killian.x, killian.z, Math.atan2(gd.cx - killian.x, gd.cz - killian.z)); cam.yaw = player.heading + Math.PI; cam.pitch = 0.18;
+    const kind = HACKS[progress.hacks.length % HACKS.length];
+    run = { kind: 'dome', name: 'Hack the Dome', t: 0, countdown: 3, hack: kind, target: { x: gd.cx, z: gd.cz, y: gd.top + 2, label: 'Great Dome' } };
+  } else if (id === 'food') {
+    run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null };
+    nextFood();
+  }
+  $('tracker').hidden = false; $('tName').textContent = run.name;
+  if (run.countdown) toast(run.name, 'Get ready…');
+}
+function nextFood() {
+  const refs = ACTS.foodRefs; let pick = null, spot = null;
+  for (let tries = 0; tries < 60 && !spot; tries++) {
+    const ref = refs[Math.floor(Math.random() * refs.length)]; const g = world.byRef.get(ref);
+    const d = Math.hypot(g.cx - player.x, g.cz - player.z);
+    if (d < (run.got ? 110 : 60) || d > 330) continue;
+    spot = foodSpot(g); pick = g;
+  }
+  if (!spot) { const g = world.byRef.get(refs[0]); pick = g; spot = foodSpot(g) || { x: g.cx, z: g.cz + 20 }; }
+  const d = Math.hypot(spot.x - player.x, spot.z - player.z);
+  const food = FOODS[Math.floor(Math.random() * FOODS.length)];
+  run.left = Math.round(16 + d / 4.4); run.food = food;
+  run.target = { x: spot.x, z: spot.z, y: 3.2, label: `Free ${food} · Bldg ${pick.ref}` };
+  run.where = pick.label ? `Building ${pick.ref} (${pick.label})` : `Building ${pick.ref}`;
+  if (run.marker) { scene.remove(run.marker); }
+  run.marker = makeMarker(0xffc93c, pizzaBox()); run.marker.position.set(spot.x, 0, spot.z);
+  toast('Free food list', `Free ${food} outside ${run.where}. ${run.left} seconds before it is gone.`);
+}
+function foodSpot(g) {
+  const parts = [...g.parts].filter((p) => p.base < 1).sort((a, b) => b.area - a.area);
+  for (const b of parts.slice(0, 3)) {
+    const r = b.ring, n = r.length;
+    let area = 0; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; area += r[i] * r[j + 1] - r[j] * r[i + 1]; }
+    const sg = area > 0 ? 1 : -1; const start = Math.floor(Math.random() * n / 2) * 2;
+    for (let k = 0; k < n; k += 2) {
+      const i = (start + k) % n, j = (i + 2) % n;
+      const dx = r[j] - r[i], dz = r[j + 1] - r[i + 1]; const len = Math.hypot(dx, dz); if (len < 5) continue;
+      const nx = sg * dz / len, nz = -sg * dx / len;
+      const x = (r[i] + r[j]) / 2 + nx * 3.2, z = (r[i + 1] + r[j + 1]) / 2 + nz * 3.2;
+      if (!world.solidAt(x, 1, z) && world.isLand(x, z) && world.groundAt(x, z, 1) < 0.6 && !world.collide({ x, z }, 0, 1.2)) return { x, z };
+    }
+  }
+  return null;
+}
+function updateRun(dt) {
+  if (!run) return;
+  if (run.countdown > 0) {
+    run.countdown -= dt;
+    $('tTime').textContent = run.countdown > 0 ? 'Ready ' + Math.ceil(run.countdown) : 'Go!';
+    player.vx = player.vz = 0;
+    if (run.kind === 'smoot') { const a = ACTS.smoot; player.x = a.start.x; player.z = a.start.z; }
+    if (run.kind === 'sprint') { player.x = 0.6; player.z = 0; }
+    $('tObj').textContent = run.kind === 'smoot' ? 'Cross from Cambridge to Boston. Stay on the bridge.' : run.kind === 'sprint' ? 'Run the whole Infinite Corridor to the Building 8 doors.' : `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top.`;
+    return;
+  }
+  run.t += dt;
+  const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  if (run.kind === 'smoot') {
+    const s = smootsAt(player.x, player.z); const done = clamp(364.4 - s, 0, 364.4);
+    $('tTime').textContent = fmt(run.t);
+    $('tObj').textContent = 'Cross from Cambridge to Boston. Stay on the bridge.';
+    $('tProg').textContent = `${done.toFixed(1)} / 364.4 smoots · ${(done * SMOOT).toFixed(0)} m`;
+    $('tBar').style.width = (done / 364.4 * 100).toFixed(1) + '%';
+    if (!player.swimming && (Math.abs(lateral(player.x, player.z)) > 14 || s > 372)) endRun(false, 'You left the bridge. That run is over.');
+    else if (s <= 0) {
+      const best = progress.best.smoot; const nb = !best || run.t < best;
+      if (nb) progress.best.smoot = run.t; saveProgress(); unlock('smoot');
+      endRun(true, `364.4 smoots and one ear in ${fmt(run.t)}${nb ? '. New personal best!' : `. Best: ${fmt(best)}`}`);
+    }
+  } else if (run.kind === 'dome') {
+    const gd = world.greatDome;
+    $('tTime').textContent = fmt(run.t);
+    $('tObj').textContent = `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top. Hold Space against a wall to climb.`;
+    $('tProg').textContent = `Height ${Math.max(0, player.y).toFixed(1)} m of ${gd.top.toFixed(1)} m`;
+    $('tBar').style.width = clamp(player.y / gd.top * 100, 0, 100).toFixed(1) + '%';
+    if (Math.hypot(player.x - gd.cx, player.z - gd.cz) < Math.max(2.5, gd.R * 0.55) && player.y > gd.top - 1.2) {
+      progress.hacks.push(run.hack); const best = progress.best.dome; const nb = !best || run.t < best; if (nb) progress.best.dome = run.t; saveProgress();
+      placeHack(run.hack); unlock('dome');
+      endRun(true, `You left ${HACK_NAMES[run.hack]} on the Great Dome in ${fmt(run.t)}${nb ? '. New personal best!' : ''}`);
+    }
+  } else if (run.kind === 'sprint') {
+    $('tTime').textContent = fmt(run.t);
+    $('tObj').textContent = 'Run the whole Infinite Corridor to the Building 8 doors.';
+    const done = clamp(player.x, 0, CORRIDOR_LEN);
+    $('tProg').textContent = `${done.toFixed(0)} / ${CORRIDOR_LEN} m · Building ${corridor.where(player.x)}`;
+    $('tBar').style.width = (done / CORRIDOR_LEN * 100).toFixed(1) + '%';
+    if (!inside) endRun(false, 'You left the corridor. That run is over.');
+    else if (player.x >= CORRIDOR_LEN - 0.5) {
+      const best = progress.best.sprint; const nb = !best || run.t < best; if (nb) progress.best.sprint = run.t; saveProgress(); unlock('sprint');
+      endRun(true, `251 meters of Infinite Corridor in ${fmt(run.t)}${nb ? '. New personal best!' : `. Best: ${fmt(best)}`}`);
+    }
+  } else if (run.kind === 'food') {
+    run.left -= dt;
+    $('tTime').textContent = `${Math.max(0, run.left).toFixed(1)}s`;
+    $('tObj').textContent = `Free ${run.food} outside ${run.where}.`;
+    $('tProg').textContent = `${run.got} of 5 grabbed · ${Math.round(Math.hypot(run.target.x - player.x, run.target.z - player.z))} m away`;
+    $('tBar').style.width = (run.got / 5 * 100) + '%';
+    if (run.marker?.userData.icon) run.marker.userData.icon.rotation.y += dt * 1.5;
+    if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - 0) < 3) {
+      run.got++;
+      if (run.got >= 5) {
+        const best = progress.best.food; const nb = !best || run.t < best; if (nb) progress.best.food = run.t; saveProgress(); unlock('food');
+        endRun(true, `Five free-food drops in ${fmt(run.t)}${nb ? '. New personal best!' : ''}`);
+      } else { toast(`Got the ${run.food}`, `${run.got} of 5.`); nextFood(); }
+    } else if (run.left <= 0) {
+      progress.best.foodMax = Math.max(progress.best.foodMax || 0, run.got); saveProgress();
+      endRun(false, `Too slow. Someone else got the ${run.food}. You grabbed ${run.got} of 5.`);
+    }
+  }
+}
+function endRun(success, msg) {
+  if (!run) return;
+  if (run.marker) scene.remove(run.marker);
+  run = null; $('tracker').hidden = true;
+  for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = true;
+  if (msg) toast(success ? 'Run complete' : 'Run over', msg, 5);
+}
+function placeHack(kind) {
+  const gd = world.greatDome; if (!gd) return;
+  if (hackProp) scene.remove(hackProp);
+  hackProp = buildHackProp(kind);
+  hackProp.position.set(gd.cx, gd.top - 0.15, gd.cz); hackProp.rotation.y = Math.atan2(axis.x, axis.z);
+  scene.add(hackProp);
+}
+let tourCheckT = 0;
+function checkTour() {
+  for (const s of TOUR) {
+    if (progress.tour[s.id]) continue;
+    if (inside !== (s.id === 'corridor')) continue;
+    let hit = false;
+    if (s.id === 'corridor') hit = true;
+    if (s.id === 'killian') hit = Math.hypot(player.x - killian.x, player.z - killian.z) < 45 && player.y < 2;
+    else if (s.id === 'bridge') hit = onBridge(player.x, player.z) && Math.abs(smootsAt(player.x, player.z) - 182) < 40;
+    else if (s.id === 'dome') { const gd = world.greatDome; hit = gd && Math.hypot(player.x - gd.cx, player.z - gd.cz) < gd.R + 1 && player.y > gd.wallTop - 0.5; }
+    else if (s.area) hit = world.areaAt(player.x, player.z) === s.area;
+    else if (s.ref) hit = world.distToRef(s.ref, player.x, player.z) < 12;
+    if (hit) {
+      progress.tour[s.id] = true; saveProgress();
+      const n = TOUR.filter((t) => progress.tour[t.id]).length;
+      toast('Campus tour', `${s.name} · ${n} of ${TOUR.length} stops`);
+      if (n === TOUR.length) unlock('tour');
+    }
+  }
+}
+function unlock(id) {
+  if (progress.ach[id]) return;
+  progress.ach[id] = Date.now(); saveProgress();
+  toast('Achievement · ' + ACH[id][0], ACH[id][1], 4.5);
+}
+
+// ------------------------------------------------------------------ HUD
+let toastT = 0; const toastQ = [];
+function toast(k, m, dur = 3.6) { toastQ.push({ k, m, dur }); if (toastT <= 0) nextToast(); }
+function nextToast() {
+  const t = toastQ.shift(); if (!t) { $('toast').classList.remove('show'); return; }
+  if (/^Achievement|^Run complete/.test(t.k)) sfx.fanfare(); else sfx.chime();
+  $('toastK').textContent = t.k; $('toastM').textContent = t.m; $('toast').classList.add('show'); toastT = t.dur;
+}
+function updateToast(dt) { if (toastT > 0) { toastT -= dt; if (toastT <= 0) { $('toast').classList.remove('show'); setTimeout(() => { if (toastT <= 0) nextToast(); }, 260); } } }
+
+let customAreas = null;
+const CUSTOM_AREAS = () => {
+  if (customAreas) return customAreas;
+  customAreas = [{ n: 'Killian Court', x: killian.x - axis.x * 10, z: killian.z - axis.z * 10, r: 48 }];
+  const w16 = world.byRef.get('W16'), w20 = world.byRef.get('W20'), g54 = world.byRef.get('54');
+  if (w16 && w20) customAreas.push({ n: 'Kresge Oval', x: (w16.cx + w20.cx) / 2, z: (w16.cz + w20.cz) / 2, r: 38 });
+  if (g54) customAreas.push({ n: 'McDermott Court', x: g54.cx, z: g54.cz + 38, r: 30 });
+  return customAreas;
+};
+function district(x, z) {
+  if (world.isBoston(x, z)) return 'Back Bay, Boston';
+  if (x > 330 && z < -60) return 'Kendall Square';
+  if (x > 190) return 'East Campus';
+  if (x < -560) return 'West Campus';
+  if (x < -150) return z < -170 ? 'Northwest Campus' : 'West Campus';
+  if (z < -230) return 'Vassar Street';
+  return 'Main Group';
+}
+const initials = (s) => s.replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+let lastLocKey = '';
+function updateLocation() {
+  const x = player.x, z = player.z;
+  if (inside) {
+    let name = 'Infinite Corridor', sub = `Building ${corridor.where(x)} · ${Math.round(clamp(x, 0, CORRIDOR_LEN))} of ${CORRIDOR_LEN} m`;
+    if (x < 22) { name = 'Lobby 7'; sub = '77 Massachusetts Avenue'; }
+    else if (x > 98 && x < 124 && (z > 2 || z < -2)) { name = 'Lobby 10'; sub = 'Under the Great Dome'; }
+    if (corridor.mithenge > 0.3) sub = 'MIThenge: the sun is lined up with the corridor';
+    $('locBadge').textContent = '∞'; $('locBadge').className = 'badge'; $('locName').textContent = name; $('locSub').textContent = sub;
+    const key = '∞' + name; if (key !== lastLocKey) { lastLocKey = key; const p = $('plate'); p.classList.remove('flash'); void p.offsetWidth; p.classList.add('flash'); }
+    return;
+  }
+  let badge = '', cls = 'place', name = '', sub = district(x, z);
+  const roofB = player.onGround && player.y > 2.5 ? world.solidAt(x, player.y - 0.3, z) : null;
+  if (player.swimming) { badge = '≈'; cls = 'water'; name = 'Charles River'; sub = 'Swimming. Not recommended.'; }
+  else if (onBridge(x, z)) { badge = 'HB'; cls = 'water'; name = 'Harvard Bridge'; sub = `${clamp(smootsAt(x, z), 0, 364.4).toFixed(1)} smoots from Boston`; }
+  else if (roofB && (roofB.ref || roofB.name)) {
+    const g = world.byRef.get(roofB.ref);
+    badge = roofB.ref || initials(roofB.name); cls = roofB.ref ? '' : 'place';
+    name = 'Roof of ' + (roofB.ref ? (g?.label || `Building ${roofB.ref}`) : roofB.name); sub = `${player.y.toFixed(0)} m up · ${district(x, z)}`;
+  } else {
+    const ca = CUSTOM_AREAS().find((a) => Math.hypot(x - a.x, z - a.z) < a.r);
+    const nb = world.nearestBuilding(x, z, 9);
+    const area = ca ? ca.n : world.areaAt(x, z);
+    if (area) { badge = initials(area); cls = 'place'; name = area; }
+    else if (nb && nb.b.ref) { const g = world.byRef.get(nb.b.ref); badge = nb.b.ref; cls = ''; name = g?.label || `Building ${nb.b.ref}`; sub = (nb.d === 0 ? 'Inside the walls, somehow' : `Building ${nb.b.ref}`) + ' · ' + district(x, z); }
+    else {
+      const st = world.streetAt(x, z);
+      if (st) { badge = initials(st.n); cls = 'street'; name = st.n; }
+      else if (nb && nb.b.name) { badge = initials(nb.b.name); cls = 'place'; name = nb.b.name; }
+      else { badge = initials(sub); cls = 'place'; name = sub; sub = 'Cambridge, MA'; if (world.isBoston(x, z)) sub = 'Boston, MA'; }
+    }
+  }
+  const key = badge + name;
+  $('locBadge').textContent = badge; $('locBadge').className = 'badge ' + cls;
+  $('locName').textContent = name; $('locSub').textContent = sub;
+  if (key !== lastLocKey) { lastLocKey = key; const p = $('plate'); p.classList.remove('flash'); void p.offsetWidth; p.classList.add('flash'); }
+}
+function fmtClock(min) {
+  const m = ((min % 1440) + 1440) % 1440; let h = Math.floor(m / 60); const mm = Math.floor(m % 60);
+  const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`;
+}
+let weatherOverride = null;
+function weatherKind() { if (weatherOverride) return weatherOverride; return settings.snow === 'on' ? 'Light snow' : settings.snow === 'off' && weather.kind === 'Light snow' ? 'Overcast' : weather.kind; }
+function updateClock() {
+  $('clock').textContent = fmtClock(gameMinutes);
+  $('weather').textContent = `${weatherKind()} · ${tempAt(weather, gameMinutes)}°F`;
+}
+
+// ------------------------------------------------------------------ minimap & big map
+function drawMinimap() {
+  const c = $('minimap'), g = c.getContext('2d'); const W = c.width, H = c.height; if (!W) return;
+  if (inside) {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#e8e2d4'; g.fillRect(0, 0, W, H);
+    const sx = (W - 20) / (CORRIDOR_LEN + 20), ox = 10 + 12 * sx, cy = H / 2;
+    g.fillStyle = '#b9ae96'; g.fillRect(ox, cy - 4, CORRIDOR_LEN * sx, 8);
+    g.fillRect(ox - 12 * sx, cy - 11 * sx * 1.6, 34 * sx, 22 * sx * 1.6); g.fillRect(ox + 98 * sx, cy - 6 * sx * 1.6, 26 * sx, 20 * sx * 1.6);
+    g.fillStyle = '#16181c'; g.font = `600 ${10 * W / 176}px "IBM Plex Sans", sans-serif`; g.textAlign = 'center';
+    g.fillText('Lobby 7', ox + 5 * sx, cy - 26 * W / 176); g.fillText('Lobby 10', ox + 111 * sx, cy + 30 * W / 176); g.fillText('Bldg 8', ox + CORRIDOR_LEN * sx - 6, cy - 14 * W / 176);
+    g.fillStyle = '#a31f34'; g.beginPath(); g.arc(ox + player.x * sx, cy + player.z * sx * 1.6, 5 * W / 176, 0, TAU); g.fill();
+    return;
+  }
+  const mp = world.map; const scale = (W / 176) * 0.55 * (player.riding ? 0.8 : 1);
+  const rot = settings.northUp ? 0 : cam.yaw;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#cfc9bd'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(W / 2, H / 2); g.rotate(rot); g.scale(scale, scale);
+  g.drawImage(mp.canvas, mp.x0 - player.x, mp.z0 - player.z);
+  // markers
+  for (const mk of markerList()) {
+    let dx = mk.x - player.x, dz = mk.z - player.z; const d = Math.hypot(dx, dz); const lim = (W / 2 - 10) / scale;
+    if (d > lim) { dx = dx / d * lim; dz = dz / d * lim; }
+    g.fillStyle = mk.label === 'Waypoint' ? '#1f6fd1' : run ? '#e5a800' : '#a31f34';
+    g.beginPath(); g.arc(dx, dz, 6 / scale, 0, TAU); g.fill(); g.lineWidth = 2 / scale; g.strokeStyle = '#fff'; g.stroke();
+  }
+  g.fillStyle = '#5a6270';
+  for (const n of crowd.npcs) { const dx = n.x - player.x, dz = n.z - player.z; if (Math.abs(dx) < 200 && Math.abs(dz) < 200) { g.beginPath(); g.arc(dx, dz, 2.2 / scale, 0, TAU); g.fill(); } }
+  if (bike.root.visible && !player.riding) { g.fillStyle = '#a31f34'; g.fillRect(bike.x - player.x - 3 / scale, bike.z - player.z - 3 / scale, 6 / scale, 6 / scale); }
+  g.rotate(-player.heading);
+  g.fillStyle = '#a31f34'; g.strokeStyle = '#fff'; g.lineWidth = 2 / scale;
+  g.beginPath(); g.moveTo(0, 9 / scale); g.lineTo(6 / scale, -6 / scale); g.lineTo(0, -3 / scale); g.lineTo(-6 / scale, -6 / scale); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+  // north tick
+  g.save(); g.translate(W / 2, H / 2); g.rotate(rot); g.translate(0, -(H / 2 - 12 * (W / 176)));
+  g.fillStyle = '#16181c'; g.font = `700 ${12 * (W / 176)}px "Barlow Condensed", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.rotate(-rot); g.fillText('N', 0, 0); g.restore();
+}
+
+const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
+function openMap() {
+  if (state !== 'play') return;
+  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Lobby 10 or the Building 8 doors.'); return; }
+  document.exitPointerLock?.();
+  bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
+  $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
+}
+function resizeBigMap() { const c = $('bigmap'); const dpr = Math.min(2, devicePixelRatio || 1); c.width = innerWidth * dpr | 0; c.height = innerHeight * dpr | 0; }
+function drawBigMap() {
+  const c = $('bigmap'), g = c.getContext('2d'); const dpr = c.width / innerWidth || 1; const W = c.width, H = c.height;
+  const mp = world.map; const z = bigmap.zoom * dpr;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#cfc9bd'; g.fillRect(0, 0, W, H);
+  g.setTransform(z, 0, 0, z, W / 2 - bigmap.cx * z, H / 2 - bigmap.cz * z);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(mp.canvas, mp.x0, mp.z0);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const toS = (x, zz) => [W / 2 + (x - bigmap.cx) * z, H / 2 + (zz - bigmap.cz) * z];
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  if (bigmap.zoom > 0.45) {
+    g.font = `600 ${11 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = 'rgba(40,60,40,0.85)';
+    for (const a of world.data.A) { if (a.n.length > 28) continue; let sx = 0, sz = 0; const n = a.p.length / 2; for (let i = 0; i < a.p.length; i += 2) { sx += a.p[i]; sz += a.p[i + 1]; } const [x, y] = toS(sx / n, sz / n); if (x > 0 && x < W && y > 0 && y < H) g.fillText(a.n, x, y); }
+  }
+  if (bigmap.zoom > 0.35) {
+    g.font = `700 ${(bigmap.zoom > 1.2 ? 15 : 12) * dpr}px "Barlow Condensed", sans-serif`;
+    for (const grp of world.byRef.values()) {
+      if (grp.area < (bigmap.zoom > 1 ? 150 : 700)) continue;
+      const [x, y] = toS(grp.cx, grp.cz); if (x < 0 || x > W || y < 0 || y > H) continue;
+      g.fillStyle = 'rgba(255,255,255,0.9)'; const tw = g.measureText(grp.ref).width + 8 * dpr; g.fillRect(x - tw / 2, y - 9 * dpr, tw, 18 * dpr);
+      g.fillStyle = '#7b1526'; g.fillText(grp.ref, x, y + 1);
+      if (bigmap.zoom > 1.6 && grp.label) { g.font = `500 ${11 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = '#26282c'; g.fillText(grp.label, x, y + 16 * dpr); g.font = `700 15px "Barlow Condensed", sans-serif`; g.font = `700 ${15 * dpr}px "Barlow Condensed", sans-serif`; }
+    }
+  }
+  for (const mk of markerList()) {
+    const [x, y] = toS(mk.x, mk.z);
+    g.fillStyle = mk.label === 'Waypoint' ? '#1f6fd1' : '#a31f34'; g.beginPath(); g.arc(x, y, 8 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke();
+    g.font = `600 ${12 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = '#16181c'; g.fillText(mk.label, x, y - 18 * dpr);
+  }
+  const [px, py] = toS(player.x, player.z);
+  g.save(); g.translate(px, py); g.rotate(-player.heading); g.fillStyle = '#a31f34'; g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;
+  g.beginPath(); g.moveTo(0, 12 * dpr); g.lineTo(8 * dpr, -8 * dpr); g.lineTo(0, -4 * dpr); g.lineTo(-8 * dpr, -8 * dpr); g.closePath(); g.fill(); g.stroke(); g.restore();
+  $('mapTravel').disabled = !waypoint;
+}
+{
+  const c = $('bigmap');
+  const pointers = new Map();
+  let tap = null;
+  const point = (e) => {
+    const r = c.getBoundingClientRect();
+    return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 };
+  };
+  const zoomAt = (from, to, factor) => {
+    const oldZoom = bigmap.zoom;
+    bigmap.zoom = clamp(oldZoom * factor, 0.15, 5);
+    bigmap.cx += from.x / oldZoom - to.x / bigmap.zoom;
+    bigmap.cz += from.y / oldZoom - to.y / bigmap.zoom;
+    drawBigMap();
+  };
+  const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  c.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || pointers.size >= 2) return;
+    const p = point(e);
+    tap = pointers.size === 0 ? { id: e.pointerId, ...p } : null;
+    pointers.set(e.pointerId, p);
+    c.setPointerCapture?.(e.pointerId);
+  });
+  c.addEventListener('pointermove', (e) => {
+    const previous = pointers.get(e.pointerId);
+    if (!previous) return;
+    const next = point(e);
+    if (tap && Math.hypot(next.x - tap.x, next.y - tap.y) >= 6) tap = null;
+    pointers.set(e.pointerId, next);
+    if (pointers.size === 1) { zoomAt(previous, next, 1); return; }
+    const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
+    const before = Math.max(1, Math.hypot(previous.x - other.x, previous.y - other.y));
+    const after = Math.max(1, Math.hypot(next.x - other.x, next.y - other.y));
+    zoomAt(midpoint(previous, other), midpoint(next, other), after / before);
+  });
+  const clearPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (tap?.id === e.pointerId) tap = null;
+  };
+  c.addEventListener('pointerup', (e) => {
+    if (tap?.id === e.pointerId) {
+      const p = point(e);
+      waypoint = { x: bigmap.cx + p.x / bigmap.zoom, z: bigmap.cz + p.y / bigmap.zoom };
+      setWaypointMarker(); drawBigMap();
+    }
+    clearPointer(e);
+  });
+  c.addEventListener('pointercancel', clearPointer);
+  c.addEventListener('lostpointercapture', clearPointer);
+  c.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const p = point(e);
+    zoomAt(p, p, e.deltaY > 0 ? 0.87 : 1.15);
+  }, { passive: false });
+  $('mapClose').onclick = closeOverlays;
+  $('mapClear').onclick = () => { waypoint = null; setWaypointMarker(); drawBigMap(); };
+  $('mapTravel').onclick = () => { if (!waypoint) return; const s = findOpenSpot(waypoint.x, waypoint.z); teleport(s.x, s.z); closeOverlays(); toast('On your way', 'You arrived at the waypoint.'); };
+}
+let wpMarker = null;
+function setWaypointMarker() {
+  if (wpMarker) { scene.remove(wpMarker); wpMarker = null; }
+  if (waypoint) { wpMarker = makeMarker(0x4a9bff); wpMarker.position.set(waypoint.x, 0, waypoint.z); }
+}
+
+// ------------------------------------------------------------------ panels
+let panelKind = null, panelTab = null;
+function openPanel(kind, tab) {
+  document.exitPointerLock?.();
+  panelKind = kind; keys.clear();
+  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
+  panelTab = tab || tabs[0] || null;
+  $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
+  const tabEl = $('panelTabs'); tabEl.innerHTML = ''; tabEl.hidden = !tabs.length;
+  for (const t of tabs) {
+    const b = document.createElement('button'); b.className = 'tab'; b.textContent = t; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(t === panelTab));
+    b.onclick = () => { panelTab = t; for (const x of tabEl.children) x.setAttribute('aria-selected', String(x === b)); renderPanel(); };
+    tabEl.appendChild(b);
+  }
+  $('panel').hidden = false; renderPanel();
+}
+function closeOverlays() {
+  $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
+  if (state === 'customize') { state = 'title'; $('title').hidden = false; }
+}
+$('panelClose').onclick = closeOverlays;
+$('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel')) closeOverlays(); });
+
+const KEYMAP = [
+  ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
+  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
+];
+function swatchRow(key, options) {
+  return `<div class="swatches">${options.map((c) => `<button class="sw" style="background:${c}" data-k="${key}" data-v="${c}" aria-label="${key} ${c}" aria-pressed="${look[key] === c}"></button>`).join('')}</div>`;
+}
+function chipRow(key, options, labels) {
+  return `<div class="chips">${options.map((c, i) => `<button class="chip" data-k="${key}" data-v="${c}" aria-pressed="${look[key] === c}">${labels ? labels[i] : c || 'Blank'}</button>`).join('')}</div>`;
+}
+const fmtT = (s) => s ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` : '—';
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function renderPanel() {
+  const body = $('panelBody'), foot = $('panelFoot'); foot.innerHTML = '';
+  if (panelKind === 'settings') {
+    if (panelTab === 'Controls') {
+      body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
+        <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>`;
+    } else if (panelTab === 'Fun mode') {
+      const F = [['doubleJump', 'Double jump', 'Jump again in mid-air.'], ['glider', 'Glider', 'Hold Space while falling to glide down.'], ['fastClimb', 'Fast climbing', 'Scale the Green Building in seconds.'], ['moon', 'Moon gravity', 'Jumps go much higher. Landings are gentle.'], ['speed', 'Super speed', 'Run and ride about twice as fast.']];
+      body.innerHTML = F.map(([k, t, d]) => `<label class="row"><span>${t}<small>${d}</small></span><input type="checkbox" class="switch" id="fun-${k}" data-fun="${k}" ${settings.fun[k] ? 'checked' : ''}></label>`).join('');
+      body.querySelectorAll('[data-fun]').forEach((el) => { el.onchange = () => { settings.fun[el.dataset.fun] = el.checked; saveSettings(); }; });
+    } else if (panelTab === 'Display') {
+      body.innerHTML = `
+        <label class="row"><span>Graphics quality<small>Lower this if the game feels slow.</small></span><select id="set-quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (no shadows)</option></select></label>
+        <label class="row"><span>Time of day<small>Cambridge time follows the real clock in Massachusetts.</small></span><select id="set-time"><option value="live">Cambridge time (live)</option><option value="cycle">Fast day cycle</option><option value="morning">Morning</option><option value="noon">Midday</option><option value="golden">Golden hour</option><option value="night">Night</option></select></label>
+        <label class="row"><span>Snow<small>Weather is simulated from Boston averages for today's date.</small></span><select id="set-snow"><option value="auto">Match the weather</option><option value="on">Always snow</option><option value="off">Never snow</option></select></label>
+        <label class="row"><span>Mouse sensitivity</span><select id="set-sens"><option value="0.5">Low</option><option value="1">Normal</option><option value="1.6">High</option><option value="2.4">Very high</option></select></label>
+        <label class="row"><span>Minimap points north</span><input type="checkbox" class="switch" id="set-north" ${settings.northUp ? 'checked' : ''}></label>
+        <label class="row"><span>Show controls in the corner</span><input type="checkbox" class="switch" id="set-help" ${settings.help ? 'checked' : ''}></label>
+        <label class="row"><span>Show frame rate</span><input type="checkbox" class="switch" id="set-fps" ${settings.fps ? 'checked' : ''}></label>
+        <label class="row"><span>Sound<small>City hum, wind, birds, footsteps. Generated live, no downloads.</small></span><input type="checkbox" class="switch" id="set-sound" ${settings.sound ? 'checked' : ''}></label>
+        <label class="row"><span>Volume</span><select id="set-volume"><option value="0.25">Quiet</option><option value="0.6">Normal</option><option value="1">Loud</option></select></label>
+        <label class="row"><span>Season<small>Changes the trees and grass. Takes effect after a reload.</small></span><select id="set-season"><option value="auto">Match today's date</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="fall">Fall</option><option value="winter">Winter</option></select></label>`;
+      $('set-quality').value = settings.quality; $('set-time').value = settings.time; $('set-snow').value = settings.snow; $('set-sens').value = String(settings.sens);
+      $('set-quality').onchange = (e) => { settings.quality = e.target.value; settings.qualityChosen = true; saveSettings(); applyQuality(); };
+      $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
+      $('set-snow').onchange = (e) => { settings.snow = e.target.value; saveSettings(); updateClock(); };
+      $('set-sens').onchange = (e) => { settings.sens = +e.target.value; saveSettings(); };
+      $('set-north').onchange = (e) => { settings.northUp = e.target.checked; saveSettings(); };
+      $('set-help').onchange = (e) => { settings.help = e.target.checked; $('help').hidden = !settings.help; saveSettings(); };
+      $('set-volume').value = String(settings.volume); $('set-season').value = settings.season || 'auto';
+      $('set-sound').onchange = (e) => { settings.sound = e.target.checked; saveSettings(); sfx.start(); sfx.setEnabled(settings.sound, settings.volume); };
+      $('set-volume').onchange = (e) => { settings.volume = +e.target.value; saveSettings(); sfx.setEnabled(settings.sound, settings.volume); };
+      $('set-season').onchange = (e) => { settings.season = e.target.value; saveSettings(); toast('Season', 'Reload the page to see the new season.'); };
+      $('set-fps').onchange = (e) => { settings.fps = e.target.checked; $('fps').hidden = !settings.fps; saveSettings(); };
+    } else {
+      body.innerHTML = `<p style="margin:0;line-height:1.55;max-width:60ch">A walkable model of the MIT campus and its neighborhood, generated from OpenStreetMap: building footprints and heights, roads, footpaths, lawns, trees, and the Charles River. Heights come from the map where mappers recorded them, so some buildings are estimates.</p>
+        <p class="muted" style="margin:0;line-height:1.55;font-size:13px">Unofficial fan project, not affiliated with or endorsed by MIT. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap contributors</a>, available under the Open Database License. ${esc(world.data.credit.split('Snapshot')[1] ? 'Snapshot' + world.data.credit.split('Snapshot')[1] : '')}.</p>
+        <div class="row"><span>Reset progress<small>Clears best times, the tour, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
+      $('resetBtn').onclick = (e) => {
+        const b = e.currentTarget;
+        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
+        else { b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; }
+      };
+    }
+    const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = 'Resume'; done.onclick = closeOverlays; foot.appendChild(done);
+    if (state === 'play') { const mm = document.createElement('button'); mm.className = 'btn small'; mm.textContent = 'Customize character'; mm.onclick = () => openPanel('customize'); foot.prepend(mm); }
+  } else if (panelKind === 'customize') {
+    body.innerHTML = `<div class="cust-grid">
+      <div><label class="lbl" for="c-name">Name</label><input type="text" id="c-name" maxlength="18" value="${esc(look.name)}"></div>
+      <div><span class="lbl">Hoodie</span>${swatchRow('hoodie', LOOK_OPTIONS.hoodie)}</div>
+      <div><span class="lbl">Hoodie print (your course number)</span>${chipRow('chest', LOOK_OPTIONS.chest)}</div>
+      <div><span class="lbl">Skin</span>${swatchRow('skin', LOOK_OPTIONS.skin)}</div>
+      <div><span class="lbl">Hair</span>${chipRow('hairStyle', LOOK_OPTIONS.hairStyle, ['Short', 'Long', 'Bun', 'Beanie', 'Buzz', 'Curly'])}</div>
+      <div><span class="lbl">Hair color</span>${swatchRow('hair', LOOK_OPTIONS.hair)}</div>
+      <div><span class="lbl">Pants</span>${swatchRow('pants', LOOK_OPTIONS.pants)}</div>
+      <label class="row"><span>Backpack</span><input type="checkbox" class="switch" id="c-pack" ${look.backpack ? 'checked' : ''}></label>
+    </div>`;
+    body.querySelectorAll('[data-k]').forEach((el) => {
+      el.onclick = () => { look[el.dataset.k] = el.dataset.v; body.querySelectorAll(`[data-k="${el.dataset.k}"]`).forEach((x) => x.setAttribute('aria-pressed', String(x === el))); rebuildPerson(); };
+    });
+    $('c-name').oninput = (e) => { look.name = e.target.value.trim() || 'You'; store.set('look', look); };
+    $('c-pack').onchange = (e) => { look.backpack = e.target.checked; rebuildPerson(); };
+    const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = state === 'customize' ? 'Done' : 'Back to the game'; done.onclick = closeOverlays; foot.appendChild(done);
+  } else if (panelKind === 'missions') {
+    if (panelTab === 'Activities') {
+      const b = progress.best;
+      const acts = [
+        ['01', 'smoot', 'Smoot the Bridge', 'In 1958, fraternity pledge Oliver Smoot was laid end to end across the Harvard Bridge to measure it: 364.4 smoots, plus or minus one ear. Cross from Cambridge to Boston as fast as you can without leaving the bridge.', `Best <b>${fmtT(b.smoot)}</b>`],
+        ['02', 'dome', 'Hack the Dome', 'Students have put a police cruiser, a fire truck and plenty more on the Great Dome. Start in Killian Court, climb Building 10, and leave your own hack on top. Hold Space against any wall to climb.', `Best <b>${fmtT(b.dome)}</b> · ${progress.hacks.length} hack${progress.hacks.length === 1 ? '' : 's'} placed`],
+        ['03', 'food', 'Free Food Run', 'Someone just posted to the free food list. Get there before it is gone, then the next post goes up somewhere else. Five in a row wins.', `Best <b>${fmtT(b.food)}</b>${b.foodMax ? ` · most grabbed ${b.foodMax}` : ''}`],
+        ['05', 'sprint', 'Infinite Sprint', 'Run the whole Infinite Corridor, Lobby 7 to Building 8: 251 meters of terrazzo. Dodge the students.', `Best <b>${fmtT(b.sprint)}</b>`],
+        ['06', 'mithenge', 'Watch MIThenge', 'Twice a year the setting sun lines up exactly with the Infinite Corridor. This jumps the clock to November 12 just before sunset and puts you in the hallway.', progress.ach.mithenge ? '<b>Seen it</b>' : 'Not seen yet'],
+        ['07', 'rats', 'Brass Rats', 'Twelve class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all.', `<b>${rats.count}</b> of ${rats.total} found`],
+        ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
+      ];
+      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div></div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
+      body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = rats.hint(); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
+      body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => { const id = el.dataset.start; if (['food', 'sprint', 'mithenge'].includes(id)) startRun(id); else { const a = ACTS[id]; const s = findOpenSpot(a.start.x - (id === 'smoot' ? world.bridge.ux * 3 : 0), a.start.z - (id === 'smoot' ? world.bridge.uz * 3 : 0)); teleport(s.x, s.z, id === 'dome' ? spawn.heading : Math.atan2(-world.bridge.ux, -world.bridge.uz)); cam.yaw = player.heading + Math.PI; closeOverlays(); toast(a.name, 'Step into the red ring and press E to start.'); } }; });
+      body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
+      if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
+    } else if (panelTab === 'Campus tour') {
+      const n = TOUR.filter((t) => progress.tour[t.id]).length;
+      body.innerHTML = `<p style="margin:0">Visit landmarks to check them off. <span class="mono">${n} / ${TOUR.length}</span></p><div class="tour">${TOUR.map((t) => `<span class="${progress.tour[t.id] ? 'done' : ''}">${progress.tour[t.id] ? '✓' : '○'} ${t.name}</span>`).join('')}</div>`;
+    } else {
+      body.innerHTML = `<div class="ach">${Object.entries(ACH).map(([k, [t, d]]) => `<div class="${progress.ach[k] ? 'got' : ''}"><b>${progress.ach[k] ? '✓ ' : ''}${t}</b>${d}</div>`).join('')}</div>`;
+    }
+    const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = 'Close'; done.onclick = closeOverlays; foot.appendChild(done);
+  }
+}
+function rebuildPerson() {
+  store.set('look', look);
+  const old = person; person = buildPerson(look); person.root.position.copy(old.root.position); person.root.rotation.copy(old.root.rotation);
+  scene.remove(old.root); disposePerson(old); scene.add(person.root);
+}
+
+// ------------------------------------------------------------------ screens
+const TIPS = [
+  ['look', 'Look around: click the view, then move the mouse', 'Look around by dragging the right side'],
+  ['climb', 'Climb a building: hold Space while walking into a wall', 'Hold Jump while moving into a wall to climb'],
+  ['bike', 'Ride a bike: press B, then E', 'Tap Bike, then Action to ride'],
+  ['corridor', 'Walk the Infinite Corridor: enter at Lobby 7 on Mass Ave'],
+  ['activity', 'Start an activity: press J', 'Open Activities with the flag button'],
+  ['rat', 'Find a Brass Rat hidden on campus'],
+];
+function updateTips() {
+  progress.tips = progress.tips || {};
+  const t = progress.tips; let changed = false;
+  const mark = (k, v) => { if (v && !t[k]) { t[k] = true; changed = true; } };
+  mark('look', cam.lastLook > 0); mark('climb', player.climbing); mark('bike', player.riding); mark('corridor', inside); mark('activity', !!run); mark('rat', rats && rats.count > 0);
+  const all = TIPS.every(([k]) => t[k]);
+  const show = state === 'play' && !photo && !progress.tipsHidden && !all;
+  $('tips').hidden = !show;
+  if (changed) saveProgress();
+  if (show && (changed || !$('tipsList').childElementCount)) {
+    $('tipsList').innerHTML = TIPS.map(([k, s, touchText]) => `<div class="tip ${t[k] ? 'done' : ''}"><i>${t[k] ? '✓' : ''}</i><span>${touch.active && touchText ? touchText : s}</span></div>`).join('');
+  }
+}
+$('tipsClose').onclick = () => { progress.tipsHidden = true; saveProgress(); $('tips').hidden = true; };
+let photo = false;
+function togglePhoto() {
+  photo = !photo;
+  $('hud').hidden = photo; $('labels').hidden = photo; $('touch').hidden = photo || !touch.active;
+  if (photo) { cam.distBeforePhoto = cam.dist; toast('Photo mode', 'HUD hidden. Scroll to zoom out, drag to orbit, P to return.', 3); setTimeout(() => { $('toast').classList.remove('show'); }, 2500); }
+  else { cam.dist = cam.distBeforePhoto || cam.dist; resize(); }
+}
+// Drop graphics quality once if the first seconds of play run slowly.
+let perf = { t: 0, frames: 0, checked: false };
+function autoQuality(dt) {
+  if (perf.checked || settings.qualityChosen) return;
+  perf.t += dt; perf.frames++;
+  if (perf.t < 5) return;
+  const fps = perf.frames / perf.t; perf.t = 0; perf.frames = 0;
+  if (fps < 33 && settings.quality !== 'low') {
+    settings.quality = settings.quality === 'high' ? 'medium' : 'low'; saveSettings(); applyQuality();
+    toast('Graphics', `Switched to ${settings.quality === 'medium' ? 'Medium' : 'Low'} quality for smoother play (${Math.round(fps)} fps). Change it in Settings.`, 5);
+    if (settings.quality === 'low') perf.checked = true;
+  } else perf.checked = true;
+}
+function startPlay() {
+  state = 'play'; $('title').hidden = true; $('hud').hidden = false;
+  sfx.start(); sfx.setEnabled(settings.sound, settings.volume);
+  $('help').hidden = !settings.help; $('fps').hidden = !settings.fps;
+  if (touch.active) showTouch();
+  cam.cur = cam.dist; updateClock(); updateLocation(); resize();
+  if (!progress.seenIntro) { progress.seenIntro = true; saveProgress(); toast('Welcome to Killian Court', touch.active ? 'Drag the left side to walk and the right side to look. The flag button lists activities.' : 'Click the view to look around. Press J for activities, M for the map.', 6); }
+}
+$('btnPlay').onclick = () => startPlay();
+$('btnCustomize').onclick = () => { state = 'customize'; $('title').hidden = true; openPanel('customize'); };
+$('btnMissions').onclick = () => openPanel('missions');
+$('btnMap').onclick = () => openMap();
+$('btnSettings').onclick = () => openPanel('settings');
+$('tQuit').onclick = () => endRun(false, 'You quit the run.');
+
+// ------------------------------------------------------------------ camera
+const head = new THREE.Vector3(), camDir = new THREE.Vector3();
+let flyover = null;
+function buildFlyover() {
+  const gd = world.greatDome || { cx: 10, cz: -15, top: 51 };
+  const ax = axis.x, az = axis.z, px = -az, pz = ax;
+  const court = landmarks?.court || { x: gd.cx + ax * 90, z: gd.cz + az * 90 };
+  const g54 = world.byRef.get('54') || { cx: 233, cz: -77 }, st = world.byRef.get('32') || { cx: 97, cz: -190 };
+  const br = world.bridge || { ax: 178, az: 851, bx: -35, bz: 269 };
+  const bm = { x: (br.ax + br.bx) / 2, z: (br.az + br.bz) / 2 };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const pos = [
+    V(court.x + ax * 330 + px * 60, 110, court.z + az * 330 + pz * 60),
+    V(court.x + ax * 70, 26, court.z + az * 70),
+    V(gd.cx + px * 70 + ax * 25, 62, gd.cz + pz * 70 + az * 25),
+    V((gd.cx + st.cx) / 2 - px * 40, 85, (gd.cz + st.cz) / 2 - pz * 40),
+    V(g54.cx + 90, 70, g54.cz + 60),
+    V(bm.x + px * 140, 45, bm.z + pz * 140),
+    V(bm.x - px * 90 - ax * 40, 30, bm.z - pz * 90 - az * 40),
+  ];
+  const look = [
+    V(gd.cx, 30, gd.cz), V(gd.cx, gd.top * 0.8, gd.cz), V(gd.cx, 40, gd.cz), V(st.cx, 20, st.cz), V(g54.cx, 60, g54.cz), V(bm.x, 5, bm.z), V(court.x, 15, court.z),
+  ];
+  return { pos: new THREE.CatmullRomCurve3(pos, true, 'centripetal'), look: new THREE.CatmullRomCurve3(look, true, 'centripetal') };
+}
+let debugCam = null, debugFollow = null, debugTrack = null;
+function updateCamera(dt) {
+  if (debugCam) { camera.position.set(debugCam[0], debugCam[1], debugCam[2]); camera.lookAt(debugCam[3], debugCam[4], debugCam[5]); return; }
+  if (debugTrack) { const [o, ang, d, h] = debugTrack; const r = o.root || o; const a = r.rotation.y + ang; camera.position.set(r.position.x + Math.sin(a) * d, r.position.y + h, r.position.z + Math.cos(a) * d); camera.lookAt(r.position.x, r.position.y + 0.9, r.position.z); return; }
+  if (debugFollow) { const [ang, d, h] = debugFollow; const a = player.heading + ang; camera.position.set(player.x + Math.sin(a) * d, player.y + h, player.z + Math.cos(a) * d); camera.lookAt(player.x, player.y + 0.95, player.z); return; }
+  if (state === 'title' || state === 'loading') {
+    if (!flyover) flyover = buildFlyover();
+    const u = (time * 0.0125) % 1;
+    camera.position.copy(flyover.pos.getPointAt(u));
+    camera.lookAt(flyover.look.getPointAt(u));
+    return;
+  }
+  if (state === 'customize') {
+    const a = player.heading + Math.sin(time * 0.4) * 0.5;
+    camera.position.set(player.x + Math.sin(a) * 3.1, player.y + 1.45, player.z + Math.cos(a) * 3.1);
+    camera.lookAt(player.x, player.y + 1.05, player.z); return;
+  }
+  // auto-follow behind the player while moving, unless the player is steering the camera
+  const moving = player.riding ? player.speed > 1 : Math.hypot(player.vx, player.vz) > 1;
+  if (moving && time - cam.lastLook > 1.6 && !cam.fp && !player.climbing) {
+    let d = (player.heading + Math.PI) - cam.yaw; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
+    cam.yaw += d * Math.min(1, dt * (player.riding ? 1.6 : 0.6));
+  }
+  head.set(player.x, player.y + (player.swimming ? 0.35 : player.riding ? 1.75 : 1.6), player.z);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  camDir.set(Math.sin(cam.yaw) * cp, sp, Math.cos(cam.yaw) * cp);
+  if (cam.fp) {
+    camera.position.copy(head).addScaledVector(camDir, -0.15);
+    camera.lookAt(head.x - camDir.x, head.y - camDir.y, head.z - camDir.z);
+    return;
+  }
+  let d = inside ? Math.min(cam.dist, 4.2) : cam.dist;
+  for (let s = 0.5; s < d; s += 0.45) {
+    const x = head.x + camDir.x * s, y = head.y + camDir.y * s, z = head.z + camDir.z * s;
+    if (env().solidAt(x, y, z) || y < env().groundAt(x, z, y) + 0.25) { d = Math.max(0.5, s - 0.4); break; }
+  }
+  cam.cur += (d - cam.cur) * Math.min(1, dt * (d < cam.cur ? 18 : 4));
+  camera.position.copy(head).addScaledVector(camDir, cam.cur);
+  camera.lookAt(head);
+  person.root.visible = cam.cur > 1.25;
+}
+
+// ------------------------------------------------------------------ loop
+let audioT = 0, audioEnv = null, mithengeSounded = false;
+let last, hudT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const dt = clamp((t - (last ?? t)) / 1000, 0, 0.05); last = t; time += dt;
+  if (!world || !sky) return;
+  if (settings.time === 'live') gameMinutes += dt / 60;
+  else if (settings.time === 'cycle') gameMinutes += dt;
+  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(dt); }
+  else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
+  if (!inside) {
+    crowd.update(dt, player);
+    traffic.update(dt, state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
+    cyclists?.update(dt, state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
+    boats.update(dt, time);
+    street.update(time);
+    if (state === 'play') geese.update(dt, player, sfx);
+    const amb = state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
+    birds?.update(dt, time, amb, nightLevel); squirrels?.update(dt, amb);
+  } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
+  updateTim(dt);
+  animateMarkers(time);
+  updateCamera(dt);
+  const focus = state === 'play' || state === 'customize' ? head.set(player.x, player.y, player.z) : new THREE.Vector3(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
+  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, focus.clone(), camera, dt);
+  world.setNight(night); nightLevel = night;
+  if (!inside) street.updateLighting(dt, camera.position, night, settings.quality);
+  setClouds(sky.cloudTime, sky.cloud, night);
+  if (sky.lightDir) { leafSun.dir.value.copy(sky.lightDir); leafSun.col.value.copy(sky.sun.color).multiplyScalar(sky.sun.intensity * 0.22 * (1 - night)); }
+  world.update(dt, time, sky); landmarks?.update?.(dt, time, night);
+  westBuildings?.update(dt, time, night); lindeMusic?.update(night); computingBuilding?.update(night);
+  eastBuildingAudit?.update(night);
+  R3.setExposure(sky.exposure);
+  // sun shafts only when the sun is low and in front of the camera, and the sky isn't overcast
+  {
+    const sd = sky.u.sunDir.value; const e = sky.elev;
+    const low = THREE.MathUtils.smoothstep(e, -1.5, 3) * (1 - THREE.MathUtils.smoothstep(e, 16, 32)) * (1 - sky.cloud * 0.8);
+    const fwd = camera.getWorldDirection(_v3a); const facing = THREE.MathUtils.smoothstep(fwd.dot(sd), 0.15, 0.55);
+    R3.setSun(sd, inside ? 0 : low * facing * 0.85, _c3a.setRGB(1.0, 0.8 + 0.12 * THREE.MathUtils.smoothstep(e, 2, 20), 0.55 + 0.2 * THREE.MathUtils.smoothstep(e, 2, 20)));
+  }
+  windTime.value = time;
+  R3.setScene(inside ? corridor.scene : scene);
+  if (state === 'play') {
+    audioT -= dt;
+    if (audioT <= 0) {
+      audioT = 0.25;
+      let w = 0; if (!inside) for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [0, 0]]) if (world.typeAt(player.x + dx, player.z + dz) === 1) w += 0.2;
+      let cd = 999; if (!inside) for (const c of traffic.cars) { const d = Math.hypot(c.x - player.x, c.z - player.z); if (d < cd) cd = d; }
+      audioEnv = { inside, height: Math.max(0, player.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, carDist: cd, wind: sky.cloud, swimming: player.swimming, season: world.season };
+    }
+    if (audioEnv) sfx.update(dt, audioEnv);
+    if (inside && corridor.mithenge > 0.5 && !mithengeSounded) { mithengeSounded = true; sfx.pad(); }
+    if (!inside || corridor.mithenge < 0.1) mithengeSounded = false;
+  }
+  if (inside) R3.setExposure(1.0);
+  if (grass && grass.mesh.visible && !inside) grass.update(camera.position.x * 0.3 + (state === 'play' ? player.x : camera.position.x) * 0.7, camera.position.z * 0.3 + (state === 'play' ? player.z : camera.position.z) * 0.7);
+  if (!inside) trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
+  R3.render(dt);
+  updateToast(dt);
+  if (state === 'play') {
+    updateLabels(); drawMinimap();
+    hudT -= dt;
+    if (hudT <= 0) {
+      hudT = 0.25; updateLocation(); updateClock();
+      const it = findInteraction(); interactTarget = it; $('prompt').hidden = !it || overlayOpen();
+      if (it) {
+        $('promptKey').textContent = touch.active ? (it.key === 'Space' ? 'Jump' : 'Action') : it.key;
+        $('promptText').textContent = it.text;
+      }
+    }
+    tourCheckT -= dt; if (tourCheckT <= 0) { tourCheckT = 0.5; checkTour(); updateTips(); }
+    const rat = rats.update(time, player, inside);
+    if (rat) { saveProgress(); toast('Brass Rat', `Found one ${rat.hint}. ${rats.count} of ${rats.total}.`); if (rats.count === rats.total) unlock('rats'); }
+    if (settings.fps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${renderer.info.render.calls} draws`; fpsAcc = 0; fpsN = 0; } }
+  } else { for (const t2 of tagPool) t2.el.hidden = true; }
+  pressed.clear(); touch.jumpPressed = false;
+  slowT += dt; if (slowT > 2 && state === 'play') { slowT = 0; snapshotState(); }
+}
+requestAnimationFrame(loop);
+
+// keep the player where they were if the page is updated while open
+let lastSnap = null;
+function snapshotState() { lastSnap = { p: [player.x, player.y, player.z], heading: player.heading, yaw: cam.yaw, playing: state === 'play' }; }
+window.claude?.hot?.snapshot?.(() => { snapshotState(); return lastSnap; });
+if (/[?&]debug\b/.test(location.search)) window.__sim = { player, cam, settings, progress, get world() { return world; }, get run() { return run; }, get landmarks() { return landmarks; }, shotCam(...a) { debugCam = a.length ? a : null; return 0; }, followCam(...a) { debugFollow = a.length ? a : null; return 0; }, trackCam(...a) { debugTrack = a.length ? a : null; return 0; }, get cyclists() { return cyclists; }, get traffic() { return traffic; }, get sky() { return sky; }, setEnv(k) { scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial) m.envMapIntensity = (m.userData.env0 ??= m.envMapIntensity) * k; }); return k; }, get renderer() { return R3.r; }, setWeather(k) { weatherOverride = k; return k; }, get birds() { return birds; }, get squirrels() { return squirrels; }, sunDir() { const d = sky.u.sunDir.value; return { x: d.x, y: d.y, z: d.z }; }, get crowd() { return crowd; },
+  // aerial view of a building from a compass bearing: elevation angle in degrees, distance from its edge
+  aerial(ref, bearing, dist = 90, elev = 25) {
+    const g = world.byRef.get(ref); if (!g) return 'no ' + ref;
+    let sx = 0, sz = 0, sa = 0, top = 0; for (const p of g.parts) { sx += p.cx * p.area; sz += p.cz * p.area; sa += p.area; top = Math.max(top, p.top); }
+    const cx = sx / sa, cz = sz / sa; const ux = Math.sin(bearing * Math.PI / 180), uz = -Math.cos(bearing * Math.PI / 180);
+    const e = elev * Math.PI / 180; const ty = top * 0.45;
+    debugCam = [cx + ux * dist * Math.cos(e), ty + dist * Math.sin(e), cz + uz * dist * Math.cos(e), cx, ty, cz];
+    teleport(cx + ux * (dist * 0.7), cz + uz * (dist * 0.7), 0); return g.name || ref;
+  },
+  viewFrom(ref, bearing, dist = 40, pitch = 0.1) {
+    const g = world.byRef.get(ref); if (!g) return 'no ' + ref;
+    let sx = 0, sz = 0, sa = 0; for (const p of g.parts) { sx += p.cx * p.area; sz += p.cz * p.area; sa += p.area; }
+    const cx = sx / sa, cz = sz / sa; const ux = Math.sin(bearing * Math.PI / 180), uz = -Math.cos(bearing * Math.PI / 180);
+    let t = 0; while (t < 400 && g.parts.some((p) => world.inside(p, cx + ux * t, cz + uz * t))) t += 1;
+    let d = t + dist; while (d > t + 8 && (!world.isLand(cx + ux * d, cz + uz * d) || world.solidAt(cx + ux * d, 1, cz + uz * d))) d -= 2;
+    teleport(cx + ux * d, cz + uz * d, Math.atan2(-ux, -uz)); cam.yaw = player.heading + Math.PI; cam.pitch = pitch; cam.dist = 3.5; return (g.name || ref) + ' d=' + d.toFixed(0);
+  },
+  viewRef(ref, dist = 45, pitch = 0.12) {
+    const g = world.byRef.get(ref); if (!g) return 'no ' + ref;
+    let best = null;
+    for (const p of g.parts) { if (p.i < 0 || p.base > 1) continue; const r = p.ring, n = r.length; const sg = (() => { let a = 0; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; a += r[i] * r[j + 1] - r[j] * r[i + 1]; } return a > 0 ? 1 : -1; })();
+      for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); const nx = sg * (r[j + 1] - r[i + 1]) / len, nz = -sg * (r[j] - r[i]) / len; const mx = (r[i] + r[j]) / 2, mz = (r[i + 1] + r[j + 1]) / 2;
+        let ok = 0; for (let d = dist; d >= 14; d -= 4) { const x = mx + nx * d, z = mz + nz * d; if (!world.isLand(x, z) || world.solidAt(x, 1, z)) continue;
+          let clear = true; for (let q = 3; q < d; q += 2) if (world.solidAt(mx + nx * q, 2.5, mz + nz * q)) { clear = false; break; }
+          if (clear) { ok = d; break; } }
+        if (!ok) continue; const sc = len * ok; if (!best || sc > best.sc) best = { sc, x: mx + nx * ok, z: mz + nz * ok, nx, nz }; } }
+    if (!best) return 'no view';
+    teleport(best.x, best.z, Math.atan2(-best.nx, -best.nz)); cam.yaw = player.heading + Math.PI; cam.pitch = pitch; cam.dist = 3.5; return g.name || ref;
+  }, startRun, teleport, interact, enterCorridor, get rats() { return rats; }, get inside() { return inside; }, get corridor() { return corridor; }, callBike, openPanel, openMap, closeOverlays, get state() { return state; }, get gameMinutes() { return gameMinutes; }, set gameMinutes(v) { gameMinutes = v; }, renderer, scene, camera };
+const hot = window.claude?.hot;
+if (hot?.ready) hot.ready((data) => boot(data || {})); else boot(hot?.data ?? {});
