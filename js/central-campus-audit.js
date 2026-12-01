@@ -123,7 +123,10 @@ function record(p, h, m, ref, n, audit) {
 
 const whitakerName = '56 Whitaker Building';
 const kochName = '68 Koch Biology Building';
-const whitakerBridge = [221.04,-132.39, 222.36,-129.43, 236.36,-135.51, 234.94,-138.57];
+// Roof outline and height from the 2025 orthophoto and USGS survey. The
+// connector's four floors meet the paved court at grade.
+const whitakerConnector = [221.70,-132.97, 234.19,-138.35, 235.65,-134.98, 223.16,-129.60];
+const whitakerConnectorHeight = 15.60;
 const kochBridge = [289.27,-169.30, 292.48,-169.15, 293.25,-152.45, 290.08,-152.53];
 const kochPenthouse = [281.45,-173.38, 289.87,-170.78, 300.62,-275.03, 292.55,-277.67];
 const whitakerRoofTiers = [
@@ -167,6 +170,9 @@ const instituteVolumes = [
 export function prepareCentralCampusAudit(data) {
   if (data.B.some((p) => p.audit === 'pavilion-base' || p.audit === 'institute-core')) return;
   const added = [];
+  const approach = data.R?.find(({ k, p }) => k === 'footway' && p.length === 4 &&
+    p[0] === 225.1 && p[1] === -131.5 && p[2] === 232.7 && p[3] === -115.6);
+  if (approach) approach.p = [226.27,-128.86, ...approach.p.slice(2)];
   if (data.B.some(({ref}) => ref === '76')) {
     data.B = data.B.filter(({ref}) => ref !== '76');
     for (const [role,m,h,ring] of instituteVolumes) added.push(record(ring,h,m,'76',instituteName,role));
@@ -203,7 +209,7 @@ export function prepareCentralCampusAudit(data) {
     }
     if (p.ref === '56') return { ...p, h: 36.50, m: 31.75, audit: 'whitaker-penthouse' };
     if (p.ref === '66' && p.p[0] === 221.9 && p.p[1] === -133.9) {
-      return bridges(whitakerBridge, 12.39, 16.75, '56', whitakerName, 'whitaker-link');
+      return record(whitakerConnector, whitakerConnectorHeight, 0, '56', whitakerName, 'whitaker-connector');
     }
     if (!p.ref && p.p[0] === 224.8 && p.p[1] === -329.4) {
       return record(p.p,2.68,2.16,'76',instituteName,'institute-shelter');
@@ -526,16 +532,75 @@ function elevatedLink(world, structure, trim, glass, ring, floor, top, sill) {
   }
 }
 
+function modelWhitakerConnector(structure, trim, glass, part) {
+  const castConcrete = color('#b4ad9b');
+  const visionGlass = color('#628084');
+  const openings = [[0.62,3.29],[4.21,7.18],[8.09,11.06],[11.96,14.55]];
+  addFlatPoly(structure, part.ring, null, part.top, color('#8b8d86'));
+  for (const f of faceList(part.ring)) {
+    if (f.length < 6) {
+      pane(structure, f, 0, f.length, 0, part.top, 0, castConcrete);
+      continue;
+    }
+    const left = 1.88, right = f.length - 1.83, recess = -0.23;
+    pane(structure, f, 0, left, 0, part.top, 0, castConcrete);
+    pane(structure, f, right, f.length, 0, part.top, 0, castConcrete);
+    let bandTop = 0;
+    for (const [sill, head] of openings) {
+      pane(structure, f, left, right, bandTop, sill, 0, castConcrete);
+      const corners = [[left,sill],[right,sill],[right,head],[left,head]];
+      for (let i = 0; i < corners.length; i++) {
+        const [u, y] = corners[i], [v, h] = corners[(i + 1) % corners.length];
+        quad(structure, f.at(u,recess,y), f.at(v,recess,h), f.at(v,0,h), f.at(u,0,y), castConcrete);
+      }
+      pane(glass, f, left, right, sill, head, recess - 0.05, color('#242e30'));
+      glassStrip(glass, trim, f, left, right, sill, head, 1.55, recess, visionGlass, metal);
+      band(trim, f, left, right, sill + 0.034, 0.068, -0.085, 0.24, castConcrete);
+      bandTop = head;
+    }
+    pane(structure, f, left, right, bandTop, part.top, 0, castConcrete);
+  }
+}
+
+function modelWhitakerCourt(world, root, trim) {
+  const paving = new Acc(true, 2.65);
+  const apron = [221.44,-132.59, 235.09,-134.82, 237.98,-136.14, 242.17,-126.76,
+    241.50,-120.43, 243.40,-115.70, 232.60,-110.90, 228.00,-117.90, 225.13,-124.42, 222.90,-129.35];
+  addFlatPoly(paving, apron, null, 0.088, color('#c0c4c4'));
+  world.site?.add(apron, 0.088, 'deck');
+  const { map, normalMap } = world.groundTex.pavers ?? {};
+  const material = new THREE.MeshStandardMaterial({ map, normalMap, vertexColors: true, roughness: 0.9,
+    polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      float shade = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+      diffuseColor.rgb = (0.095 + 1.40 * shade) * vec3(0.98, 1.00, 1.02);`);
+  };
+  mesh(root, paving, 'Granite setts at the Landau entrance court', {}, material);
+  const rack = frame(225.45,-129.65,232.04,-132.49);
+  const stainless = color('#757c7c');
+  for (let u = 0.42; u < rack.length - 0.12; u += 0.82) {
+    for (const offset of [-0.27, 0.27]) bar(trim, rack, u, 0.40, 0.043, 0.65, 0.043, offset, stainless);
+    const [ax, , az] = rack.at(u,-0.27), [bx, , bz] = rack.at(u,0.27);
+    const top = frame(ax,az,bx,bz);
+    band(trim, top, 0, top.length, 0.72, 0.043, 0, 0.043, stainless);
+    world.addRail(ax,az,bx,bz,0.088,0.742,0.06);
+  }
+}
+
 function modelWhitaker(world) {
   const parts = world.byRef.get('56')?.parts;
   if (!parts?.some((b) => world.data.B[b.i]?.audit === 'whitaker')) return;
-  const root = groupAt(world, '56 Whitaker Building and suspended Landau link');
+  const root = groupAt(world, '56 Whitaker Building and Landau connector');
   const structure = new Acc(), trim = new Acc(), glass = new Acc();
   const limestone = color('#bbae95'), white = color('#b0b7b2'), spandrel = color('#989f9e');
   const activeGlass = color('#537475'), greyGlass = color('#798987'), charcoal = color('#4b4d46');
   for (const b of parts) {
     const type = world.data.B[b.i]?.audit;
-    if (type?.startsWith('whitaker-link-')) continue;
+    if (type === 'whitaker-connector') {
+      modelWhitakerConnector(structure, trim, glass, b);
+      continue;
+    }
     if (type === 'whitaker-roof' || type === 'whitaker-penthouse') {
       plate(structure, b.ring, b.base, b.top, type === 'whitaker-roof' ? roof : limestone);
       if (type === 'whitaker-penthouse') for (const f of faceList(b.ring)) {
@@ -589,7 +654,7 @@ function modelWhitaker(world) {
       }
     }
   }
-  elevatedLink(world, structure, trim, glass, whitakerBridge, 12.39, 16.75, silver);
+  modelWhitakerCourt(world, root, trim);
   mesh(root, structure, 'Roof tiers and exposed buff masonry ends', { roughness: 0.84 });
   mesh(root, trim, 'Whitaker curtain framing and penthouse louvers', { roughness: 0.57, metalness: 0.16 });
   mesh(root, glass, 'Whitaker spandrel and vision glass', { roughness: 0.35, metalness: 0.19 });

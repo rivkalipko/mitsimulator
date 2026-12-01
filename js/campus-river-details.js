@@ -366,6 +366,20 @@ function landau(world,root,parts,m){
       }
       continue;
     }
+    const connectorReturn = f.nx < -0.87 && f.nz > 0.36 && f.x > 237 && f.x < 243 &&
+      f.z > -138 && f.z < -126 && f.L > 10 && f.L < 11;
+    if (connectorReturn) {
+      const left = 0.29, right = f.L - 0.32;
+      open(left,right,0.10,3.43,5,0.48,C('#465a5e'));
+      for (const [low, high] of rows.slice(1)) open(left,right,low,high,5,0.48);
+      if (f.low < 0.09 && f.high > 3.43 && left >= f.lo && right <= f.hi) {
+        const middle = (left + right) / 2;
+        for (const u of [middle - 0.16, middle + 0.16]) {
+          box(m.trim,f,u,1.06,-0.435,0.047,0.27,0.068,C('#acafa4'));
+        }
+      }
+      continue;
+    }
     if(f.L<7 || Math.abs(f.nz)<0.69) continue;
     const count=Math.max(1,Math.round(f.L/3.05)), step=f.L/count;
     for(let i=0;i<count;i++) {
