@@ -38,7 +38,7 @@ export function registerStataPassage(site) {
 }
 
 // The survey fills the recessed lobby all the way down to the portal.
-const lobbyScanFaces = new Set([279, 280, 885, 886, 887, 888, 889, 890, 891, 892]);
+const lobbyScanFaces = new Set([279, 280, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892]);
 const canopyClearance = 8.68;
 export const isDreyfoosCanopyFace = id => lobbyScanFaces.has(id);
 
@@ -79,7 +79,9 @@ const passageCuts = polygons.slice(0, -1).map(({ d0, d1, l0, l1, r0, r1 }) => {
 // are cut below this soffit in the collision geometry in stata-geometry.js.
 export function cutStataPassage(vertices, id) {
   if (lobbyScanFaces.has(id)) {
-    const [upper] = splitFace(vertices, p => p.y - canopyClearance);
+    // These two recessed survey walls cross the tallest canopy folds.
+    const clearance = id >= 889 && id <= 892 ? 10.25 : canopyClearance;
+    const [upper] = splitFace(vertices, p => p.y - clearance);
     return upper.length < 3 ? [] : [upper];
   }
   if (vertices.every(p => p.y >= soffit) || vertices.every(p => p.x < 51) || vertices.every(p => p.x > 82) ||
@@ -149,7 +151,8 @@ function metalTubes(group) {
 export function buildStataPassage(world) {
   const group = new THREE.Group();
   group.name = 'Stata Dreyfoos entrance and Vassar to Compton Court passage';
-  const glazing = new Acc(), walls = new Acc(), sheets = new Acc(), trim = new Acc(), paving = new Acc(true), lights = new Acc();
+  const glazing = new Acc(), walls = new Acc(), sheets = new Acc(), canopySoffit = new Acc();
+  const trim = new Acc(), paving = new Acc(true), lights = new Acc();
   const masonry = new FacadeAcc();
   const concrete = color('#a29c90'), shadow = color('#575653'), trimColor = color('#5e6b70');
   const silver = color('#c9ccca'), bright = color('#b5bab9');
@@ -256,6 +259,26 @@ export function buildStataPassage(world) {
   panel(ridge, color('#899598'));
   panel(center, color('#8a8e86'));
   panel(right, color('#678ea8'));
+
+  // Close the back of the folded canopy against the lobby and the overhead
+  // link. Its ceiling follows the four eaves before flattening at the link.
+  const eaves = [left[3], left[2], ridge[2], center[2], right[2]];
+  const linkEdge = [[8.03, 7.74, 9.29], [2.03, 7.74, 9.29], [-.14, 7.74, 9.29],
+    [-3.24, 7.74, 9.29], [-4.40, 7.74, 9.29]];
+  const eaveTop = eaves.map(eave => point(...eave));
+  const eaveBottom = eaves.map(([s,y,d]) => point(s,y - .135,d));
+  const linkTop = linkEdge.map(edge => point(...edge));
+  const linkBottom = linkEdge.map(([s,y,d]) => point(s,y - .135,d));
+  for (let i = 1; i < eaves.length; i++) {
+    canopySoffit.quad(eaveTop[i - 1], eaveTop[i], linkTop[i], linkTop[i - 1], trimColor);
+    canopySoffit.quad(eaveBottom[i - 1], linkBottom[i - 1], linkBottom[i], eaveBottom[i], underside);
+  }
+  // The returns close the angled side seams between the new ceiling and the
+  // existing walls, above the pedestrian opening.
+  canopySoffit.quad(eaveTop[0], linkTop[0], linkBottom[0], eaveBottom[0], bright);
+  canopySoffit.quad(eaveTop[4], eaveBottom[4], linkBottom[4], linkTop[4], bright);
+  canopySoffit.quad(eaveBottom[4], point(-5.00, 5.12, 6.96),
+    point(-4.40, 5.12, 9.29), linkBottom[4], underside);
   const mix = (a, b, t) => a.map((v,k) => THREE.MathUtils.lerp(v, b[k], t));
   for (const [corners, count] of [[left,39],[farLeft,17],[ridge,25],[center,28],[right,26]]) {
     for (let i = 1; i < count; i++) {
@@ -313,6 +336,7 @@ export function buildStataPassage(world) {
   group.add(brickwork);
   addMesh(walls,'Board-formed returns and concrete soffit', { roughness:.86 });
   addMesh(sheets,'Folded metal entrance canopies and cantilevered bays', { roughness:.46, metalness:.27, side:THREE.DoubleSide });
+  addMesh(canopySoffit,'Continuous rear canopy soffit', { roughness:.68, metalness:.18, side:THREE.DoubleSide });
   addMesh(glazing,'Dreyfoos lobby and corridor glazing', { roughness:.32, metalness:.19 });
   addMesh(trim,'Canopy framing, mullions and door hardware', { roughness:.57, metalness:.19 });
   addMesh(lights,'Recessed canopy lights', { emissive:0xffe3a0, emissiveIntensity:.31 }, false);

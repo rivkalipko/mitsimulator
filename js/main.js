@@ -34,12 +34,15 @@ import { buildStataBuilding, prepareStataBuilding } from './stata-audit.js';
 import { COGENERATION_AUDIT_REFS, buildCogenerationAudit } from './cogeneration-audit.js';
 import { CAMPUS_RIVER_DETAILS_REFS, buildCampusRiverDetails, prepareCampusRiverDetails } from './campus-river-details.js';
 import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.js';
+import { buildComptonCourt, comptonCourtCuts, prepareComptonCourt, registerComptonCourtPaving } from './compton-court.js';
 import { buildCampusBenches } from './campus-benches.js';
 const sfx = new Sound();
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const TAU = Math.PI * 2;
+const miniCanvas = $('minimap'), miniContext = miniCanvas.getContext('2d');
+let minimapAt = -Infinity, minimapInside;
 
 // ------------------------------------------------------------------ persistence (best effort)
 const store = {
@@ -78,8 +81,11 @@ let time = 0;
 function resize() {
   const w = innerWidth, h = innerHeight;
   R3.resize(); camera.aspect = w / h; camera.updateProjectionMatrix();
-  const mm = $('minimap'); const r = mm.getBoundingClientRect(); const dpr = Math.min(2, devicePixelRatio || 1);
-  mm.width = Math.max(1, r.width * dpr | 0); mm.height = Math.max(1, r.height * dpr | 0);
+  const r = miniCanvas.getBoundingClientRect(); const dpr = Math.min(2, devicePixelRatio || 1);
+  const width = Math.max(1, r.width * dpr | 0), height = Math.max(1, r.height * dpr | 0);
+  if (miniCanvas.width !== width) miniCanvas.width = width;
+  if (miniCanvas.height !== height) miniCanvas.height = height;
+  minimapAt = -Infinity;
   if (!$('mapView').hidden) { resizeBigMap(); drawBigMap(); }
 }
 addEventListener('resize', resize);
@@ -135,13 +141,16 @@ async function boot(hot) {
   prepareCentralFacadeDetails(data);
   prepareStataBuilding(data);
   prepareCampusRiverDetails(data);
+  prepareComptonCourt(data);
+  const site = new EastCampus();
+  registerComptonCourtPaving(site);
   world = new World(data, scene, { season, quality: settings.quality,
     hideRefs: [
       ...LANDMARK_REFS, ...WEST_CAMPUS_REFS, ...WEST_BUILDING_AUDIT_REFS, ...CENTRAL_AUDIT_REFS,
       ...EAST_BUILDING_AUDIT_REFS, ...NORTH_BUILDING_AUDIT_REFS, ...CENTRAL_FACADE_DETAILS_REFS, ...COGENERATION_AUDIT_REFS,
       ...CAMPUS_RIVER_DETAILS_REFS,
       'N4', '32', '45', '46', 'W18', 'W70',
-    ], site: new EastCampus(), terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts] });
+    ], site, terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts, ...comptonCourtCuts] });
   await world.build(setLoad);
   setLoad(0.9, 'Planting trees');
   await new Promise((r) => requestAnimationFrame(r));
@@ -158,6 +167,7 @@ async function boot(hot) {
   buildCentralFacadeDetails(world);
   buildStataBuilding(world);
   buildStataGarage(world);
+  buildComptonCourt(world);
   buildCogenerationAudit(world);
   buildCampusRiverDetails(world);
   eastBuildingAudit = buildEastBuildingAudit(world);
@@ -712,29 +722,36 @@ const proj = new THREE.Vector3();
 function updateLabels() {
   const items = [];
   if (state === 'play' && inside) {
-    for (const n of corridor.npcs) { const d = Math.hypot(n.x - player.x, n.z - player.z); if (d < 16) items.push({ x: n.x, y: 2.05, z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' }); if (n.talkT > 0) n.talkT -= 0.016; }
+    for (const n of corridor.npcs) {
+      const dx = n.x - player.x, dz = n.z - player.z, d = dx * dx + dz * dz;
+      if (d < 16 ** 2) items.push({ x: n.x, y: 2.05, z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' });
+    }
   } else if (state === 'play') {
     for (const n of crowd.npcs) {
-      const d = Math.hypot(n.x - player.x, n.z - player.z);
-      if (d < 22 || n.talkT > 0 && d < 40) items.push({ x: n.x, y: world.gradeAt(n.x, n.z) + (n.sit ? 1.65 : 2.05), z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' });
+      const dx = n.x - player.x, dz = n.z - player.z, d = dx * dx + dz * dz;
+      if (d < 22 ** 2 || n.talkT > 0 && d < 40 ** 2) items.push({ x: n.x, y: n.person.root.position.y + (n.sit ? 1.65 : 2.05), z: n.z, d, name: n.name, sub: n.course, bub: n.talkT > 0 ? n.bubble : '' });
     }
-    const td = Math.hypot(timState.x - player.x, timState.z - player.z);
-    if (td < 30) items.push({ x: timState.x, y: 2.25, z: timState.z, d: td, name: 'Tim the Beaver', sub: '', bub: timState.talkT > 0 ? timState.bubble : '' });
+    const td = (timState.x - player.x) ** 2 + (timState.z - player.z) ** 2;
+    if (td < 30 ** 2) items.push({ x: timState.x, y: 2.25, z: timState.z, d: td, name: 'Tim the Beaver', sub: '', bub: timState.talkT > 0 ? timState.bubble : '' });
     for (const mk of markerList()) {
       const d = Math.hypot(mk.x - player.x, mk.z - player.z);
-      if (d < 600) items.push({ x: mk.x, y: mk.y ?? 4, z: mk.z, d: 0, dd: d, name: mk.label, sub: `${Math.round(d)} m`, marker: true });
+      if (d < 600) items.push({ x: mk.x, y: mk.y ?? 4, z: mk.z, d: 0, name: mk.label, sub: `${Math.round(d)} m`, marker: true });
     }
   }
   items.sort((a, b) => a.d - b.d);
   const W = innerWidth, H = innerHeight; let used = 0;
   for (const it of items) {
     if (used >= 12) break;
-    proj.set(it.x, it.y + (it.marker ? 0 : player.riding ? 0 : 0), it.z).project(camera);
+    proj.set(it.x, it.y, it.z).project(camera);
     if (proj.z > 1 || proj.z < -1) continue;
     const sx = (proj.x * 0.5 + 0.5) * W, sy = (-proj.y * 0.5 + 0.5) * H;
     if (sx < -100 || sx > W + 100 || sy < -100 || sy > H + 100) continue;
     const t = tag(used++);
-    t.el.hidden = false; t.el.className = 'tag' + (it.marker ? ' marker' : '');
+    if (t.el.hidden) t.el.hidden = false;
+    if (t.marker !== !!it.marker) {
+      t.marker = !!it.marker;
+      t.el.classList.toggle('marker', t.marker);
+    }
     const key = it.name + '|' + it.sub + '|' + it.bub;
     if (t.key !== key) {
       t.key = key;
@@ -744,7 +761,9 @@ function updateLabels() {
     }
     t.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -100%)`;
   }
-  for (let i = used; i < tagPool.length; i++) tagPool[i].el.hidden = true;
+  for (let i = used; i < tagPool.length; i++) {
+    if (!tagPool[i].el.hidden) tagPool[i].el.hidden = true;
+  }
 }
 
 // ------------------------------------------------------------------ activities
@@ -1045,7 +1064,7 @@ function updateClock() {
 
 // ------------------------------------------------------------------ minimap & big map
 function drawMinimap() {
-  const c = $('minimap'), g = c.getContext('2d'); const W = c.width, H = c.height; if (!W) return;
+  const g = miniContext, W = miniCanvas.width, H = miniCanvas.height;
   if (inside) {
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#e8e2d4'; g.fillRect(0, 0, W, H);
     const sx = (W - 20) / (CORRIDOR_LEN + 20), ox = 10 + 12 * sx, cy = H / 2;
@@ -1060,7 +1079,13 @@ function drawMinimap() {
   const rot = settings.northUp ? 0 : cam.yaw;
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#cfc9bd'; g.fillRect(0, 0, W, H);
   g.save(); g.translate(W / 2, H / 2); g.rotate(rot); g.scale(scale, scale);
-  g.drawImage(mp.canvas, mp.x0 - player.x, mp.z0 - player.z);
+  const px = player.x - mp.x0, pz = player.z - mp.z0;
+  const radius = Math.hypot(W, H) / (2 * scale) + 2;
+  const left = Math.max(0, Math.floor(px - radius)), right = Math.min(mp.canvas.width, Math.ceil(px + radius));
+  const top = Math.max(0, Math.floor(pz - radius)), bottom = Math.min(mp.canvas.height, Math.ceil(pz + radius));
+  if (right > left && bottom > top) {
+    g.drawImage(mp.canvas, left, top, right - left, bottom - top, left - px, top - pz, right - left, bottom - top);
+  }
   // markers
   for (const mk of markerList()) {
     let dx = mk.x - player.x, dz = mk.z - player.z; const d = Math.hypot(dx, dz); const lim = (W / 2 - 10) / scale;
@@ -1069,7 +1094,15 @@ function drawMinimap() {
     g.beginPath(); g.arc(dx, dz, 6 / scale, 0, TAU); g.fill(); g.lineWidth = 2 / scale; g.strokeStyle = '#fff'; g.stroke();
   }
   g.fillStyle = '#5a6270';
-  for (const n of crowd.npcs) { const dx = n.x - player.x, dz = n.z - player.z; if (Math.abs(dx) < 200 && Math.abs(dz) < 200) { g.beginPath(); g.arc(dx, dz, 2.2 / scale, 0, TAU); g.fill(); } }
+  const dot = 2.2 / scale;
+  g.beginPath();
+  for (const n of crowd.npcs) {
+    const dx = n.x - player.x, dz = n.z - player.z;
+    if (Math.abs(dx) >= radius + dot || Math.abs(dz) >= radius + dot) continue;
+    g.moveTo(dx + dot, dz);
+    g.arc(dx, dz, dot, 0, TAU);
+  }
+  g.fill();
   if (bike.root.visible && !player.riding) { g.fillStyle = '#a31f34'; g.fillRect(bike.x - player.x - 3 / scale, bike.z - player.z - 3 / scale, 6 / scale, 6 / scale); }
   g.rotate(-player.heading);
   g.fillStyle = '#a31f34'; g.strokeStyle = '#fff'; g.lineWidth = 2 / scale;
@@ -1351,7 +1384,7 @@ function togglePhoto() {
 // Drop graphics quality once if the first seconds of play run slowly.
 let perf = { t: 0, frames: 0, checked: false };
 function autoQuality(dt) {
-  if (perf.checked || settings.qualityChosen) return;
+  if (perf.checked || settings.qualityChosen || dt === 0) return;
   perf.t += dt; perf.frames++;
   if (perf.t < 5) return;
   const fps = perf.frames / perf.t; perf.t = 0; perf.frames = 0;
@@ -1377,7 +1410,7 @@ $('btnSettings').onclick = () => openPanel('settings');
 $('tQuit').onclick = () => endRun(false, 'You quit the run.');
 
 // ------------------------------------------------------------------ camera
-const head = new THREE.Vector3(), camDir = new THREE.Vector3();
+const head = new THREE.Vector3(), camDir = new THREE.Vector3(), skyFocus = new THREE.Vector3();
 let flyover = null;
 function buildFlyover() {
   const gd = world.greatDome || { cx: 10, cz: -15, top: 51 };
@@ -1446,13 +1479,19 @@ function updateCamera(dt) {
 // ------------------------------------------------------------------ loop
 let audioT = 0, audioEnv = null, mithengeSounded = false;
 let last, hudT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
+document.addEventListener('visibilitychange', () => {
+  last = undefined;
+  fpsAcc = 0; fpsN = 0;
+  perf.t = 0; perf.frames = 0;
+});
 function loop(t) {
   requestAnimationFrame(loop);
-  const dt = clamp((t - (last ?? t)) / 1000, 0, 0.05); last = t; time += dt;
+  const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
+  const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
   if (!world || !sky) return;
   if (settings.time === 'live') gameMinutes += dt / 60;
   else if (settings.time === 'cycle') gameMinutes += dt;
-  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(dt); }
+  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
   else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
   if (!inside) {
     crowd.update(dt, player);
@@ -1467,8 +1506,9 @@ function loop(t) {
   updateTim(dt);
   animateMarkers(time);
   updateCamera(dt);
-  const focus = state === 'play' || state === 'customize' ? head.set(player.x, player.y, player.z) : new THREE.Vector3(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
-  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, focus.clone(), camera, dt);
+  if (state === 'play' || state === 'customize') skyFocus.set(player.x, player.y, player.z);
+  else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
+  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
   world.setNight(night); nightLevel = night;
   if (!inside) street.updateLighting(dt, camera.position, night, settings.quality);
   setClouds(sky.cloudTime, sky.cloud, night);
@@ -1504,7 +1544,15 @@ function loop(t) {
   R3.render(dt);
   updateToast(dt);
   if (state === 'play') {
-    updateLabels(); drawMinimap();
+    if (!photo) {
+      updateLabels();
+      // Sample the minimap at 25 Hz while keeping its position responsive.
+      if (t + 1 >= minimapAt || minimapInside !== inside) {
+        minimapAt = t - minimapAt >= 40 || minimapInside !== inside ? t + 40 : minimapAt + 40;
+        minimapInside = inside;
+        drawMinimap();
+      }
+    }
     hudT -= dt;
     if (hudT <= 0) {
       hudT = 0.25; updateLocation(); updateClock();
@@ -1517,7 +1565,7 @@ function loop(t) {
     tourCheckT -= dt; if (tourCheckT <= 0) { tourCheckT = 0.5; checkTour(); updateTips(); }
     const rat = rats.update(time, player, inside);
     if (rat) { saveProgress(); toast('Brass Rat', `Found one ${rat.hint}. ${rats.count} of ${rats.total}.`); if (rats.count === rats.total) unlock('rats'); }
-    if (settings.fps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${renderer.info.render.calls} draws`; fpsAcc = 0; fpsN = 0; } }
+    if (settings.fps && frameSeconds > 0) { fpsAcc += frameSeconds; fpsN++; if (fpsAcc > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${renderer.info.render.calls} draws`; fpsAcc = 0; fpsN = 0; } }
   } else { for (const t2 of tagPool) t2.el.hidden = true; }
   pressed.clear(); touch.jumpPressed = false;
   slowT += dt; if (slowT > 2 && state === 'play') { slowT = 0; snapshotState(); }

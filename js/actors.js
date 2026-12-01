@@ -626,8 +626,9 @@ export class Crowd {
   update(dt, player) {
     const w = this.world;
     for (const n of this.npcs) {
-      const dxp = n.x - player.x, dzp = n.z - player.z; const dp = Math.hypot(dxp, dzp);
-      const visible = dp < 170; n.person.root.visible = visible;
+      const dxp = n.x - player.x, dzp = n.z - player.z;
+      const distanceSquared = dxp * dxp + dzp * dzp;
+      const visible = distanceSquared < 170 ** 2; n.person.root.visible = visible;
       let moving = false;
       if (n.talkT > 0) {
         n.talkT -= dt; const want = Math.atan2(player.x - n.x, player.z - n.z); if (!n.sit) n.heading = turn(n.heading, want, dt * 6);
@@ -654,11 +655,14 @@ export class Crowd {
           n.heading = turn(n.heading, Math.atan2(dx, dz), dt * 5);
         }
         // step aside for the player
-        if (dp < 0.9 && dp > 0.01) { n.x += dxp / dp * (0.9 - dp); n.z += dzp / dp * (0.9 - dp); }
+        if (distanceSquared < .9 ** 2 && distanceSquared > .01 ** 2) {
+          const distance = Math.sqrt(distanceSquared), stepAside = (.9 - distance) / distance;
+          n.x += dxp * stepAside; n.z += dzp * stepAside;
+        }
       }
       if (visible) {
         n.person.root.position.set(n.x, n.seatGrade ?? w.gradeAt(n.x, n.z), n.z); n.person.root.rotation.y = n.heading;
-        const far = dp > 45;
+        const far = distanceSquared > 45 ** 2;
         // The distant mesh stands upright. Keep the current seated pose when animation pauses.
         n.person.rig.visible = !far || !!n.sit; n.person.low.visible = far && !n.sit;
         if (far) continue;

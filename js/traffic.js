@@ -101,10 +101,16 @@ export class Traffic {
     // road network for driving
     const drivable = ['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified', 'motorway'];
     this.roads = world.data.R.filter((r) => drivable.includes(r.k) && r.p.length >= 4).map((r) => {
-      const p = Float32Array.from(r.p); const seg = []; let L = 0;
-      for (let i = 0; i < p.length - 2; i += 2) { const l = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); seg.push(L); L += l; }
+      const p = Float32Array.from(r.p), seg = [], directions = [];
+      let L = 0;
+      for (let i = 0; i < p.length - 2; i += 2) {
+        const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1];
+        const length = Math.hypot(dx, dz);
+        seg.push(L); L += length;
+        directions.push(dx / (length || 1), dz / (length || 1));
+      }
       seg.push(L);
-      return { p, seg, len: L, w: r.w, k: r.k, y: r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04, name: r.n || '' };
+      return { p, seg, directions, len: L, w: r.w, k: r.k, y: r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04, name: r.n || '' };
     }).filter((r) => r.len > 25);
     this.ends = new Map();
     const key = (x, z) => Math.round(x / 3) + ',' + Math.round(z / 3);
@@ -133,9 +139,10 @@ export class Traffic {
     this.wheelMesh = new THREE.InstancedMesh(WHEEL_G, this.fixedMat, this.cars.length * 4); this.wheelMesh.castShadow = true; this.wheelMesh.frustumCulled = false;
     this.wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(this.wheelMesh);
     for (const c of this.cars) { c.spin = Math.random() * 6; c.steer = 0; c.pitch = 0; c.prevH = null; c.prevV = 0; }
-    this.qa = new THREE.Quaternion(); this.qb = new THREE.Quaternion(); this.mw = new THREE.Matrix4(); this.xa = new THREE.Vector3(1, 0, 0); this.sv = new THREE.Vector3();
+    this.qa = new THREE.Quaternion(); this.qb = new THREE.Quaternion(); this.qSpin = new THREE.Quaternion(); this.mw = new THREE.Matrix4(); this.xa = new THREE.Vector3(1, 0, 0); this.sv = new THREE.Vector3();
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.s = new THREE.Vector3(1, 1, 1); this.pv = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0);
     this.focus = { x: 0, z: 0 };
+    this.lanes = this.roads.map(() => [new Set(), new Set()]);
     for (const c of this.cars) { this.spawn(c, true); this.pos(c, c); }
   }
   addParked(positions, name) {
@@ -204,25 +211,29 @@ export class Traffic {
     let i = 0; while (i < r.seg.length - 2 && r.seg[i + 1] < t) i++;
     const f = (t - r.seg[i]) / Math.max(1e-6, r.seg[i + 1] - r.seg[i]);
     const ax = r.p[i * 2], az = r.p[i * 2 + 1], bx = r.p[i * 2 + 2], bz = r.p[i * 2 + 3];
-    let dx = (bx - ax) * c.dir, dz = (bz - az) * c.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    const dx = r.directions[i * 2] * c.dir, dz = r.directions[i * 2 + 1] * c.dir;
     const lane = Math.min(r.w / 4, 3.2);
     out.x = ax + (bx - ax) * f - dz * lane; out.z = az + (bz - az) * f + dx * lane; out.y = r.y; out.hx = dx; out.hz = dz;
     return out;
   }
   update(dt, player, night) {
-    this.focus = { x: player.x, z: player.z };
+    this.focus.x = player.x; this.focus.z = player.z;
     const P = {};
     const actor = actorFootprint(0.47, player.riding ? player.heading : undefined);
-    // gather positions for spacing
-    for (const c of this.cars) { this.pos(c, P); c.x = P.x; c.z = P.z; c.y = P.y; c.hx = P.hx; c.hz = P.hz; }
+    // Only cars sharing the segment and direction can affect following distance.
+    for (const [reverse, forward] of this.lanes) { reverse.clear(); forward.clear(); }
+    for (const c of this.cars) {
+      this.pos(c, c);
+      this.lanes[c.road][c.dir === 1 ? 1 : 0].add(c);
+    }
     for (const c of this.cars) {
       let target = c.vmax;
       // yield to the player and keep distance from the car ahead
       const px = player.x - c.x, pz = player.z - c.z;
       const ahead = px * c.hx + pz * c.hz, side = Math.abs(px * c.hz - pz * c.hx);
       if (ahead > 0 && ahead < 9 + c.len / 2 + actor.reach && side < 1.45 + actor.reach && Math.abs(player.y - c.y) < 2) target = 0;
-      for (const o of this.cars) {
-        if (o === c || o.road !== c.road || o.dir !== c.dir) continue;
+      const lane = this.lanes[c.road][c.dir === 1 ? 1 : 0];
+      for (const o of lane) {
         const d = (o.t - c.t) * c.dir;
         if (d > 0 && d < 7 + (c.len + o.len) / 2) target = Math.min(target, Math.max(0, (d - (c.len + o.len) / 2 - 2) * 1.2));
       }
@@ -239,7 +250,7 @@ export class Traffic {
         if (opts.length) { const [i, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
         else this.spawn(c, false, player);
       }
-      if (Math.hypot(c.x - player.x, c.z - player.z) > 700) { continuous = false; this.spawn(c, false, player); }
+      if (px * px + pz * pz > 700 ** 2) { continuous = false; this.spawn(c, false, player); }
       this.pos(c, P);
       // A continuous advance can cross the rider even if both endpoints
       // are clear. Respawns and road changes only need a free destination.
@@ -252,16 +263,18 @@ export class Traffic {
         const occupiesRider = overlapsVehicle(c.kind, P, player, player.y, actor, 1.75);
         if ((sweepsRider || occupiesRider) && !overlapsVehicle(c.kind, c, player, player.y, actor, 1.75)) {
           c.road = prevRoad; c.dir = prevDir; c.t = prevT; c.v = 0;
+          continue;
         }
       }
+      const nextLane = this.lanes[c.road][c.dir === 1 ? 1 : 0];
+      if (nextLane !== lane) { lane.delete(c); nextLane.add(c); }
+      c.x = P.x; c.z = P.z; c.y = P.y; c.hx = P.hx; c.hz = P.hz;
     }
     // write instance matrices
     let wi = 0;
     for (const c of this.cars) {
       const md = this.models[c.kind];
-      this.pos(c, P);
-      c.x = P.x; c.z = P.z; c.y = P.y; c.hx = P.hx; c.hz = P.hz;
-      const h = Math.atan2(P.hx, P.hz);
+      const h = Math.atan2(c.hx, c.hz);
       // steering from the turn rate; the body dips its nose when braking and squats when pulling away
       let dh = c.prevH === null ? 0 : h - c.prevH; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; c.prevH = h;
       const wb = c.len * 0.62; const steer = Math.max(-0.5, Math.min(0.5, (dh / Math.max(dt, 1e-3)) * wb / Math.max(c.v, 1.5)));
@@ -271,12 +284,16 @@ export class Traffic {
       c.spin += c.v * dt / (0.34 * (md.m.wheels[0][2]));
       this.q.setFromAxisAngle(this.up, h);
       this.qb.copy(this.q).multiply(this.qa.setFromAxisAngle(this.xa, c.pitch));
-      this.m.compose(this.pv.set(P.x, P.y, P.z), this.qb, this.s);
+      this.m.compose(this.pv.set(c.x, c.y, c.z), this.qb, this.s);
       md.paint.setMatrixAt(c.idx, this.m); md.fixed.setMatrixAt(c.idx, this.m); md.lights.setMatrixAt(c.idx, this.m);
+      this.qSpin.setFromAxisAngle(this.xa, c.spin);
+      const sin = Math.sin(h), cos = Math.cos(h);
       for (const [wx, wz, sc, front] of md.m.wheels) {
-        this.qb.copy(this.q).multiply(this.qa.setFromAxisAngle(this.up, front ? c.steer : 0)).multiply(new THREE.Quaternion().setFromAxisAngle(this.xa, c.spin));
-        const x = P.x + Math.cos(h) * wx + Math.sin(h) * wz, z = P.z - Math.sin(h) * wx + Math.cos(h) * wz;
-        this.mw.compose(this.sv.set(x, P.y + 0.34 * sc, z), this.qb, this.pv.set(sc, sc, sc));
+        this.qb.copy(this.q);
+        if (front) this.qb.multiply(this.qa.setFromAxisAngle(this.up, c.steer));
+        this.qb.multiply(this.qSpin);
+        const x = c.x + cos * wx + sin * wz, z = c.z - sin * wx + cos * wz;
+        this.mw.compose(this.sv.set(x, c.y + 0.34 * sc, z), this.qb, this.pv.set(sc, sc, sc));
         this.wheelMesh.setMatrixAt(wi++, this.mw);
       }
     }

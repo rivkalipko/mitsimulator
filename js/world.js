@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
+import { RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
 import { makeFacades, makeGround, makeWaterNormal, makeRadial, textTexture } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
@@ -160,7 +161,12 @@ const RIVER_SHADING = /* glsl */`
   vec3 diffuseLight = vec3(0.0), specularLight = vec3(0.0);
   sunLight(surfaceNormal, eyeDirection, mix(145.0, 78.0, riverWind), 0.74, 0.40, diffuseLight, specularLight);
   vec2 distortion = surfaceNormal.xz * (0.001 + 1.0 / max(distance, 0.8)) * distortionScale;
-  vec3 reflection = texture2D(mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion).rgb;
+  float mirrorWeight = riverMirrorVisible * (1.0 - smoothstep(190.0, ${RIVER_REFLECTION_RANGE}.0, distance));
+  vec3 reflection = riverSkyColor;
+  if (mirrorWeight > 0.0) {
+    vec3 mirrorColor = texture2D(mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion).rgb;
+    reflection = mix(riverSkyColor, mirrorColor, mirrorWeight);
+  }
   float theta = max(dot(eyeDirection, surfaceNormal), 0.0);
   float reflectance = 0.025 + 0.975 * pow(1.0 - theta, 5.0);
   vec3 shallowsColor = mix(vec3(0.066, 0.102, 0.079), vec3(0.008, 0.015, 0.016), riverNight);
@@ -978,12 +984,24 @@ export class World {
       material.uniforms.shoreTransform = { value: shore.transform };
       material.uniforms.riverWind = { value: 0.35 };
       material.uniforms.riverNight = { value: 0 };
+      material.uniforms.riverMirrorVisible = { value: 0 };
+      material.uniforms.riverSkyColor = { value: new THREE.Color('#7e8f9a') };
+      const inView = riverReflectionView(this.data.W, WATER_Y, pip);
+      const updateMirror = water.onBeforeRender;
+      water.onBeforeRender = function (renderer, scene, camera) {
+        const eye = material.uniforms.eye.value.setFromMatrixPosition(camera.matrixWorld);
+        const visible = inView(camera, eye);
+        material.uniforms.riverMirrorVisible.value = visible ? 1 : 0;
+        if (visible) updateMirror.call(this, renderer, scene, camera);
+      };
       material.fragmentShader = material.fragmentShader
         .replace('uniform vec3 waterColor;', `uniform vec3 waterColor;
           uniform sampler2D shoreSampler;
           uniform vec4 shoreTransform;
           uniform float riverWind;
-          uniform float riverNight;`)
+          uniform float riverNight;
+          uniform float riverMirrorVisible;
+          uniform vec3 riverSkyColor;`)
         .replace(/vec4 noise = getNoise\( worldPosition\.xz \* size \);[\s\S]*?vec3 outgoingLight = albedo;/, RIVER_SHADING);
       material.needsUpdate = true;
       created = this.water = water;
@@ -1279,6 +1297,7 @@ export class World {
         u.sunColor.value.copy(sky.sun.color).multiplyScalar(Math.min(1, sky.sun.intensity / 2.5));
         u.waterColor.value.set('#2c5a70').lerp(WATER_NIGHT_COLOR, sky.nightK);
         u.riverNight.value = sky.nightK;
+        u.riverSkyColor.value.copy(sky.u.fogColor.value).multiplyScalar(.85);
         u.riverWind.value = 0.22 + 0.68 * sky.cloud;
       }
     } else if (this.simpleWater?.visible) { this.waterNormal.offset.x = t * 0.004; this.waterNormal.offset.y = t * 0.0025; }

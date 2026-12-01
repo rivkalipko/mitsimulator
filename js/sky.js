@@ -180,7 +180,15 @@ export class Sky {
     this.hemi = new THREE.HemisphereLight(0xbfd4ea, 0x5d5a52, 0.4); scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 3);
     this.sun.castShadow = true;
+    this.sun.shadow.autoUpdate = false;
+    this.sun.shadow.needsUpdate = true;
     this.shadowHalf = 110;
+    this.shadowAge = 0;
+    this.shadowFocus = new THREE.Vector3();
+    this.shadowDirection = new THREE.Vector3();
+    this.shadowRight = new THREE.Vector3();
+    this.shadowUp = new THREE.Vector3();
+    this.shadowCenter = new THREE.Vector3();
     const sc = this.sun.shadow.camera; sc.near = 1; sc.far = 900;
     this.sun.shadow.bias = -0.00025; this.sun.shadow.normalBias = 0.35;
     scene.add(this.sun); scene.add(this.sun.target);
@@ -203,6 +211,7 @@ export class Sky {
 
   setShadows(size, half = 110) {
     this.sun.castShadow = size > 0; this.shadowHalf = half;
+    this.sun.shadow.needsUpdate = size > 0;
     const sc = this.sun.shadow.camera; sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.updateProjectionMatrix();
     if (size > 0) { this.sun.shadow.mapSize.set(size, size); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; } }
   }
@@ -256,7 +265,7 @@ export class Sky {
     this.hemi.color.setRGB(zen[0], zen[1], zen[2]).lerp(new THREE.Color('#9fb0c8'), 0.4).lerp(new THREE.Color('#3a4a6e'), night);
     this.hemi.groundColor.set('#5f5a50').lerp(new THREE.Color('#141418'), night);
     this.hemi.intensity = (0.45 + day * 0.3 + cloud * 0.45) * (1 - night * 0.0) * this.tune.amb + night * 0.9;
-    this.placeShadow(focus);
+    this.updateShadow(focus, dt);
     this.exposure = (0.86 + cloud * 0.12 + golden * 0.15) * this.tune.exp + night * 0.9;
     this.dome.position.copy(camera.position);
     // snow
@@ -273,19 +282,34 @@ export class Sky {
     return { elev, night, day, cloud, golden };
   }
 
-  // Keep the shadow map centered on the player, snapped to texels to stop shimmering.
-  placeShadow(focus) {
-    const L = this.lightDir || new THREE.Vector3(0, 1, 0);
-    const half = this.shadowHalf, size = this.sun.shadow.mapSize.x || 2048;
-    const texel = (half * 2) / size;
-    const upv = Math.abs(L.y) > 0.99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(upv, L).normalize();
-    const up = new THREE.Vector3().crossVectors(L, right).normalize();
-    const r = Math.round(focus.dot(right) / texel) * texel, u2 = Math.round(focus.dot(up) / texel) * texel, f = focus.dot(L);
-    const snapped = new THREE.Vector3().addScaledVector(right, r).addScaledVector(up, u2).addScaledVector(L, f);
-    this.sun.position.copy(snapped).addScaledVector(L, 450);
-    this.sun.target.position.copy(snapped);
-    this.sun.target.updateMatrixWorld();
+  updateShadow(focus, dt) {
+    const { lightDir, sun } = this;
+    if (!sun.castShadow) {
+      sun.target.position.copy(focus);
+      sun.position.copy(focus).addScaledVector(lightDir, 450);
+      sun.target.updateMatrixWorld();
+      return;
+    }
+    // Refresh moving shadows about 30 times a second at steady frame rates.
+    // Recenter immediately when traveling or changing the lighting or quality.
+    this.shadowAge += dt;
+    if (this.shadowAge < 1 / 32 && !sun.shadow.needsUpdate &&
+        this.shadowFocus.distanceToSquared(focus) < 4 &&
+        this.shadowDirection.dot(lightDir) > 0.9999) return;
+    this.shadowAge = 0;
+    this.shadowFocus.copy(focus);
+    this.shadowDirection.copy(lightDir);
+
+    // Snap the shadow camera to its texel grid so its edges remain stable.
+    const texel = (this.shadowHalf * 2) / sun.shadow.mapSize.x;
+    const right = this.shadowRight.set(Math.abs(lightDir.y) > 0.99 ? 1 : 0, Math.abs(lightDir.y) > 0.99 ? 0 : 1, 0).cross(lightDir).normalize();
+    const up = this.shadowUp.crossVectors(lightDir, right).normalize();
+    const x = Math.round(focus.dot(right) / texel) * texel, y = Math.round(focus.dot(up) / texel) * texel;
+    const center = this.shadowCenter.copy(right).multiplyScalar(x).addScaledVector(up, y).addScaledVector(lightDir, focus.dot(lightDir));
+    sun.position.copy(center).addScaledVector(lightDir, 450);
+    sun.target.position.copy(center);
+    sun.target.updateMatrixWorld();
+    sun.shadow.needsUpdate = true;
   }
 
   updateSnow(camera, dt) {

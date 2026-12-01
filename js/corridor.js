@@ -232,6 +232,7 @@ export class Corridor {
     this.windowM.color.copy(sky).multiplyScalar(1.4 + k * 2.5);
     this.hemi.intensity = 1.0 + day * 0.4;
     for (const n of this.npcs) {
+      if (n.talkT > 0) n.talkT -= dt;
       n.x += n.v * n.dir * dt;
       if (n.x > CORRIDOR_LEN - 1 || n.x < 1) n.dir *= -1;
       const dp = Math.hypot(n.x - player.x, n.z - player.z);

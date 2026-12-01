@@ -195,6 +195,21 @@ function fairchildEntranceFace(parts, f) {
 }
 
 function facadeFace(world, parts, ref, source, f) {
+  if (source.comptonLink) {
+    const { lo, hi, low, high, L } = f;
+    const frame = C('#969990');
+    front(parts.trim, f, lo, hi, low, Math.min(low + .21, high), 0, frame);
+    front(parts.trim, f, lo, hi, Math.max(high - .18, low), high, 0, frame);
+    if (high - low < .44) return;
+    const count = Math.max(1, Math.round(L / 1.13));
+    for (let i = 0; i < count; i++) {
+      const a = THREE.MathUtils.lerp(lo, hi, i / count), b = THREE.MathUtils.lerp(lo, hi, (i + 1) / count);
+      front(parts.glass, f, a, b, low + .21, high - .18, -.017, C(i % 3 === 1 ? '#63736f' : '#526868'));
+      front(parts.trim, f, a, Math.min(a + .051, b), low + .19, high - .16, .015, frame);
+    }
+    front(parts.trim, f, Math.max(lo, hi - .051), hi, low + .19, high - .16, .015, frame);
+    return;
+  }
   if (ref === '34' && source.mat === 'glass' && source.h < 14 && f.L > 1.9 && f.nz < -0.48 && f.high - f.low > 8) {
     fairchildEntranceFace(parts, f);
     return;

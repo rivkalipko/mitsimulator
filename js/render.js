@@ -3,12 +3,28 @@ import * as THREE from 'three';
 import { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect, HueSaturationEffect, BrightnessContrastEffect, GodRaysEffect, KernelSize } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 
+const DRAW_BUFFER_LIMITS = {
+  high: { pixelRatio: 1.75, pixels: 3000000 },
+  medium: { pixelRatio: 1.25, pixels: 1800000 },
+  low: { pixelRatio: 1, pixels: 1250000 },
+};
+
+class VisibleGodRays extends GodRaysEffect {
+  update(renderer, input, dt) {
+    if (this.blendMode.opacity.value > 0) super.update(renderer, input, dt);
+  }
+}
+
 export class Renderer {
   constructor(canvas) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: true });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.NoToneMapping;
     r.shadowMap.enabled = true;
+    // Reflections and the AO transparency passes reuse the main scene's shadow maps.
+    r.shadowMap.autoUpdate = false;
+    // Count the scene, shadow, and post-process draws together for the FPS display.
+    r.info.autoReset = false;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.r = r;
     this.quality = 'high';
@@ -16,10 +32,13 @@ export class Renderer {
   }
   setup(scene, camera, quality) {
     this.scene = scene; this.camera = camera; this.quality = quality;
-    if (this.composer) { this.composer.dispose(); this.composer = null; }
+    if (this.composer) this.composer.dispose();
+    if (this.sunMesh) {
+      this.sunMesh.geometry.dispose();
+      this.sunMesh.material.dispose();
+      this.sunMesh = null;
+    }
     const r = this.r;
-    const dpr = Math.min(devicePixelRatio || 1, quality === 'high' ? 1.75 : quality === 'medium' ? 1.25 : 1);
-    r.setPixelRatio(dpr);
     const shadows = quality !== 'low';
     if (r.shadowMap.enabled !== shadows) {
       r.shadowMap.enabled = shadows;
@@ -37,16 +56,20 @@ export class Renderer {
       ao.configuration.aoSamples = quality === 'high' ? 16 : 8;
       ao.configuration.denoiseSamples = quality === 'high' ? 8 : 4;
       ao.configuration.denoiseRadius = 10;
-      ao.configuration.halfRes = quality !== 'high';
+      // Depth-aware upsampling preserves contact edges while tracing one quarter as many pixels.
+      ao.configuration.halfRes = true;
       ao.configuration.gammaCorrection = false;
       ao.configuration.color = new THREE.Color(0, 0, 0);
       composer.addPass(ao);
       this.ao = ao;
     } else this.ao = null;
     // sun shafts: a sun disc far along the sun direction, occluded by the scene's depth, smeared radially
-    this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(95, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd9a8, transparent: true, fog: false, depthWrite: false }));
-    this.godRays = quality !== 'low' ? new GodRaysEffect(camera, this.sunMesh, { density: 0.96, decay: 0.94, weight: 0.6, exposure: 0.85, samples: quality === 'high' ? 60 : 40, resolutionScale: 0.5, blur: true, kernelSize: KernelSize.SMALL }) : null;
-    if (this.godRays) this.godRays.blendMode.opacity.value = 0;
+    this.godRays = null;
+    if (quality !== 'low') {
+      this.sunMesh = new THREE.Mesh(new THREE.SphereGeometry(95, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd9a8, transparent: true, fog: false, depthWrite: false }));
+      this.godRays = new VisibleGodRays(camera, this.sunMesh, { density: 0.96, decay: 0.94, weight: 0.6, exposure: 0.85, samples: quality === 'high' ? 60 : 40, resolutionScale: 0.5, blur: true, kernelSize: KernelSize.SMALL });
+      this.godRays.blendMode.opacity.value = 0;
+    }
     this.bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 0.92, luminanceSmoothing: 0.25, intensity: 0.85, radius: 0.72 });
     this.tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
     this.vignette = new VignetteEffect({ darkness: 0.42, offset: 0.32 });
@@ -55,7 +78,7 @@ export class Renderer {
     composer.addPass(this.godRays ? new EffectPass(camera, this.godRays, this.bloom, this.grade, this.contrast, this.vignette, this.tone) : new EffectPass(camera, this.bloom, this.grade, this.contrast, this.vignette, this.tone));
     composer.addPass(new EffectPass(camera, new SMAAEffect({ preset: quality === 'high' ? SMAAPreset.HIGH : SMAAPreset.MEDIUM })));
     this.composer = composer; this.current = scene;
-    this.resize();
+    this.resize(true);
   }
   setScene(s) {
     if (this.current === s) return; this.current = s;
@@ -66,18 +89,29 @@ export class Renderer {
   // place the shaft source along the sun direction from the camera; strength 0..1 fades the effect
   setSun(dir, strength, color) {
     if (!this.godRays || !this.camera) return;
+    const visibleStrength = strength >= 0.003 ? strength : 0;
+    this.godRays.blendMode.opacity.value = visibleStrength;
+    if (!visibleStrength) return;
     this.sunMesh.position.copy(this.camera.position).addScaledVector(dir, 3800);
     if (color) this.sunMesh.material.color.copy(color);
-    this.godRays.blendMode.opacity.value = strength;
   }
   setExposure(e) { this.r.toneMappingExposure = e; if (this.tone) this.tone.exposure = e; }
-  resize() {
-    const w = innerWidth, h = innerHeight;
-    this.r.setSize(w, h, false);
-    if (this.camera) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
-    this.composer?.setSize(w, h, false);
+  resize(force = false) {
+    const width = Math.max(1, innerWidth), height = Math.max(1, innerHeight);
+    const { pixelRatio, pixels } = DRAW_BUFFER_LIMITS[this.quality] ?? DRAW_BUFFER_LIMITS.medium;
+    const ratio = Math.min(devicePixelRatio || 1, pixelRatio, Math.sqrt(pixels / (width * height)));
+    const changedRatio = this.r.getPixelRatio() !== ratio;
+    if (!force && !changedRatio && this.width === width && this.height === height) return;
+    this.width = width;
+    this.height = height;
+    if (changedRatio) this.r.setPixelRatio(ratio);
+    if (this.camera) { this.camera.aspect = width / height; this.camera.updateProjectionMatrix(); }
+    if (this.composer) this.composer.setSize(width, height, false);
+    else this.r.setSize(width, height, false);
   }
   render(dt) {
+    this.r.info.reset();
+    this.r.shadowMap.needsUpdate = this.r.shadowMap.enabled;
     if (this.composer) this.composer.render(dt);
     else this.r.render(this.scene, this.camera);
   }
