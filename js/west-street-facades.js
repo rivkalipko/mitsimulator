@@ -9,6 +9,7 @@ const darkAluminum = new THREE.Color('#545853');
 const towerGlass = new THREE.Color('#3f505a');
 const limestoneSpandrel = new THREE.Color('#6b706b');
 const rockwellSteel = new THREE.Color('#d6d8d0');
+const rockwellSash = new THREE.Color('#aeb8b4');
 const rockwellGlass = new THREE.Color('#39474b');
 const rockwellBase = new THREE.Color('#aeb1a9');
 const rockwellMortar = new THREE.Color('#a0a59f');
@@ -191,14 +192,16 @@ function rockwell(stone, metal, glass, f) {
   }
   for (let c = 0; c <= columns; c++) {
     const major = c === columns || c % 3 === 0;
-    const half = major ? 0.064 : 0.023;
-    bar(metal, f, c * pitch - half, c * pitch + half, sill, head, major ? 0.13 : 0.058, 0.022, rockwellSteel);
+    const half = major ? 0.064 : 0.028;
+    bar(metal, f, c * pitch - half, c * pitch + half, sill, head, major ? 0.13 : 0.058, 0.022,
+      major ? rockwellSteel : rockwellSash);
   }
   for (let r = 0; r <= rows; r++) {
     const major = r === 0 || r === 5 || r === rows;
-    const half = r === 5 ? 0.075 : major ? 0.050 : 0.018;
+    const half = r === 5 ? 0.075 : major ? 0.050 : 0.029;
     const y = sill + r * rise;
-    bar(metal, f, f.lo, f.hi, y - half, y + half, major ? 0.13 : 0.052, major ? 0.035 : 0.012, rockwellSteel);
+    bar(metal, f, f.lo, f.hi, y - half, y + half, major ? 0.13 : 0.052, major ? 0.035 : 0.012,
+      major ? rockwellSteel : rockwellSash);
   }
 
   // Give block and grout their own surfaces so distant grazing views keep a clean wall.

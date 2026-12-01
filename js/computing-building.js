@@ -241,7 +241,8 @@ function facadeRibbons({ structure, trim, officeGlow }) {
   for (const [wallIndex, elevation] of elevations.entries()) {
     const { length, pos, bays, north } = elevation;
     const quad = (acc, t0, t1, y0, y1, d, shade) => acc.quad(pos(t0, y0, d), pos(t0, y1, d), pos(t1, y1, d), pos(t1, y0, d), shade);
-    quad(structure, 0, length, upperBase, third + 0.7, 0, palette.silver);
+    // The first spandrel starts at Level 3 and meets the soffit fascia there.
+    quad(structure, 0, length, upperBase, third, 0, palette.silver);
     for (let row = 0; row < yset.length - 1; ++row) {
       const lower = yset[row], higher = yset[row + 1];
       const windowBase = lower + 0.79, windowTop = lower + (north ? 2.63 : 2.86);
@@ -251,10 +252,10 @@ function facadeRibbons({ structure, trim, officeGlow }) {
         const blind = north && (bay < 2 || bay >= bays - 2 || bay === 8 || bay === 11 || (row === 0 && bay >= 8 && bay <= 11));
         const shade = clads[Math.floor(hash1(row * 53 + bay * 11 + wallIndex * 31) * clads.length)];
         const blue = stripColors[Math.floor(hash1(row * 13 + bay + wallIndex * 11) * stripColors.length)];
-        quad(structure, a, b, lower + 0.012, windowBase, 0, shade);
-        quad(structure, a, b, windowTop, higher - 0.014, 0, shade);
-        quad(structure, a + 0.02, b - 0.02, windowBase, windowTop, 0.01, blind ? shade : blue);
-        quad(trim, a - 0.014, a + 0.016, lower + 0.01, higher - 0.01, 0.022, palette.ledge);
+        quad(structure, a, b, lower, windowBase, 0, shade);
+        quad(structure, a, b, windowTop, higher, 0, shade);
+        quad(structure, a, b, windowBase, windowTop, 0, blind ? shade : blue);
+        quad(trim, Math.max(0, a - 0.014), a + 0.016, lower, higher, 0.022, palette.ledge);
         if (!blind && hash1(row * 38 + bay * 7 + wallIndex * 29) > 0.82) {
           quad(officeGlow, a + 0.11, b - 0.11, windowBase + 0.06, windowTop - 0.07, 0.025, palette.litOffice);
         }

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing } from './world.js';
-import { campusBrickMaterial, exposedFaces, mountWindowFrame, openingFitsFace } from './west-campus-buildings.js';
+import { campusBrickMaterial, exposedFaces, openingFitsFace } from './west-campus-buildings.js';
 
 const REF = 'W70';
 const C = (hex) => new THREE.Color(hex);
-const brickColor = C('#8b5446'), frameColor = C('#d0cdbe'), gasket = C('#444b4a');
+const brickColor = C('#8b5446'), frameColor = C('#d0cdbe');
 const roofColor = C('#c8c6be'), metalColor = C('#555e59'), concrete = C('#b8b5a9');
 const shelterRoof = [-735.1,521.3, -727.4,518.3, -719.9,535.9, -727.5,539.0];
 
@@ -47,6 +47,7 @@ export function prepareNewHouse(data) {
 }
 
 function panel(acc, face, a, b, low, high, depth, color) {
+  if (b - a < 0.003 || high - low < 0.003) return;
   const { x, z, tx, tz, nx, nz } = face;
   const pa = [x + tx * a + nx * depth, z + tz * a + nz * depth];
   const pb = [x + tx * b + nx * depth, z + tz * b + nz * depth];
@@ -56,20 +57,27 @@ function panel(acc, face, a, b, low, high, depth, color) {
 }
 
 function pane(trim, glass, f, a, b, low, high, count, seed, door = false) {
-  if (b - a < 0.49 || high - low < 0.45 || !openingFitsFace(f, a, b, low, high, 0.075)) return;
-  mountWindowFrame(trim, f, a - 0.044, b + 0.044, low - 0.047, high + 0.048, 0.030, frameColor);
-  panel(trim, f, a, b, low, high, 0.034, gasket);
+  const frameBar = (left, right, bottom, top) => {
+    const u = (left + right) / 2, depth = -0.035;
+    addBox(trim, f.x + f.tx * u + f.nx * depth, (bottom + top) / 2, f.z + f.tz * u + f.nz * depth,
+      right - left, top - bottom, 0.118, Math.atan2(-f.tz, f.tx), frameColor);
+  };
+  const rail = low + (high - low) * (door ? 0.73 : (count > 1 ? 0.44 : 0.40));
+  for (const [left, right] of [[a - 0.014, a + 0.051], [b - 0.051, b + 0.014]]) frameBar(left, right, low - 0.014, high + 0.014);
+  for (const [bottom, top] of [[low - 0.014, low + 0.051], [high - 0.051, high + 0.014]]) frameBar(a + 0.051, b - 0.051, bottom, top);
+  const stop = 0.023;
   const width = (b - a) / count;
   for (let p = 0; p < count; p++) {
     const start = a + width * p, end = start + width;
     const tone = hash1(seed * 1.93 + p * 8.4);
     const skyGlass = C('#526467').lerp(C('#a7aba2'), tone * 0.51);
     const below = C(door && tone > 0.66 ? '#6d6757' : '#394749').lerp(C('#757970'), tone * 0.59);
-    const rail = low + (high - low) * (door ? 0.73 : (count > 1 ? 0.44 : 0.40));
-    panel(glass, f, start + 0.026, end - 0.025, low + 0.037, rail - 0.022, 0.039, below);
-    panel(glass, f, start + 0.026, end - 0.025, rail + 0.021, high - 0.038, 0.039, skyGlass);
-    panel(trim, f, start + 0.013, end - 0.013, rail - 0.018, rail + 0.019, 0.049, frameColor);
-    if (p > 0) panel(trim, f, start - 0.019, start + 0.019, low + 0.016, high - 0.019, 0.048, frameColor);
+    const frameLeft = start + (p === 0 ? 0.051 : stop);
+    const frameRight = end - (p === count - 1 ? 0.051 : stop);
+    if (p > 0) frameBar(start - stop, start + stop, low + 0.051, high - 0.051);
+    frameBar(frameLeft, frameRight, rail - stop, rail + stop);
+    panel(glass, f, frameLeft - 0.006, frameRight + 0.006, low + 0.045, rail - 0.017, -0.065, below);
+    panel(glass, f, frameLeft - 0.006, frameRight + 0.006, rail + 0.017, high - 0.045, -0.065, skyGlass);
   }
 }
 
@@ -89,16 +97,25 @@ function facade(stone, trim, glazing, f, src) {
   const commonRoom = core && (courtSpine || (!parallel && v > 13 && v < 30)) || src.h <= 7 && parallel && v > 26 && !eastService;
   const max = f.high, min = f.low;
   const tone = eastService ? C('#8f6860') : brickColor.clone().multiplyScalar(0.94 + hash1(f.x * 1.54 + f.z * 2.7) * 0.12);
-  panel(stone, f, f.lo, f.hi, min, max, 0, tone);
   if (min < 0.15) panel(trim, f, f.lo, f.hi, min, Math.min(max, 0.20), 0.016, C('#857d73'));
   if (f.high > f.part.wallTop - 0.018) {
     panel(trim, f, f.lo, f.hi, max - 0.065, max + 0.020, 0.018, C('#6e6860'));
   }
-  if (narrow || eastService || (src.h >= 17.7 && src.m >= 13.7)) return;
+  if (narrow || eastService || (src.h >= 17.7 && src.m >= 13.7)) {
+    panel(stone, f, f.lo, f.hi, min, max, 0, tone);
+    return;
+  }
 
   const bays = Math.max(1, Math.round(f.L / 2.47));
   const spacing = f.L / bays;
   const seed = f.offset * 5.89;
+  const openings = new Map();
+  const addOpening = (a, b, low, high, count, tint, door) => {
+    if (b - a < 0.49 || high - low < 0.45 || !openingFitsFace(f, a, b, low, high, 0.075)) return;
+    if (!openings.has(low)) openings.set(low, { high, spans: [] });
+    openings.get(low).spans.push([a, b]);
+    pane(trim, glazing, f, a, b, low, high, count, tint, door);
+  };
   for (let row = 0; row < 5; row++) {
     const low = [0.31, 3.34, 5.91, 8.50, 11.13][row];
     const high = [2.88, 5.02, 7.57, 10.19, 12.82][row];
@@ -107,7 +124,7 @@ function facade(stone, trim, glazing, f, src) {
       (projection && parallel && f.L > 4) || (src.newHouseTerrace && row === 1 && commonRoom);
     if (ribbon) {
       const a = Math.max(f.lo + 0.08, 0.34), b = Math.min(f.hi - 0.08, f.L - 0.34);
-      pane(trim, glazing, f, a, b, row === 0 ? 0.26 : low, row === 0 ? 3.05 : high,
+      addOpening(a, b, row === 0 ? 0.26 : low, row === 0 ? 3.05 : high,
         Math.max(1, Math.round((b - a) / (row === 0 ? 1.22 : 0.88))), seed + row, row === 0);
       continue;
     }
@@ -117,9 +134,21 @@ function facade(stone, trim, glazing, f, src) {
       const width = Math.min(1.28 + hash1(seed + i) * 0.20, spacing * 0.73);
       const a = center - width / 2, b = center + width / 2;
       if (a <= f.lo + 0.10 || b >= f.hi - 0.10) continue;
-      pane(trim, glazing, f, a, b, row === 0 ? 0.80 : low, row === 0 ? 2.65 : high, 1, seed + i + row * 42);
+      addOpening(a, b, row === 0 ? 0.80 : low, row === 0 ? 2.65 : high, 1, seed + i + row * 42);
     }
   }
+  let bottom = min;
+  for (const [low, { high, spans }] of openings) {
+    panel(stone, f, f.lo, f.hi, bottom, low, 0, tone);
+    let left = f.lo;
+    for (const [a, b] of spans) {
+      panel(stone, f, left, a, low, high, 0, tone);
+      left = b;
+    }
+    panel(stone, f, left, f.hi, low, high, 0, tone);
+    bottom = high;
+  }
+  panel(stone, f, f.lo, f.hi, bottom, max, 0, tone);
 }
 
 function mesh(group, acc, name, options = {}, cast = false, material = null) {
@@ -257,9 +286,8 @@ export function buildNewHouse(world) {
         world.addRail(b.ring[i], b.ring[i + 1], b.ring[j], b.ring[j + 1], b.top, b.top + 0.28, 0.24);
       }
     } else if (src.fill) {
-      // The cantilevered bays interrupt the façade pattern, with continuous brickwork
-      // behind each connection between the rooms and the main spine.
-      addWalls(masonry, offsetRing(b.ring, -0.038), b.base, b.top, brickColor, 1, 0, 1, 1);
+      // Back the joins between rooms and the main spine from behind the recessed glass.
+      addWalls(masonry, offsetRing(b.ring, -0.16), b.base, b.top, brickColor, 1, 0, 1, 1);
       const inner = offsetRing(b.ring, -0.17);
       addWalls(masonry, b.ring, b.top - 0.015, b.top + 0.29, brickColor, 1);
       addWalls(masonry, inner, b.top, b.top + 0.29, brickColor, -1);

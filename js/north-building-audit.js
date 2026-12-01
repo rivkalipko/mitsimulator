@@ -31,6 +31,12 @@ const emilyWarehouse = [
 // and raised connection follow the built 2025 MassGIS orthophoto and MIT photos.
 export function prepareNorthBuildingAudit(data) {
   prepareBrownBuilding(data);
+  const nw22Shell = data.B.find((record) => record.ref === 'NW22' && record.mat === 'brick');
+  const nw22Penthouse = data.B.find((record) => record.ref === 'NW22' && record.mat === 'metal');
+  // The mechanical penthouse starts at the factory roof. Its footprint has
+  // one edge on the façade below, where the full-height export doubled the glazing.
+  if (nw22Shell && nw22Penthouse && nw22Penthouse.h > nw22Shell.h) nw22Penthouse.m = nw22Shell.h;
+
   const random = data.B.find((record) => record.ref === 'NW61' && record.p[0] === -521.3 && record.p[1] === -246.4);
   if (random) random.p = randomHall;
 
@@ -684,6 +690,18 @@ function surface(group, acc, name, props, material) {
   group.add(mesh);
 }
 
+function exteriorParts(world, ref) {
+  const parts = world.byRef.get(ref)?.parts.filter(part => part.i >= 0) ?? [];
+  if (ref !== 'N16A') return parts;
+  const annex = parts.find(part => !part.inheritedRef && !part.holes.length);
+  if (!annex) return parts;
+  // The map export also lists the lower part of this same annex as an
+  // unlabelled solid with the exact outline. The taller shell encloses it.
+  return parts.filter(part => !part.inheritedRef || part.base !== annex.base || part.top >= annex.top ||
+    part.holes.length || part.ring.length !== annex.ring.length ||
+    !part.ring.every((coord, i) => coord === annex.ring[i]));
+}
+
 export function buildNorthBuildingAudit(world) {
   const group = new THREE.Group();
   group.name = 'North and Northwest campus exterior reconstructions';
@@ -693,7 +711,7 @@ export function buildNorthBuildingAudit(world) {
   };
   for (const ref of NORTH_BUILDING_AUDIT_REFS) {
     if (ref === BROWN_BUILDING) continue;
-    const parts = world.byRef.get(ref)?.parts.filter(p => p.i >= 0) ?? [];
+    const parts = exteriorParts(world, ref);
     for (const face of exposedFaces(world, parts, ref)) facade(s, face, world.data.B[face.part.i], world);
     for (const part of parts) {
       const src = world.data.B[part.i];

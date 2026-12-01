@@ -408,7 +408,8 @@ function modelTunnel(world) {
       const a = tunnelFrame.at(u,v0,6.91), b = tunnelFrame.at(u,v1,6.91);
       const c = tunnelFrame.at(u,v1,hipped(u,v1)), d = tunnelFrame.at(u,v0,hipped(u,v0));
       quad(glass, a,b,c,d, dawn);
-      girder(trim, d,c,0.049,aluminum);
+      // The roof grid already draws the perimeter at u = 0.
+      if (side === 1) girder(trim, d,c,0.049,aluminum);
     }
   }
   for (let iu = 0; iu < 16; iu++) for (let iv = 0; iv < 12; iv++) {

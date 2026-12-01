@@ -198,7 +198,12 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
         float col = 1.0 - box1(fx, 0.12, 0.88, aax);
         wc = mix(vec3(0.06, 0.06, 0.065), wc * 0.95, col); win = 0.0; fRough = 0.95;
       } else if (gtype == 4.0) { // house doors
-        if (mod(idx, 3.0) == 1.0) { float door = box1(fx, 0.3, 0.7, aax) * box1(gy, 0.0, 0.78, aay); wc = mix(wc, vec3(0.12, 0.08, 0.06) + 0.25 * fh(vec2(idx, 1.0) + seed) * vec3(0.6, 0.1, 0.1), door); win *= 1.0 - door; }
+        if (mod(idx, 3.0) == 1.0 && bayFits(0.27, 0.73, idx, bayW) > 0.5) {
+          // An entrance occupies a ground-floor bay. Keep its jambs clear of glazing.
+          float door = box1(fx, 0.3, 0.7, aax) * box1(gy, 0.0, 0.78, gaa);
+          wc = mix(wc, vec3(0.12, 0.08, 0.06) + 0.25 * fh(vec2(idx, 1.0) + seed) * vec3(0.6, 0.1, 0.1), door);
+          win = 0.0;
+        }
       }
     }
   }

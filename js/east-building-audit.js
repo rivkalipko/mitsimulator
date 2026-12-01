@@ -32,6 +32,7 @@ const site4Tower = [560.27,-286.17, 551.96,-286.28, 544.58,-287.64, 538.0,-249.5
   545.41,-219.97, 553.21,-218.34, 559.01,-247.69];
 const site4Mechanical = [555.67,-239.49, 547.81,-241.33, 545.48,-241.31, 545.29,-232.14,
   539.46,-232.27, 539.35,-223.63, 552.29,-222.45];
+const site4UpperConnector = [545.4,-285.9, 539.2,-286.5, 536.7,-260.1, 540.5,-259.8];
 const oneBroadwayTower = [695.22,-386.95, 665.81,-335.98, 690.94,-321.58, 720.36,-372.55];
 const commercialRoofs = {
   E70: [
@@ -70,11 +71,15 @@ export function prepareEastBuildingAudit(data) {
       piece.eastAudit='atrium';
     }
     if (officialNames[piece.ref]) piece.n = officialNames[piece.ref];
+    if (piece.ref === 'E17' && piece.m === 22 && piece.h === 26.2) piece.m = 23;
     if (piece.ref === 'E1' && piece.m) piece.h = 15.75;
     if (piece.ref === 'E2' && piece.h === 15) piece.h = 14.5;
     if (piece.ref === 'E2' && piece.h > 20) piece.h = 20.5;
     if (piece.ref === 'E18' && piece.m === 22) piece.h = 27.5;
     if (piece.ref === 'E19' && piece.h === 29.2) piece.h = 29.75;
+    // The western span already extends all the way to the roof in its own footprint.
+    // Keep only the eastern extension in the raised connector to give the glazing one surface.
+    if (piece.ref === 'E38' && piece.mat === 'metal' && piece.m === 12.5 && piece.h === 25) piece.p = site4UpperConnector;
     if ((!piece.ref || piece.ref==='NE18') && piece.p[0]===552.3 && piece.p[1]===-363.8) {
       piece.ref='NE18';
       piece.n='NE18 255 Main Street';
@@ -351,7 +356,7 @@ function towerCurtain(b,f) {
     }
     if (Math.abs(top-y1) < 0.011) block(b.metal,f,(f.lo+f.hi)/2,top-0.035,f.hi-f.lo,0.068,0.22,0.11,tone);
   }
-  plane(b.metal,f,f.lo,f.hi,f.part.top-0.86,f.part.top,color('#a9a399'),0.07);
+  plane(b.metal,f,f.lo,f.hi,Math.max(f.low,f.part.top-0.86),f.high,color('#a9a399'),0.07);
 }
 
 function gridMasonry(b,f,profile) {
@@ -447,11 +452,13 @@ function innovationFrames(b,f) {
       plane(b.trim,f,a+.037,c-.037,sill+.028,lintel-.018,frame,depth+.002);
       const nx=k===0?3:6, ny=k===0?3:4;
       const from=a+.08,to=c-.08, y0=sill+.073,y1=lintel-.066;
+      // Keep the narrow sash legible from the opposite sidewalk and at oblique angles.
+      const paneInset = 0.033;
       for(let row=0;row<ny;row++)for(let col=0;col<nx;col++){
         const x0=from+(to-from)*col/nx, x1=from+(to-from)*(col+1)/nx;
         const h0=y0+(y1-y0)*row/ny,h1=y0+(y1-y0)*(row+1)/ny;
         const glassTone=tint.clone().multiplyScalar(.72+.32*hash1(f.x*2.71+i*7.1+k*3.3+row*.96+col*.69));
-        plane(b.glass,f,x0+.018,x1-.018,h0+.017,h1-.017,glassTone,depth+.012);
+        plane(b.glass,f,x0+paneInset,x1-paneInset,h0+paneInset,h1-paneInset,glassTone,depth+.012);
       }
       block(b.trim,f,(a+c)/2,sill-.018,c-a+.13,.062,.31,-.078,sash);
       if(k===0 && i%3===1){
@@ -584,9 +591,10 @@ function grayHouse(world,group) {
   const parts=world.byRef.get('E1')?.parts || [];
   if(!parts.length)return;
   const b=newBuffers(world);
-  const front=outsideFaces(world,parts).filter((f)=>f.part.base<0.1&&f.part.top>7&&f.nz>0.80&&f.L>20)
+  const faces=outsideFaces(world,parts);
+  const front=faces.filter((f)=>f.part.base<0.1&&f.part.top>7&&f.nz>0.80&&f.L>20)
     .sort((a,z)=>z.hi-z.lo-a.hi+a.lo)[0];
-  for(const f of outsideFaces(world,parts)){
+  for(const f of faces){
     if(f.part.top<6) {
       plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#a29681'));
       if(f.L>2.5 && f.nz>0.16)glassPane(b,f,f.lo+0.32,f.hi-0.32,f.low+0.39,Math.min(f.high-0.28,2.57),2,historicGlass);
@@ -607,6 +615,9 @@ function grayHouse(world,group) {
       else sash(b,f,u,1.35,4.60,w,0.04);
       sash(b,f,u,5.93,7.96,w*0.91,0.04);
     }
+    // A single exterior wall may be sliced vertically at adjoining rooflines.
+    // Its continuous cornice and pilasters belong to the top slice only.
+    if (f.high < f.part.wallTop - 0.01) continue;
     const bandY=f.part.top-0.99;
     for(const [y,depth] of [[bandY,0.14],[bandY+0.19,0.24],[f.part.top-0.06,0.19]]) {
       block(b.trim,f,(f.lo+f.hi)/2,y,f.hi-f.lo,0.12,depth,depth/2,lighterStone);
@@ -910,10 +921,20 @@ function broadwayWall(b,f,src) {
   const addition=src.eastAudit==='glazed addition';
   plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#aeb2b0'));
   const levels=addition?[14.25,16.77,19.625]:[0,4.86,8.2,11.36,14.25];
+  const frame=color('#5b737e'), pane=color('#7b98a6');
+  const left=f.lo+0.09, right=f.hi-0.09;
+  const bays=Math.max(1,Math.round((right-left)/1.23)), pitch=(right-left)/bays;
   for(let k=1;k<levels.length;k++){
     const y0=Math.max(f.low+0.06,levels[k-1]+0.26),y1=Math.min(f.high-0.03,levels[k]-0.23);
-    if(y1-y0<0.42)continue;
-    glassPane(b,f,f.lo+0.09,f.hi-0.09,y0,y1,Math.max(1,Math.round((f.hi-f.lo)/1.23)),color('#7b98a6'),0.060,k===1?0.73:0.38);
+    if(y1-y0<0.42||right-left<0.21)continue;
+    const transom=y0+(y1-y0)*(k===1?0.73:0.38);
+    plane(b.trim,f,left,right,y0,y1,frame,0.021);
+    for(let j=0;j<bays;j++){
+      const a=left+j*pitch+0.045,z=left+(j+1)*pitch-0.045;
+      const tint=pane.clone().multiplyScalar(0.96+0.08*hash1(f.offset+j*17.7+k*3.4));
+      plane(b.glass,f,a,z,y0+0.045,transom-0.043,tint,0.039);
+      plane(b.glass,f,a,z,transom+0.043,y1-0.045,tint.clone().multiplyScalar(0.92),0.039);
+    }
     if(y1<f.high-0.04)block(b.metal,f,(f.lo+f.hi)/2,y1+0.10,f.hi-f.lo,0.22,0.35,0.134,silver);
   }
 }

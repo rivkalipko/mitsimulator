@@ -33,7 +33,8 @@ const dorrance = profile('trim','trim','cool',1.59,3.88,0.95,0.70,0.10,1,2,{glas
 const dorranceStone = profile('limestone','bronze','darkGlass',3.43,3.81,0.64,0.68,0.38,2,1,{grid:true});
 const building24Low = profile('concrete','dark','greenGlass',5.35,4.03,0.88,0.90,0.32,3,1,
   {grid:true,glassWall:true,lowWing:true});
-const compton = profile('graphite','trim','greenGlass',1.77,3.94,0.96,0.80,0.22,1,2,{glassWall:true,ledges:true});
+const compton = profile('graphite','dark','greenGlass',1.77,3.94,0.96,0.80,0.22,1,2,
+  {glassWall:true,ledges:true,mullionWidth:0.066});
 const comptonBase = profile('concrete','dark','greenGlass',4.33,3.73,0.80,0.83,0.28,4,2,
   {grid:true,glassWall:true});
 const atrium = profile('dark','bronze','greenGlass',1.56,3.74,0.94,0.86,0.09,1,2,{glassWall:true});
@@ -88,7 +89,7 @@ function opening(reveal, glazing, trim, f, a,b,y0,y1, s) {
   const tone = C(s.glass).lerp(C('#9baba6'),0.13 * (Math.sin(a * 11.42 + y0 * 1.57 + f.z) + 1));
   front(glazing,f,a,b,y0,y1,-d + 0.005,tone);
   front(glazing,f,a,b,y0,y0 + (y1 - y0) * 0.11,-d + 0.012,tone.clone().multiplyScalar(0.83));
-  const m = s.glassWall ? 0.032 : 0.049;
+  const m = s.mullionWidth ?? (s.glassWall ? 0.032 : 0.049);
   for (let i = 0; i <= s.columns; i++) {
     const u = a + i * w / s.columns;
     front(trim,f,u-m/2,u+m/2,y0,y1,-d+0.028,edge);

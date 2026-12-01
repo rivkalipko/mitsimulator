@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addWalls, hash1, pip } from './world.js';
-import { campusBrickMaterial, exposedFaces, mountWindowFrame, openingFitsFace } from './west-campus-buildings.js';
+import { campusBrickMaterial, exposedFaces, openingFitsFace } from './west-campus-buildings.js';
 import { textTexture } from './textures.js';
 
 export const WEST_SITE_REFS = ['W20', 'W51'];
@@ -57,17 +57,17 @@ function walkable(world,ring,level) {
   (world.extraGround??=[]).push((x,z)=>pip(x,z,ring)?level:null);
 }
 
-function rail(world,m,f,u0,u1,v0,v1,y,collide=true) {
+function rail(world,m,f,u0,u1,v0,v1,y,joinEnd=false) {
   const [ax,az]=xz(f,u0,v0),[bx,bz]=xz(f,u1,v1);
   const length=Math.hypot(bx-ax,bz-az);
   const poles=Math.max(1,Math.ceil(length/2.2));
   const heading=Math.atan2(az-bz,bx-ax);
-  for(let j=0;j<=poles;j++) {
+  for(let j=0;j<=poles-Number(joinEnd);j++) {
     const x=THREE.MathUtils.lerp(ax,bx,j/poles),z=THREE.MathUtils.lerp(az,bz,j/poles);
     addBox(m,x,y+0.48,z,0.044,0.96,0.044,heading,metal);
   }
   for (const h of [0.48,0.98]) addBox(m,(ax+bx)/2,y+h,(az+bz)/2,length+0.02,0.048,0.048,heading,metal);
-  if(collide) world.addRail(ax,az,bx,bz,y,y+1.05,0.12);
+  world.addRail(ax,az,bx,bz,y,y+1.05,0.12);
 }
 
 function glazing(acc,m,f,u0,u1,y0,y1,count,v,intermediate=0,baseTint=glass) {
@@ -106,8 +106,10 @@ function studFront(world,m) {
   const grade = (v)=>THREE.MathUtils.lerp(land,0.09,(v+4.65)/10.91);
   const a=point(stud,-3.26,-4.65,land),b=point(stud,0.65,-4.65,land),
     c=point(stud,0.65,6.26,0.09),d=point(stud,-3.26,6.26,0.09);
+  const aBase=point(stud,-3.26,-4.65,0.015),cBase=point(stud,0.65,6.26,0.015),dBase=point(stud,-3.26,6.26,0.015);
   m.ground.quad(d,c,b,a,paving);
-  m.ground.quad(a,d,point(stud,-3.26,6.26,0.015),point(stud,-3.26,-4.65,0.015),granite);
+  m.ground.quad(d,a,aBase,dBase,granite);
+  m.ground.quad(dBase,cBase,c,d,granite);
   (world.extraGround??=[]).push((x,z)=>pip(x,z,ramp)?grade((x-stud.x)*stud.nx+(z-stud.z)*stud.nz):null);
   for(const u of [-3.26,0.65]) {
     const p=xz(stud,u,-4.64),q=xz(stud,u,6.23);
@@ -149,8 +151,15 @@ function studFront(world,m) {
       for(const h of [0.58,0.98]) {
         const p=endA.clone().addScaledVector(up,h), q=endB.clone().addScaledVector(up,h);
         const sideVec=new THREE.Vector3(stud.nx*0.035,0,stud.nz*0.035);
-        m.trim.quad(p.clone().sub(sideVec).toArray(),q.clone().sub(sideVec).toArray(),q.clone().add(sideVec).toArray(),p.clone().add(sideVec).toArray(),metal);
-        m.trim.quad(p.clone().add(sideVec).addScaledVector(up,-0.043).toArray(),q.clone().add(sideVec).addScaledVector(up,-0.043).toArray(),q.clone().add(sideVec).toArray(),p.clone().add(sideVec).toArray(),metal);
+        const top = [p.clone().sub(sideVec),p.clone().add(sideVec),q.clone().add(sideVec),q.clone().sub(sideVec)];
+        const bottom = top.map(vertex=>vertex.clone().addScaledVector(up,-0.043).toArray());
+        const rim = top.map(vertex=>vertex.toArray());
+        m.trim.quad(...rim,metal);
+        m.trim.quad(...bottom.slice().reverse(),metal);
+        for(let i=0;i<rim.length;i++) {
+          const next=(i+1)%rim.length;
+          m.trim.quad(rim[next],rim[i],bottom[i],bottom[next],metal);
+        }
       }
       for(let k=0;k<5;k++) {
         const p=endA.clone().addScaledVector(direction,length*k/4);
@@ -163,8 +172,8 @@ function studFront(world,m) {
     slab(m.stone,ring,5.92,6.56,paleConcrete);
     walkable(world,ring,6.56);
     rail(world,m.trim,stud,a,b,0.76,0.76,6.56);
-    rail(world,m.trim,stud,a,a,-4.44,0.76,6.56);
-    rail(world,m.trim,stud,b,b,-4.44,0.76,6.56);
+    rail(world,m.trim,stud,a,a,-4.44,0.76,6.56,true);
+    rail(world,m.trim,stud,b,b,-4.44,0.76,6.56,true);
   }
 }
 
@@ -222,9 +231,12 @@ function stratton(world,m,group) {
       }
     } else if(p===spine) {
       panel(m.stone,f,lo,hi,low,Math.min(high,1.28),concrete);
-      glazing(m.glass,m.trim,f,lo+0.055,hi-0.055,Math.max(low,1.28),Math.min(high,3.17),Math.max(1,Math.round((hi-lo)/1.80)),0.004);
-      panel(m.stone,f,lo,hi,Math.max(low,3.17),Math.min(high,4.09),paleConcrete);
-      glazing(m.glass,m.trim,f,lo+0.055,hi-0.055,Math.max(low,4.10),Math.min(high,10.46),Math.max(1,Math.round((hi-lo)/1.76)),0.004,7.14);
+      panel(m.stone,f,lo,hi,Math.max(low,3.17),Math.min(high,4.10),paleConcrete);
+      for(const [bottom,top,pitch,transom] of [[1.28,3.17,1.80,0],[4.10,10.46,1.76,7.14]]) {
+        const y0=Math.max(low,bottom),y1=Math.min(high,top);
+        panel(m.stone,f,lo,hi,y0,y1,concreteJoint,-0.06);
+        glazing(m.glass,m.trim,f,lo+0.055,hi-0.055,y0,y1,Math.max(1,Math.round((hi-lo)/pitch)),0.004,transom);
+      }
       panel(m.stone,f,lo,hi,Math.max(low,10.46),high,concrete);
     } else if(p.base>16) {
       panel(m.stone,f,lo,hi,low,high,concrete);
@@ -232,6 +244,7 @@ function stratton(world,m,group) {
       // These short center projections sit below the glass stair spine and landing.
       if(low<3.2) {
         panel(m.stone,f,lo,hi,low,Math.min(high,1.30),concrete);
+        panel(m.stone,f,lo,hi,Math.max(low,1.30),Math.min(high,3.20),concreteJoint,-0.06);
         glazing(m.glass,m.trim,f,lo+0.11,hi-0.10,Math.max(low,1.30),Math.min(high,3.20),Math.max(1,Math.round((hi-lo)/1.93)),0.003);
       }
       panel(m.stone,f,lo,hi,Math.max(low,3.20),high,concrete);
@@ -270,8 +283,9 @@ function dormWall(m,f) {
     for(let floor=0;floor<=5;floor++) {
       const y0=1.09+floor*3.10,y1=y0+(floor===0?1.35:1.56),a=u-w/2,b=u+w/2;
       if(!openingFitsFace(f,a-.12,b+.12,y0-.10,y1+.17,0.055)) continue;
-      mountWindowFrame(m.trim,f,a,b,y0,y1,0.035,metal);
-      panel(m.glass,f,a+0.042,b-0.042,y0+0.047,y1-0.043,glass.clone().multiplyScalar(0.74+hash1(u+f.z+3*floor)*0.23),0.041);
+      for(const [left,right] of [[a,a+0.044],[b-0.044,b]]) box(m.trim,f,left,right,-0.012,0.052,y0,y1,metal);
+      for(const [bottom,top] of [[y0,y0+0.049],[y1-0.045,y1]]) box(m.trim,f,a+0.044,b-0.044,-0.012,0.052,bottom,top,metal);
+      panel(m.glass,f,a+0.042,b-0.042,y0+0.047,y1-0.043,glass.clone().multiplyScalar(0.74+hash1(u+f.z+3*floor)*0.23),0.031);
       box(m.trim,f,a+.042,b-.042,0.033,0.056,y0+0.67,y0+0.718,metal);
       box(m.stone,f,a-.11,b+.11,-0.023,0.086,y1,y1+0.16,cap);
       box(m.stone,f,a-.05,b+.05,-0.026,0.074,y0-.10,y0,concrete);
@@ -325,13 +339,22 @@ function burtonConner(world,m) {
   const parts=world.byRef.get('W51')?.parts.filter(p=>!world.data.B[p.i]?.westSiteStructure);
   const room=parts?.find(p=>p.base>2&&p.base<6&&p.area>700);
   if(!room)return;
-  for(const f of exposedFaces(world,parts,'W51')) {
-    if(f.part!==room){dormWall(m,f);continue;}
+  const walls=new Set();
+  for(const f of exposedFaces(world,parts,'W51').sort((a,b)=>b.part.base-a.part.base)) {
     const {lo,hi,low,high}=f, ledge=Math.max(low+.35,3.39);
+    if(f.part!==room) {
+      // The two stair towers share a short section of the dorm wall below the parapet.
+      const wall=[...xz(f,lo,0),...xz(f,hi,0),low,high].map(value=>Math.round(value*2000)).join(',');
+      if(!walls.has(wall)) dormWall(m,f);
+      walls.add(wall);
+      continue;
+    }
     panel(m.stone,f,lo,hi,low,ledge,paleConcrete);
     box(m.stone,f,lo,hi,-0.064,0.12,low,low+.112,cap);
-    panel(m.trim,f,lo,hi,ledge,ledge+.65,metal);
-    glazing(m.glass,m.trim,f,lo+0.05,hi-0.05,ledge+.66,high-.28,Math.max(1,Math.round((hi-lo)/2.92)),0.007);
+    const glassBase=ledge+.65;
+    panel(m.trim,f,lo,hi,ledge,glassBase,metal);
+    panel(m.trim,f,lo,hi,glassBase,high-.28,metal,-0.058);
+    glazing(m.glass,m.trim,f,lo+0.05,hi-0.05,glassBase,high-.28,Math.max(1,Math.round((hi-lo)/2.92)),0.007);
     panel(m.trim,f,lo,hi,high-.28,high,metal);
   }
   for(const p of parts) addFlatPoly(m.roof,p.ring,p.holes,p.top,p===room?color('#c4c3b9'):roof);

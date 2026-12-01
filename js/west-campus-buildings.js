@@ -340,6 +340,7 @@ function buildSimmons(scene, world) {
   group.name = 'Simmons Hall';
   const wall = new Acc(), trim = new Acc(), glass = new Acc(), glow = new Acc();
   const roof = new Acc(true, world.groundTex.roof.size);
+  const entranceMullions = [];
   for (const f of exposedFaces(world, parts, ref)) {
     const region = openWindowRegion(f);
     const mid = framePoint(f, (f.lo + f.hi) / 2, 0), u = alongSimmons(mid[0], mid[2]);
@@ -350,7 +351,13 @@ function buildSimmons(scene, world) {
       faceRect(glass, f, f.lo, f.hi, 0.27, stripY, C('#667977'), 0);
       faceRect(wall, f, f.lo, f.hi, 0, 0.27, SHADOW_SILVER);
       const count = Math.ceil((f.hi - f.lo) / 1.38);
-      for (let i = 0; i <= count; i++) faceBox(trim, f, THREE.MathUtils.lerp(f.lo, f.hi, i / count), 1.51, 0.063, 2.55, 0.035, 0.10, STEEL);
+      for (let i = 0; i <= count; i++) {
+        const u = THREE.MathUtils.lerp(f.lo, f.hi, i / count);
+        const [x, , z] = framePoint(f, u, 1.51, 0.035);
+        if (entranceMullions.some(([px, pz]) => Math.hypot(px - x, pz - z) < 0.002)) continue;
+        entranceMullions.push([x, z]);
+        faceBox(trim, f, u, 1.51, 0.063, 2.55, 0.035, 0.10, STEEL);
+      }
       faceBox(trim, f, (f.lo + f.hi) / 2, 2.89, f.hi - f.lo, 0.18, 0.25, 0.55, SPONGE);
       low = stripY;
     }

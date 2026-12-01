@@ -175,8 +175,11 @@ function buildAlbanyGarage(world, group) {
   for (let k = 0; k < north.length; k++) {
     const yn = north[k], ys = south[k];
     const northSegments = k === 0 ? [[0, entrance[0]], [entrance[1], length]] : [[0, length]];
-    for (const [a, b] of northSegments) railBox(a, b, 0, 0.36, yn - 0.15, k === 0 ? 1.02 : 1.22);
-    railBox(0, length, width - 0.36, width, ys - 0.15, 1.19);
+    // The precast parapet has a small projection beyond the deck edge.
+    // In section its bottom overlaps the slab, so the two faces must be offset.
+    const nose = 0.035;
+    for (const [a, b] of northSegments) railBox(a, b, -nose, 0.36, yn - 0.15, k === 0 ? 1.02 : 1.22);
+    railBox(0, length, width - 0.36, width + nose, ys - 0.15, 1.19);
     railBox(0, 0.29, 0.30, westNorth, yn, 0.89);
     railBox(0, 0.29, westSouth, width - 0.30, ys, 0.89);
     const openings = [[0.30, middle - ringOuter], [middle - ringInner, middle], [middle, middle + ringInner], [middle + ringOuter, width - 0.30]];
@@ -380,6 +383,33 @@ function paneReturns(stone, f, u0, u1, y0, y1, depth, offset = 0) {
   stone.quad(f.at(u1,offset,y1),f.at(u0,offset,y1),f.at(u0,back,y1),f.at(u1,back,y1),shade);
 }
 
+function mainStreetPortal(stone, trim, glass, roof, f) {
+  const ceiling = 5.89, glazing = 6.51;
+  const concrete = color('#9e9c92'), reveal = color('#747a75');
+  const lightwell = [[3.68, -0.78], [14.42, -1.15], [13.54, -5.35], [7.08, -5.35]];
+  const ring = lightwell.flatMap(([u, v]) => {
+    const [x, , z] = f.at(u, v, 0);
+    return [x, z];
+  });
+  // Close the gap between the Main Street fascia and the lower interior soffit.
+  // The recessed blue lightwell is visible looking up from the rail passage.
+  addFlatPoly(roof, rectangle(f, 0, 18.13, -10.65, 0.035), [ring], ceiling, concrete, false);
+  addWalls(stone, ring, ceiling, glazing, reveal, -1);
+  const point = (u, v, y) => {
+    const [a, b, c, d] = lightwell;
+    const value = (i) => THREE.MathUtils.lerp(THREE.MathUtils.lerp(a[i], b[i], u), THREE.MathUtils.lerp(d[i], c[i], u), v);
+    return f.at(value(0), value(1), y);
+  };
+  for (let u = 0; u < 8; u++) for (let v = 0; v < 3; v++) {
+    const a = u / 8, b = (u + 1) / 8, c = v / 3, d = (v + 1) / 3;
+    const tint = color('#4f778a').multiplyScalar(0.88 + hash1(u * 2.1 + v * 13.2) * 0.19);
+    glass.quad(point(a, c, glazing), point(b, c, glazing), point(b, d, glazing), point(a, d, glazing), tint);
+  }
+  const mullion = (a, b) => addRibbon(trim, [a[0], a[2], b[0], b[2]], 0.07, glazing - 0.027, reveal);
+  for (let u = 1; u < 8; u++) mullion(point(u / 8, 0, glazing), point(u / 8, 1, glazing));
+  for (let v = 1; v < 3; v++) mullion(point(0, v / 3, glazing), point(1, v / 3, glazing));
+}
+
 function mainStreetFront(world, stone, trim, glass, roof) {
   const f = mainFront;
   const high = 39.84;
@@ -403,6 +433,7 @@ function mainStreetFront(world, stone, trim, glass, roof) {
   // The limestone frame spans the track at its east end. The occupied low frontage begins west of the opening.
   curtainWall(glass, trim, f, 18.1, 48.9, -2.28, 0.18, 5.87, false);
   ashlarFace(stone, trim, f, 48.95, f.length, 0.04, 0.12, 5.90);
+  mainStreetPortal(stone, trim, glass, roof, f);
   const photoRecesses = [
     [104.20, -329.84, 92.28, -331.05, 98.79, -322.28],
     [71.88, -332.58, 56.32, -334.11, 62.06, -325.57],

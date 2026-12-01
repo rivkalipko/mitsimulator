@@ -182,11 +182,11 @@ function bakerPavilion(world,m) {
   }
 }
 
-function rail(world,m,site,a,b,yA,yB,color,height=1.0,dense=false) {
+function rail(world,m,site,a,b,yA,yB,color,height=1.0,dense=false,joinedStart=false) {
   const start=site.point(...a),end=site.point(...b);
   const f=wallFrame(start,end),rot=Math.atan2(-f.tz,f.tx);
   const spans=Math.ceil(f.L/1.65);
-  for(let i=0;i<=spans;i++) {
+  for(let i=Number(joinedStart);i<=spans;i++) {
     const t=i/spans,y=THREE.MathUtils.lerp(yA,yB,t);
     const [x,,z]=wallPoint(f,t*f.L,0);
     addBox(m.trim,x,y+height/2,z,0.061,height,0.061,rot,color);
@@ -290,9 +290,11 @@ function reschBoathouse(world,m,group) {
   for (const [umin,umax,vmin,vmax] of [[-3.30,u0,0.50,33.0],[u0,u1,32.85,35.20],[u1,37.00,14.2,31.8]]) {
     surface(world,m,rect(resch,umin,umax,vmin,vmax),balcony-0.23,balcony,white);
   }
-  for (const [a,b] of [[[-3.25,0.65],[-3.25,33.0]],[[-3.25,33.0],[0.78,33.0]],[[0.79,35.15],[35.55,35.15]],
-    [[35.54,35.15],[35.54,31.82]],[[35.54,31.76],[37,31.76]],[[37,31.76],[37,14.27]],[[37,14.27],[35.63,14.27]]]) {
-    rail(world,m,resch,a,b,balcony,balcony,white,0.94,true);
+  for(const corners of [[[-3.25,0.65],[-3.25,33.0],[0.78,33.0]],
+    [[0.79,35.15],[35.54,35.15],[35.54,31.76],[37,31.76],[37,14.27],[35.63,14.27]]]) {
+    for(let i=1;i<corners.length;i++) {
+      rail(world,m,resch,corners[i-1],corners[i],balcony,balcony,white,0.94,true,i>1);
+    }
   }
   // The photo and survey locate the shoreline connectors separately from the launching pier.
   slopedWalk(world,m,resch,[20.1,-7.31],[20.1,-0.72],3.28,0.072,balcony,C('#a5a5a0'));
