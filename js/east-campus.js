@@ -6,7 +6,8 @@ import {
 } from './east-campus-survey.js';
 import { campusParking } from './campus-parking-data.js';
 import { addMediaCampusGrades, addMemorialParkingGrades, addSloanNorthGarden, drawEastGradeFixtures, memorialRows } from './east-grade-details.js';
-import { registerCentralCampusGrades } from './central-campus-grades.js';
+import { drawHaydenWestRails, registerCentralCampusGrades } from './central-campus-grades.js';
+import { drawHaydenNorthFixtures } from './hayden-north-approach.js';
 import { addKendallOpenSpace, buildKendallOpenSpace } from './kendall-open-space.js';
 
 const STONE = '#e9ddc9';
@@ -389,6 +390,18 @@ export class EastCampus {
     return this.surfaceCells.get(cellKey(Math.floor(x/SURFACE_CELL), Math.floor(z/SURFACE_CELL))) ?? [];
   }
 
+  hasPaving(x, z) {
+    let highest = -Infinity, kind = null;
+    for (const surface of this.groundCandidates(x, z)) {
+      if (!surface.near(x, z) || !surface.contains(x, z)) continue;
+      const height = surface.height(x, z);
+      if (height < highest) continue;
+      highest = height;
+      kind = surface.kind;
+    }
+    return kind !== null && kind !== 'garden' && kind !== 'mulch';
+  }
+
   park(x, z, nx, nz, base, name, contains) {
     if (!contains(x, z)) return;
     const kind = hash1(x - z) < 0.26 ? 'suv' : 'sedan';
@@ -553,6 +566,8 @@ export class EastCampus {
     this.courtGlow = courtLighting(group);
     shamesTables(group, world);
     drawEastGradeFixtures(this, world, group);
+    drawHaydenWestRails(world, group);
+    drawHaydenNorthFixtures(world, group);
     buildKendallOpenSpace(group);
     world.group.add(group);
     const parking = new THREE.Group(); parking.name = 'Orthophoto surface parking';

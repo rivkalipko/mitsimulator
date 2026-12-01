@@ -5,7 +5,7 @@ import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from 
 import { Water } from 'three/addons/objects/Water.js';
 import { makeFacades, makeGround, makeWaterNormal, makeRadial, textTexture } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
-import { specFor, stataSeg, palSeg } from './specs.js';
+import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { buildDuPontCourts, DU_PONT_SURFACES } from './du-pont.js';
 import { buildGrandJunction, GRAND_JUNCTION } from './grand-junction.js';
@@ -14,6 +14,7 @@ import { cutGroundGeometry, terrainWaterPlane, triangulateTerrainCuts } from './
 import { buildKresgeOval, kresgeOvalHeight, kresgeOvalMatches, STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { fixtureLanes } from './fixture-clearance.js';
 import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-courtyard.js';
+import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 
 export const WATER_Y = -1.3;
 export const STEP = 0.55;
@@ -715,6 +716,14 @@ export class World {
         addBand(t.trim, inset, b.ring, split, C('#cfc8b8'));
         const lip = offsetRing(b.ring, 0.45);
         addWalls(t.trim, lip, split - 0.5, split, C('#e0dacb'), 1); addBand(t.trim, b.ring, lip, split - 0.5, C('#a8a090'), true); addBand(t.trim, lip, b.ring, split, C('#e0dacb'));
+      } else if (b.ref === '14' && b.base < 1) {
+        const sign = Math.sign(ringArea(b.ring));
+        t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, (k, standard) => {
+          const i = k * 2, j = (i + 2) % b.ring.length;
+          const ax = b.ring[i], az = b.ring[i + 1], bx = b.ring[j], bz = b.ring[j + 1];
+          const nx = sign * (bz - az) / Math.hypot(bx - ax, bz - az);
+          return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
+        });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
       if (boston && s.ground === FG.HOUSE && b.base < 0.5 && b.wallTop > 7 && b.wallTop < 26) this.addBows(t, b, s, i, bays);
       for (const h of b.holes) t.fac.walls(h, b.base, b.wallTop, s, -1);
@@ -1059,6 +1068,13 @@ export class World {
     }
     const maxLamps = 3200;
     const bridgePoints = this.bridgeLamps?.slice(0, maxLamps) || [];
+    // Filter after placement so the count-based lamp spacing elsewhere stays stable.
+    let clear = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      if (haydenEntranceBlocksFixture(pts[i], pts[i + 1])) continue;
+      pts[clear++] = pts[i]; pts[clear++] = pts[i + 1];
+    }
+    pts.length = clear;
     pts.length = Math.min(pts.length, (maxLamps - bridgePoints.length) * 2);
     const roadLamps = pts.length / 2;
     for (const [x, z] of bridgePoints) pts.push(x, z);

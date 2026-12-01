@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Acc, addBox } from './world.js';
 import { centralCampusLawnFacets } from './central-campus-grade-survey.js';
+import { registerHaydenNorthApproach } from './hayden-north-approach.js';
 
 // The Vassar crossing and exposed ramp track the City of Cambridge basemap and
 // 2021 USGS ground returns. Beyond the survey's sightline, the model ends at a service bay.
@@ -229,6 +230,91 @@ function comptonCourt(site) {
   }
 }
 
+// Cambridge basemap and USGS ground returns determine the footprint and grades.
+// KVA's 2021 plan shows the stair return and the two ramp runs along the library wall.
+const haydenLow = 0.14, haydenHigh = 1.47;
+const stairRun = Math.hypot(1.35, 3.0), approachWidth = Math.hypot(8.70, 3.91), divider = 6.76;
+const rampLandings = [[0, haydenLow], [7.35, 0.79], [8.9, 0.79], [16.2, haydenHigh]];
+const haydenPoint = (across, along) => [211.07 + 8.70 * across / approachWidth - 1.35 * along / stairRun,
+  90.11 - 3.91 * across / approachWidth - 3.0 * along / stairRun];
+const haydenAlong = (x, z) => ((211.07 - x) * 1.35 + (90.11 - z) * 3.0) / stairRun;
+const haydenRect = (west, east, start, end) => [
+  ...haydenPoint(west, start), ...haydenPoint(east, start), ...haydenPoint(east, end), ...haydenPoint(west, end),
+];
+
+function haydenApproach(site) {
+  const end = rampLandings.at(-1)[0];
+  site.steps([...haydenPoint(0, 0), ...haydenPoint(divider, 0), ...haydenPoint(divider, stairRun),
+    ...haydenPoint(1.16, stairRun), ...haydenPoint(1.16, 1.62), ...haydenPoint(0, 0.46)],
+    haydenPoint(0, 0), haydenPoint(0, stairRun), haydenLow, haydenHigh, 9, 'granite');
+  site.add([...haydenPoint(divider, stairRun), ...haydenPoint(1.16, stairRun), 209.72,87.11,
+    196.54,60.34, 193.11,58.53, 188.47,51.15,
+    201.85,45.15, 203.00,47.69, 194.19,51.62, 197.18,57.17, 201.05,62.06,
+    201.96,62.76, 202.95,63.11, 203.99,62.99, 204.72,62.65, 203.28,59.26,
+    204.21,58.97, 205.67,62.20, 208.81,60.55, 211.00,65.38, 210.47,65.62,
+    ...haydenPoint(approachWidth, end), ...haydenPoint(divider, end)], haydenHigh, 'granite');
+
+  for (let i = 1; i < rampLandings.length; i++) {
+    const [a, y0] = rampLandings[i - 1], [b, y1] = rampLandings[i];
+    site.add(haydenRect(divider, approachWidth, a, b), (x, z) =>
+      THREE.MathUtils.lerp(y0, y1, THREE.MathUtils.clamp((haydenAlong(x, z) - a) / (b - a), 0, 1)), 'granite');
+  }
+  site.add(haydenRect(-0.72, 1.16, 1.63, stairRun), haydenHigh + 0.14, 'granite',
+    [haydenRect(-0.53, 0.97, 1.82, stairRun - 0.19)]);
+  site.add(haydenRect(-0.53, 0.97, 1.82, stairRun - 0.19), haydenHigh + 0.10, 'mulch');
+
+  const lowerWalk = [182.98,62.92, 200.50,101.49, 213.50,95.53, 211.07,90.11,
+    219.77,86.20, 220.48,87.76, 222.05,87.06, 225.27,94.45, 232.97,111.50,
+    222.71,116.10, 214.35,97.51, 201.21,103.39, 209.71,121.94, 208.36,122.55,
+    199.81,104.01, 197.20,105.36, 194.35,99.05, 194.94,98.79, 178.20,61.74, 181.86,59.95];
+  site.add(lowerWalk, (_, z) => haydenLow + (88.15 - z) * 0.00185, 'granite');
+}
+
+export function drawHaydenWestRails(world, group) {
+  const upright = new THREE.Vector3(0, 1, 0);
+  const matrices = [], pose = new THREE.Object3D();
+  function bar(a, b) {
+    const axis = new THREE.Vector3().subVectors(b, a);
+    pose.position.copy(a).lerp(b, 0.5);
+    pose.scale.y = axis.length();
+    pose.quaternion.setFromUnitVectors(upright, axis.normalize());
+    pose.updateMatrix();
+    matrices.push(pose.matrix.clone());
+  }
+  function line(across, levels) {
+    const points = levels.map(([u, y]) => {
+      const [x, z] = haydenPoint(across, u);
+      const base = new THREE.Vector3(x, y, z), top = base.clone().addScaledVector(upright, 0.90);
+      return { base, top };
+    });
+    for (const { base, top } of points) bar(base, top);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      bar(a.top, b.top);
+      world.addRail(a.base.x, a.base.z, b.base.x, b.base.z,
+        Math.min(a.base.y, b.base.y), Math.max(a.top.y, b.top.y), 0.052);
+    }
+  }
+  for (const across of [2.66, 5.39]) {
+    line(across, [[0.17,haydenLow], [stairRun / 2,world.gradeAt(...haydenPoint(across, stairRun / 2))], [stairRun,haydenHigh]]);
+  }
+  const rampPosts = [rampLandings[0]];
+  for (let i = 1; i < rampLandings.length; i++) {
+    const [u, y] = rampLandings[i - 1], [v, top] = rampLandings[i];
+    const posts = Math.ceil((v - u) / 1.7);
+    for (let j = 1; j <= posts; j++) rampPosts.push([THREE.MathUtils.lerp(u,v,j/posts), THREE.MathUtils.lerp(y,top,j/posts)]);
+  }
+  line(divider + 0.09, rampPosts);
+  line(approachWidth - 0.17, rampPosts);
+  const rails = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.022, 0.022, 1, 8),
+    new THREE.MeshStandardMaterial({ color: '#747874', metalness: 0.67, roughness: 0.44 }), matrices.length);
+  rails.name = 'Hayden west stair and ramp handrails';
+  rails.castShadow = rails.receiveShadow = true;
+  for (const [i, matrix] of matrices.entries()) rails.setMatrixAt(i, matrix);
+  rails.computeBoundingSphere();
+  group.add(rails);
+}
+
 function surveyedLawns(site) {
   for (const [x0,z0,y0,x1,z1,y1,x2,z2,y2] of centralCampusLawnFacets) {
     const det = (z1-z2)*(x0-x2)+(x2-x1)*(z0-z2);
@@ -244,5 +330,7 @@ function surveyedLawns(site) {
 export function registerCentralCampusGrades(site) {
   dertouzos(site);
   comptonCourt(site);
+  haydenApproach(site);
+  registerHaydenNorthApproach(site);
   surveyedLawns(site);
 }

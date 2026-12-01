@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Acc, addBox, hash1 } from './world.js';
 import { fixtureLanes } from './fixture-clearance.js';
+import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 
 const C = (h) => new THREE.Color(h);
 const DRIVE = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified']);
@@ -178,7 +179,7 @@ export function buildStreet(scene, world) {
     if (['footway', 'pedestrian'].includes(r.k) && r.p.length >= 4 && cans.length < 500 && hash1(r.p[0] * 0.13 + r.p[1]) < 0.3) {
       const dx = r.p[2] - r.p[0], dz = r.p[3] - r.p[1]; const l = Math.hypot(dx, dz); if (l < 6) continue;
       const x = r.p[0] + dx * 0.3 - dz / l * 1.8, z = r.p[1] + dz * 0.3 + dx / l * 1.8;
-      if (clearBase(x, z, 0.35)) cans.push([x, z]);
+      if (!haydenEntranceBlocksFixture(x, z) && clearBase(x, z, 0.35)) cans.push([x, z]);
     }
   }
   const m4 = new THREE.Matrix4();

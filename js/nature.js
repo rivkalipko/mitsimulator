@@ -352,7 +352,7 @@ class GroundCover {
         const fade = Math.min(1, (radius - Math.hypot(px - x, pz - z)) / 7);
         if (fade <= 0) continue;
         const surface = this.world.typeAt(px, pz);
-        if (surface !== 0 && surface !== 3) continue;
+        if ((surface !== 0 && surface !== 3) || this.world.site?.hasPaving(px, pz)) continue;
         const grade = this.world.gradeAt(px, pz);
         if (this.world.solidAt(px, grade + 0.11, pz) || (surface === 0 && this.world.streetAt(px, pz))) continue;
         const size = this.profile.size * (0.57 + hash1(seed + 3.3) * 0.9) * fade;
@@ -407,7 +407,7 @@ export class GrassField {
       const h = hash1(ix * 12.9898 + iz * 78.233);
       const x = (ix + h) * step, z = (iz + hash1(ix * 3.1 + iz * 7.7)) * step;
       const d = Math.hypot(x - px, z - pz); if (d > R) continue;
-      if (this.world.typeAt(x, z) !== 3) continue;
+      if (this.world.typeAt(x, z) !== 3 || this.world.site?.hasPaving(x, z)) continue;
       const fade = Math.min(1, (R - d) / 7);
       const sc = (0.75 + h * 0.6) * fade;
       q.setFromAxisAngle(up, h * 31);

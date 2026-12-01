@@ -165,6 +165,11 @@ export function stataMaterial(h) { let a = 0; for (const p of STATA_PAL) { a += 
 export function palSeg(k, s) { const p = s.segPal[Math.floor(k / (s.segBlock || 1)) % s.segPal.length]; return { ...s, mat: p[0], wall: C(p[1]).multiplyScalar(0.96 + 0.06 * hsh(k * 3.1)) }; }
 export function stataSeg(k, s) { const p = stataMaterial(hsh(Math.floor(k / 4) * 3.7 + 1)); const c = C(p[2]); return { ...s, mat: p[1], wall: c, seed: s.seed + Math.floor(k / 4) }; }
 
+// The west end of the river wing is limestone beside the stair and ramp.
+export function haydenWestEnd(x, z, nx) {
+  return nx < -0.85 && x >= 210 && x <= 221 && z >= 65 && z <= 87;
+}
+
 // Build the spec for one building record (src = raw OSM entry, b = world record).
 export function specFor(src, b, i, ctx) {
   const h = hsh(i * 7.13 + (src.p[0] || 0)), h2 = hsh(i * 3.31 + 1), h3 = hsh(i * 1.7 + 9);

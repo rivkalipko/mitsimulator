@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Acc, addBox, addWalls, addFlatPoly, offsetRing, ringArea, pip, hash1 } from './world.js';
 import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
+import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
@@ -1135,12 +1136,15 @@ export function buildLandmarks(scene, world) {
   {
     const fac = new FacadeAcc(); const lime = C('#d8d0bf'); let nb = 0;
     const gs = { type: FT.CURTAIN, mat: FMAT.METAL, bayW: 0.8, floorH: 4.4, winW: 1, winH: 1, tint: 0, mcols: 1, mrows: 1, frame: C('#3a3f43'), wall: C('#5d656b'), plinth: 0, attic: 0, plainAttic: false, ground: 0, pil: 0, top: 30, seed: 7 };
+    const entrances = [[188.99,44.0,1.47,1.74], [251.43,16.81,1.45,1.82]];
     for (const f of openFaces(world, ['14'], 6)) {
-      if (f.top < 10) continue;
+      if (f.top < 10 || haydenWestEnd(f.mx, f.mz, f.ux)) continue;
       const F = frameAt(f.mx, f.mz, f.ux, f.uz), n = Math.max(1, Math.round(f.L / 3.2)), bw = f.L / n, w = bw * 0.56, dep = 0.38;
       const y0 = 1.2, y1 = f.top - 1.2;
       for (let k = 0; k < n; k++) {
         const t = -f.L / 2 + (k + 0.5) * bw;
+        const [x, z] = F.at(t, 0);
+        if (entrances.some(([ex, ez, , width]) => Math.hypot(x - ex, z - ez) < (w + width) / 2 + 0.17)) continue;
         const [ax, az] = F.at(t - w / 2, dep), [bx, bz] = F.at(t + w / 2, dep);
         fac.quad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], { ...gs, top: y1 }, [f.mx - f.ux * 2, f.top / 2, f.mz - f.uz * 2]);
         // stone cheeks, sill and head close the box against the wall
@@ -1148,6 +1152,17 @@ export function buildLandmarks(scene, world) {
         fbox(stone, F, t, dep / 2 + 0.02, y0 - 0.12, w + 0.36, 0.24, dep + 0.08, lime);
         fbox(stone, F, t, dep / 2 + 0.02, y1 + 0.15, w + 0.36, 0.3, dep + 0.08, lime);
         nb++;
+      }
+    }
+    const bronze = C('#464d48'), glazing = C('#527077');
+    for (const [x, z, base, width] of entrances) {
+      const F = frameAt(x, z, -0.41, -0.912);
+      fbox(stone, F, 0, 0.035, base + 1.39, width + 0.19, 2.78, 0.17, lime);
+      fbox(stone, F, 0, 0.112, base + 1.34, width, 2.68, 0.075, bronze);
+      fbox(stone, F, 0, 0.155, base + 2.48, width - 0.12, 0.29, 0.02, glazing);
+      for (const side of [-1, 1]) {
+        fbox(stone, F, side * width / 4, 0.155, base + 1.25, width / 2 - 0.092, 1.96, 0.02, glazing);
+        fbox(stone, F, side * 0.123, 0.182, base + 0.99, 0.029, 0.32, 0.036, C('#a9aaa2'));
       }
     }
     if (!fac.empty) { const m = new THREE.Mesh(fac.geometry(), world.facadeMat); m.castShadow = m.receiveShadow = true; group.add(m); }
