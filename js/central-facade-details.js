@@ -40,6 +40,7 @@ const comptonBase = profile('concrete','dark','greenGlass',4.33,3.73,0.80,0.83,0
   {grid:true,glassWall:true});
 const atrium = profile('dark','bronze','greenGlass',1.56,3.74,0.94,0.86,0.09,1,2,{glassWall:true});
 const blank = profile('concrete','dark','darkGlass',4,3.6,0,0,0,0,0);
+const limestonePier = { ...blank, wall: 'limestone' };
 // Unioned Sloan Lab floor volumes. The first three source levels traced the same exterior wall.
 const sloanSections = [
   [0,20,[-117.6,-99.0,-126.6,-112.4,-188.9,-71.0,-180.0,-57.7,-150.3,-77.1,-149.4,-75.4,-137.6,-80.7,-134.1,-82.1,-136.1,-86.8]],
@@ -145,6 +146,8 @@ export function facadeOpeningClear(world, part, at, left, right, bottom, top, re
 function piecesFor(ref, source, f) {
   const part = f.part;
   const h = part.wallTop - part.base;
+  // The surveyed ground-level parts beneath Building 9's overhang are piers.
+  if (ref === '9' && part.inheritedRef && part.base === 0 && part.top === 4.5) return limestonePier;
   if (h < 3.2) return blank;
   if (ref === '7A') return rotch;
   if (ref === '16') {
@@ -217,7 +220,7 @@ function facadeFace(world, parts, ref, source, f) {
   const s = piecesFor(ref,source,f);
   const wall = s.brick ? parts.brick : parts.masonry;
   const tint = C(s.wall), { lo,hi,low,high,L } = f;
-  if (s === blank || L < 1.24) {
+  if (!s.width || L < 1.24) {
     front(wall,f,lo,hi,low,high,0,tint);
     return;
   }
@@ -287,11 +290,13 @@ function facadeFace(world, parts, ref, source, f) {
     box(parts.trim,f,(lo+hi)/2,capital+0.12,hi-lo,0.19,0.28,0.09,C('limestone'));
   }
   if (s.grid) {
+    const bottom = low + (f.part.base > 0.40 && low === f.part.base ? 0.012 : 0);
+    const top = high - (high === f.part.top ? 0.012 : 0);
     for (let i = 0; i <= count; i++) {
       const u = i * step;
       const w = Math.min(0.45,step*0.15);
       if (u - w/2 < lo || u + w/2 > hi) continue;
-      box(parts.trim,f,u,(low+high)/2,w,high-low,0.18,0.07,C(s.wall).multiplyScalar(1.07));
+      box(parts.trim,f,u,(bottom+top)/2,w,top-bottom,0.18,0.07,C(s.wall).multiplyScalar(1.07));
     }
   }
 }
@@ -396,7 +401,9 @@ export function buildCentralFacadeDetails(world) {
       const tint = C(source.rc ?? (ref === '7A' ? '#626e70' : '#c2beb3'));
       addFlatPoly(acc.roof,b.ring,b.holes,b.top,tint);
       if (b.base > 0.40) addFlatPoly(acc.roof,b.ring,b.holes,b.base,C('#94968d'),false);
-      if (b.top - b.base > 6 && b.ring.length < 28 && b.area > 75) {
+      // Sloan's upper courses continue along the same face as the main volume.
+      const sloanTier = ref === '35' && b.covered;
+      if (!sloanTier && b.top - b.base > 6 && b.ring.length < 28 && b.area > 75) {
         const rim=offsetRing(b.ring,-0.16);
         addFlatPoly(acc.roof,b.ring,[rim],b.top+0.14,tint);
         addWalls(acc.trim,b.ring,b.top,b.top+0.14,tint,1);

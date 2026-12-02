@@ -108,7 +108,29 @@ const pavilionOverhangFloor = 3.92;
 const pavilionTrees = [[2.35,4.2],[3.35,7.1],[8.60,3.65],[11.25,6.68],[16.72,3.61],[21.13,7.21],[27.94,3.76],[29.4,7.21]];
 const tunnelFrame = frame(-113.08, -39.61, -98.69, -46.08, -1);
 const tunnelWidth = tunnelFrame.length;
-const glassTunnel = rect(tunnelFrame, 0, tunnelWidth, -10.21, 0);
+const tunnelDepth = 10.21, tunnelRearHeight = 6.58;
+const tunnelColumns = 16, tunnelRows = 12;
+const glassTunnel = rect(tunnelFrame, 0, tunnelWidth, -tunnelDepth, 0);
+const tunnelRear = rect(tunnelFrame, 0.10, tunnelWidth - 0.10, -26.9, -tunnelDepth + 0.05);
+const tunnelRoof = (u, v) => 8.02 + v * .107 + Math.max(0,
+  Math.min(.34, u * .18, (tunnelWidth - u) * .18, -v * .19, (v + tunnelDepth) * .19));
+function tunnelRoofAt(x, z) {
+  const dx = x - tunnelFrame.ax, dz = z - tunnelFrame.az;
+  const gapU = tunnelWidth / tunnelColumns, gapV = -tunnelDepth / tunnelRows;
+  const u = THREE.MathUtils.clamp((dx * tunnelFrame.tx + dz * tunnelFrame.tz) / gapU, 0, tunnelColumns);
+  const v = THREE.MathUtils.clamp((dx * tunnelFrame.nx + dz * tunnelFrame.nz) / gapV, 0, tunnelRows);
+  const column = Math.min(tunnelColumns - 1, Math.floor(u)), row = Math.min(tunnelRows - 1, Math.floor(v));
+  const a = u - column, b = v - row;
+  const near = tunnelRoof(column * gapU, row * gapV);
+  const far = tunnelRoof((column + 1) * gapU, (row + 1) * gapV);
+  // Follow the same diagonal as the two triangles of each glazing panel.
+  if (a >= b) {
+    const side = tunnelRoof((column + 1) * gapU, row * gapV);
+    return (1 - a) * near + (a - b) * side + b * far;
+  }
+  const side = tunnelRoof(column * gapU, (row + 1) * gapV);
+  return (1 - b) * near + (b - a) * side + a * far;
+}
 const equipmentRing = [-117.54,-61.58, -111.81,-64.24, -107.97,-62.89, -104.94,-55.97, -112.79,-53.47];
 const tunnelParts = new Map([
   [-92.9, ['control', 6.59]],
@@ -196,7 +218,7 @@ export function prepareCentralCampusAudit(data) {
           record(glassTunnel, 8.24, 0, '17', tunnelName, 'tunnel-hip'),
           record(equipmentRing, 11.79, 6.94, '17', tunnelName, 'tunnel-penthouse'),
         );
-        return { ...p, h: 6.94, audit: 'tunnel-body' };
+        return { ...p, p: tunnelRear, h: tunnelRearHeight, audit: 'tunnel-body' };
       }
       if (tunnelParts.has(p.p[0])) {
         const [audit, h] = tunnelParts.get(p.p[0]);
@@ -427,10 +449,14 @@ function modelTunnel(world) {
   const structure = new Acc(), trim = new Acc(), masonry = new Acc(true), glass = new Acc();
   const charcoal = color('#333e45'), dawn = color('#4c6875'), aluminum = color('#6c7e86');
   const brick = color('#bd9e6a'), lintel = color('#73716c');
+  const glazingBaseTop = 6.91;
+  const roofPart = parts.find((b) => world.data.B[b.i].audit === 'tunnel-hip');
+  if (roofPart) roofPart.roofHeight = tunnelRoofAt;
   const southGlass = faceList(glassTunnel);
   for (const f of southGlass) {
     const lo = 0.05, hi = f.length - 0.05;
-    glassStrip(glass, trim, f, lo, hi, 0.37, f.nz > 0.7 ? 8.00 : 6.87, 0.82, -0.018, dawn, charcoal);
+    const glazingTop = f.nz > .7 ? tunnelRoof(0, 0) : f.nz < -.7 ? tunnelRoof(0, -tunnelDepth) : glazingBaseTop;
+    glassStrip(glass, trim, f, lo, hi, 0.37, glazingTop, 0.82, -0.018, dawn, charcoal);
     for (const y of [0.55, 1.68, 2.78, 3.87, 4.96, 6.18]) band(trim, f, lo, hi, y, 0.094, 0.028, 0.076, charcoal);
     if (f.nz > 0.7) {
       for (const [y,h] of [[2.33,0.62],[5.17,0.78],[7.0,0.23]]) band(trim, f, lo, hi, y, h, 0.047, 0.047, color('#48575e'));
@@ -438,30 +464,29 @@ function modelTunnel(world) {
     }
     band(structure, f, lo, hi, 0.20, 0.38, 0.009, 0.16, concrete);
   }
-  const hipped = (u,v) => 8.02 + v * 0.107 + Math.min(0.34, u * 0.18, (tunnelWidth - u) * 0.18, -v * 0.19, (v + 10.21) * 0.19);
   for (let side = 0; side < 2; side++) {
     const u = side === 0 ? 0 : tunnelWidth;
-    for (let i = 0; i < 12; i++) {
-      const v0 = -i * 10.21 / 12, v1 = -(i + 1) * 10.21 / 12;
-      const a = tunnelFrame.at(u,v0,6.91), b = tunnelFrame.at(u,v1,6.91);
-      const c = tunnelFrame.at(u,v1,hipped(u,v1)), d = tunnelFrame.at(u,v0,hipped(u,v0));
+    for (let i = 0; i < tunnelRows; i++) {
+      const v0 = -i * tunnelDepth / tunnelRows, v1 = -(i + 1) * tunnelDepth / tunnelRows;
+      const a = tunnelFrame.at(u,v0,glazingBaseTop), b = tunnelFrame.at(u,v1,glazingBaseTop);
+      const c = tunnelFrame.at(u,v1,tunnelRoof(u,v1)), d = tunnelFrame.at(u,v0,tunnelRoof(u,v0));
       quad(glass, a,b,c,d, dawn);
-      // The roof grid already draws the perimeter at u = 0.
-      if (side === 1) girder(trim, d,c,0.049,aluminum);
     }
   }
-  for (let iu = 0; iu < 16; iu++) for (let iv = 0; iv < 12; iv++) {
-    const u0 = iu * tunnelWidth / 16, u1 = (iu + 1) * tunnelWidth / 16;
-    const v0 = -iv * 10.21 / 12, v1 = -(iv + 1) * 10.21 / 12;
-    const a = tunnelFrame.at(u0,v0,hipped(u0,v0)), b = tunnelFrame.at(u1,v0,hipped(u1,v0));
-    const c = tunnelFrame.at(u1,v1,hipped(u1,v1)), d = tunnelFrame.at(u0,v1,hipped(u0,v1));
+  for (let iu = 0; iu < tunnelColumns; iu++) for (let iv = 0; iv < tunnelRows; iv++) {
+    const u0 = iu * tunnelWidth / tunnelColumns, u1 = (iu + 1) * tunnelWidth / tunnelColumns;
+    const v0 = -iv * tunnelDepth / tunnelRows, v1 = -(iv + 1) * tunnelDepth / tunnelRows;
+    const a = tunnelFrame.at(u0,v0,tunnelRoof(u0,v0)), b = tunnelFrame.at(u1,v0,tunnelRoof(u1,v0));
+    const c = tunnelFrame.at(u1,v1,tunnelRoof(u1,v1)), d = tunnelFrame.at(u0,v1,tunnelRoof(u0,v1));
     quad(glass, a,b,c,d, dawn.clone().multiplyScalar(0.89 + 0.22 * hash1(iu * 12.71 + iv)));
     girder(trim, a,b,0.062,aluminum);
     girder(trim, a,d,0.049,aluminum);
+    if (iu === tunnelColumns - 1) girder(trim, b,c,0.049,aluminum);
+    if (iv === tunnelRows - 1) girder(trim, d,c,0.062,aluminum);
   }
   for (const [u,v,toU,toV] of [[0,0,3.1,-2.43],[tunnelWidth,0,tunnelWidth-3.1,-2.43],
-    [0,-10.21,3.1,-7.78],[tunnelWidth,-10.21,tunnelWidth-3.1,-7.78]]) {
-    girder(trim,tunnelFrame.at(u,v,hipped(u,v) + 0.05),tunnelFrame.at(toU,toV,hipped(toU,toV) + 0.05),0.14,aluminum);
+    [0,-tunnelDepth,3.1,-7.78],[tunnelWidth,-tunnelDepth,tunnelWidth-3.1,-7.78]]) {
+    girder(trim,tunnelFrame.at(u,v,tunnelRoof(u,v) + 0.05),tunnelFrame.at(toU,toV,tunnelRoof(toU,toV) + 0.05),0.14,aluminum);
   }
 
   for (const b of parts) {
@@ -470,8 +495,7 @@ function modelTunnel(world) {
     if (type === 'tunnel-body') {
       // The front hip roof covers the south segment of this polyline. The rear
       // tray continues below the exposed cooling and equipment block.
-      const rear = rect(tunnelFrame, 0.10, tunnelWidth - 0.10, -26.9, -10.16);
-      plate(structure, rear, 0.09, 6.58, color('#687674'));
+      plate(structure, b.ring, 0, b.top, color('#687674'));
       for (let i = 0; i < 16; i++) {
         bar(trim, tunnelFrame, 1.15 + (tunnelWidth - 1.9) * i / 16, 6.71, 0.079, 0.23, 4.45, -12.62, aluminum);
       }

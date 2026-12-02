@@ -10,6 +10,9 @@ import { drawHaydenWestRails, registerCentralCampusGrades } from './central-camp
 import { drawHaydenNorthFixtures } from './hayden-north-approach.js';
 import { addKendallOpenSpace, buildKendallOpenSpace } from './kendall-open-space.js';
 import { drawFairchildEntranceFixtures, registerFairchildEntrance } from './fairchild-entrance.js';
+import {
+  drawOutfiniteTrenchDrains, orientOutfinitePavers, outfinitePaversTexture, outfinitePlantingBeds, registerOutfinitePath,
+} from './outfinite-path.js';
 
 const STONE = '#e9ddc9';
 const clamp = THREE.MathUtils.clamp;
@@ -352,6 +355,7 @@ function shamesTables(group, world) {
 export class EastCampus {
   constructor() {
     this.surfaces = [];
+    this.roadCuts = [];
     this.surfaceCells = new Map();
     this.parked = new Map();
     this.vehicleCells = new Map();
@@ -409,6 +413,7 @@ export class EastCampus {
     addKendallOpenSpace(this);
     registerCentralCampusGrades(this);
     registerFairchildEntrance(this);
+    registerOutfinitePath(this);
   }
 
   add(ring, height, kind, holes, breaks) {
@@ -513,17 +518,19 @@ export class EastCampus {
 
   build(world) {
     const asphalt = new Acc(true, world.groundTex.asphalt.size), paving = new Acc(true, 3.1);
+    const outfinite = new Acc(true), outfiniteEntry = new Acc(true, 2.4);
     const grass = new Acc(true, world.groundTex.grass.size), walls = new Acc(), stairWalls = new Acc(), paint = new Acc(), fixtures = new Acc();
     const mulch = new Acc(true, world.groundTex.roof.size), granite = new Acc(true, 2.05), checker = new Acc(true, 2.22);
     const planting = new Acc();
     const surfaceColors = { lot: color('#eeeee9').multiplyScalar(1.66), plaza: color(STONE),
       garden: color('#b5bb8a'), mulch: color('#817054'), granite: color('#c3c1b8'), checker: color('#ffffff'),
-      cycleway: color('#d4d1cb').multiplyScalar(1.35), cycleEdge: color('#b9b5a9') };
+      cycleway: color('#d4d1cb').multiplyScalar(1.35), cycleEdge: color('#b9b5a9'),
+      outfinite: color('#ffffff'), outfiniteBay: color('#d5d5d0'), outfiniteEntry: color('#c0c0b9') };
     const wall = color('#c8bb9f');
     const ground = (x, z) => this.heightAt(x, z);
     const asphaltWall = color('#a49d8e');
     for (const s of this.surfaces) if (s.kind !== 'deck') s.draw({ lot: asphalt, plaza: paving, garden: grass, mulch, granite, checker,
-      cycleway: asphalt, cycleEdge: paving }[s.kind],
+      cycleway: asphalt, cycleEdge: paving, outfinite, outfiniteBay: outfinite, outfiniteEntry }[s.kind],
       s.kind === 'granite' ? stairWalls : walls,
       surfaceColors[s.kind], s.kind === 'lot' ? asphaltWall : s.kind === 'granite' ? color('#99988e') : wall);
     const others = new Acc(true, world.groundTex.asphalt.size), otherPaint = new Acc();
@@ -588,6 +595,7 @@ export class EastCampus {
     curb(fixtures, shamesEdge, plazaHeight + 0.35, 0.21, 0.16, wall);
     plantBed(planting, riverBed, 0.54, 24, 0.14, 0.49);
     plantBed(planting, shamesBed, plazaHeight + 0.33, 22, 0.19, 0.58);
+    for (const bed of outfinitePlantingBeds) plantBed(planting, bed, 0.055, 13, 0.07, 0.36);
     for (const bed of hermannBeds) {
       const edge = [];
       for (let i = 0; i <= bed.length; i += 2) edge.push(bed.slice(i % bed.length, i % bed.length + 2));
@@ -617,11 +625,24 @@ export class EastCampus {
       mesh.receiveShadow = true; mesh.castShadow = acc === walls || acc === fixtures;
       group.add(mesh);
     }
+    for (const [acc, name] of [[outfiniteEntry, 'Outfinite approaches'], [outfinite, 'Outfinite concrete pavers']]) {
+      if (acc.empty) continue;
+      const geometry = acc.geometry();
+      const isPavedCorridor = acc === outfinite;
+      if (isPavedCorridor) orientOutfinitePavers(geometry);
+      world.lawnPlacement.addPaving(geometry);
+      const map = isPavedCorridor ? outfinitePaversTexture() : world.groundTex.concrete.map;
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.91 }));
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
     courtLettering(group);
     courtSculpture(group);
     this.courtGlow = courtLighting(group);
     shamesTables(group, world);
     drawEastGradeFixtures(this, world, group);
+    drawOutfiniteTrenchDrains(group);
     drawHaydenWestRails(world, group);
     drawHaydenNorthFixtures(world, group);
     buildKendallOpenSpace(group);
@@ -647,7 +668,7 @@ export class EastCampus {
 
   drawMap(context) {
     const fills = { lot: '#b8b8b1', plaza: '#d7c4a7', garden: '#a9c28e', mulch: '#b5aa85', granite: '#c5c0b8', checker: '#b9aea0', deck: '#a58d73',
-      cycleway: '#b6b6ad', cycleEdge: '#cfc9be' };
+      cycleway: '#b6b6ad', cycleEdge: '#cfc9be', outfinite: '#cfcac0', outfiniteBay: '#bab7ad', outfiniteEntry: '#d8d4c8' };
     const path = (ring) => {
       context.moveTo(ring[0], ring[1]);
       for (let i = 2; i < ring.length; i += 2) context.lineTo(ring[i], ring[i + 1]);

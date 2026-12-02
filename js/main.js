@@ -284,15 +284,15 @@ function findOpenSpot(x, z) {
   return { x, z };
 }
 
-function teleport(x, z, heading) {
+function teleport(x, z, heading, atGrade = false) {
   stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
-  let y = world.groundAt(x, z, 400);
+  let y = world.groundAt(x, z, atGrade ? world.gradeAt(x, z) : 400);
   const parkedTop = world.site?.parkedTopAt(x, z) ?? 0;
   if ((parkedTop > 0 && Math.abs(y - parkedTop) < 0.05) || traffic?.carAt(x, z, 0.34, y)) {
     const open = findOpenSpot(x, z);
-    x = open.x; z = open.z; y = world.groundAt(x, z, 400);
+    x = open.x; z = open.z; y = world.groundAt(x, z, atGrade ? world.gradeAt(x, z) : 400);
   }
   player.x = x; player.z = z; player.vx = player.vz = player.vy = 0;
   player.y = y;
@@ -1375,7 +1375,14 @@ function drawBigMap() {
   }, { passive: false });
   $('mapClose').onclick = closeOverlays;
   $('mapClear').onclick = () => { waypoint = null; setWaypointMarker(); drawBigMap(); };
-  $('mapTravel').onclick = () => { if (!waypoint) return; const s = findOpenSpot(waypoint.x, waypoint.z); teleport(s.x, s.z); closeOverlays(); toast('On your way', 'You arrived at the waypoint.'); };
+  $('mapTravel').onclick = () => {
+    if (!waypoint) return;
+    const { x, z } = findOpenSpot(waypoint.x, waypoint.z);
+    const grade = world.gradeAt(x, z);
+    const covered = world.cands(x, z).some((part) => part.base > grade + 1.75 && world.inside(part, x, z));
+    teleport(x, z, undefined, covered);
+    closeOverlays(); toast('On your way', 'You arrived at the waypoint.');
+  };
 }
 let wpMarker = null;
 function setWaypointMarker() {
@@ -1600,6 +1607,10 @@ function buildFlyover() {
   return { pos: new THREE.CatmullRomCurve3(pos, true, 'centripetal'), look: new THREE.CatmullRomCurve3(look, true, 'centripetal') };
 }
 let debugCam = null, debugFollow = null, debugTrack = null;
+function cameraPointBlocked(space, distance) {
+  const x = head.x + camDir.x * distance, y = head.y + camDir.y * distance, z = head.z + camDir.z * distance;
+  return space.solidAt(x, y, z) || y < space.groundAt(x, z, y) + 0.25;
+}
 function updateCamera(dt) {
   if (debugCam) { camera.position.set(debugCam[0], debugCam[1], debugCam[2]); camera.lookAt(debugCam[3], debugCam[4], debugCam[5]); return; }
   if (debugTrack) { const [o, ang, d, h] = debugTrack; const r = o.root || o; const a = r.rotation.y + ang; camera.position.set(r.position.x + Math.sin(a) * d, r.position.y + h, r.position.z + Math.cos(a) * d); camera.lookAt(r.position.x, r.position.y + 0.9, r.position.z); return; }
@@ -1625,19 +1636,24 @@ function updateCamera(dt) {
   head.set(player.x, player.y + (player.swimming ? 0.35 : player.riding ? 1.75 : 1.6), player.z);
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   camDir.set(Math.sin(cam.yaw) * cp, sp, Math.cos(cam.yaw) * cp);
+  const space = env();
   if (cam.fp) {
-    camera.position.copy(head).addScaledVector(camDir, -0.15);
+    camera.position.copy(head);
+    if (!cameraPointBlocked(space, -0.15)) camera.position.addScaledVector(camDir, -0.15);
     camera.lookAt(head.x - camDir.x, head.y - camDir.y, head.z - camDir.z);
     return;
   }
   let d = inside ? Math.min(cam.dist, 4.2) : cam.dist;
-  for (let s = 0.5; s < d; s += 0.45) {
-    const x = head.x + camDir.x * s, y = head.y + camDir.y * s, z = head.z + camDir.z * s;
-    if (env().solidAt(x, y, z) || y < env().groundAt(x, z, y) + 0.25) { d = Math.max(0.5, s - 0.4); break; }
+  // Check the full camera arm, including close walls and the zoom endpoint.
+  const steps = Math.ceil(d / 0.35);
+  for (let i = 1; i <= steps; i++) {
+    const s = d * i / steps;
+    if (cameraPointBlocked(space, s)) { d = Math.max(0, s - 0.4); break; }
   }
-  cam.cur += (d - cam.cur) * Math.min(1, dt * (d < cam.cur ? 18 : 4));
+  // Retract on the frame that finds an obstruction, and ease back out when clear.
+  cam.cur = Math.min(d, cam.cur + (d - cam.cur) * Math.min(1, dt * 4));
   camera.position.copy(head).addScaledVector(camDir, cam.cur);
-  camera.lookAt(head);
+  camera.lookAt(head.x - camDir.x, head.y - camDir.y, head.z - camDir.z);
   person.root.visible = cam.cur > 1.25;
 }
 

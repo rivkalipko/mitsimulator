@@ -74,8 +74,20 @@ function curtainWall(meshes, f, low, high, { shadow = false, entry = false } = {
       if (floorStrip) panel(wall, f, a, b, y0, Math.min(y1, y0 + .32), pale, -.18);
     }
   }
-  for (const u of across) sash(frame, f, Math.max(f.lo, u - .023), Math.min(f.hi, u + .023), low, high);
-  for (const y of levels) sash(frame, f, f.lo, f.hi, Math.max(low, y - .029), Math.min(high, y + .029));
+  // Join the vertical mullions against the rails. Keeping the rail ends clear of
+  // the slab planes also prevents their thin faces from fighting the soffit and roof.
+  const railHalf = .029, edgeClearance = .006;
+  for (let j = 1; j < levels.length; j++) {
+    const bottom = levels[j - 1] + railHalf, top = levels[j] - railHalf;
+    for (const u of across) {
+      sash(frame, f, Math.max(f.lo, u - .023), Math.min(f.hi, u + .023), bottom, top);
+    }
+  }
+  for (const [j, y] of levels.entries()) {
+    const bottom = j === 0 ? low + edgeClearance : Math.max(y - railHalf, (levels[j - 1] + y) * .5);
+    const top = j === levels.length - 1 ? high - edgeClearance : Math.min(y + railHalf, (levels[j + 1] + y) * .5);
+    sash(frame, f, f.lo, f.hi, bottom, top);
+  }
   if (entry && low < .45 && high > 2.64) {
     const u = THREE.MathUtils.clamp(f.L * .45, f.lo + .85, f.hi - .85);
     for (const a of [u - .80, u, u + .80]) sash(frame, f, a - .033, a + .033, .09, 2.57, .039);
@@ -168,24 +180,45 @@ function addPlanting(world, mesh) {
 function addBreezewayLights(building, ceiling) {
   const gold = new THREE.MeshStandardMaterial({ color: '#e0b43c', metalness: .48, roughness: .24,
     emissive: '#ad7814', emissiveIntensity: .52 });
-  const steel = new THREE.MeshStandardMaterial({ color: '#a6aca5', metalness: .87, roughness: .16, side: THREE.DoubleSide });
-  const ringGeometry = new THREE.TorusGeometry(.42, .024, 8, 28);
-  const diskGeometry = new THREE.CircleGeometry(.49, 32);
+  const steel = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .82, roughness: .23 });
+  const mirrors = new Acc(), support = C('#8a908d'), mirrorTone = C('#c3c8c7');
+  const ringGeometry = new THREE.TorusGeometry(1, .028, 8, 28, Math.PI);
   const artwork = new THREE.Group();
-  artwork.name = 'Northwest Passage ceiling hoops and mirrors';
+  artwork.name = 'Northwest Passage suspended mirrors and half-rings';
   building.add(artwork);
-  for (const [index, v] of [2.35, 5.34, 8.03, 10.90, 13.6, 16.34, 19.40, 22.34, 25.10, 28.15, 30.85, 34.50, 37.1].entries()) {
-    const [x, z] = at(4.04 + .27 * Math.sin(index * 2.0), v);
-    const scale = .62 + .34 * hash1(index * 11.6 + 1);
-    const ring = new THREE.Mesh(ringGeometry, gold), mirror = new THREE.Mesh(diskGeometry, steel);
-    ring.position.set(x, 4.49 - .27 * scale, z);
-    ring.rotation.set((index % 5 - 2) * .22, siteYaw + (index % 3) * .65, .12 * Math.sin(index));
-    ring.scale.setScalar(scale);
-    mirror.position.set(x, 4.478, z);
-    mirror.rotation.x = Math.PI / 2;
-    mirror.scale.setScalar(scale);
-    artwork.add(mirror, ring);
+  // The panels hang at staggered heights. Each semicircle terminates inside its mirror.
+  const panels = [
+    [3.7, 2.3, .83, .94, .43], [5.5, 4.8, .64, .98, 0], [4.3, 6.6, .92, 1.11, .55],
+    [3.3, 9.5, .69, 1.26, 0], [5.1, 11.1, 1.04, 1.26, .61], [4.0, 14.4, .98, 1.10, .55],
+    [5.3, 16.6, .64, .88, 0], [3.75, 18.7, .72, 1.30, .44], [5.5, 21.5, .94, 1.32, .61],
+    [3.85, 24.45, .76, 1.25, 0], [4.55, 26.7, .87, 1.34, .51], [5.55, 29.5, .62, .99, 0],
+    [3.85, 31.5, .84, 1.39, .49], [4.85, 34.9, 1.12, 1.29, .64], [3.7, 37.4, .59, 1.20, .37],
+  ];
+  for (const [index, [u, v, width, length, radius]] of panels.entries()) {
+    const [x, z] = at(u, v), height = 4.16 + .18 * hash1(index * 5.2);
+    const yaw = siteYaw + .25 * Math.sin(index * 2.4), c = Math.cos(yaw), s = Math.sin(yaw);
+    const shape = Array.from({ length: 24 }, (_, i) => {
+      const angle = 2 * Math.PI * i / 24;
+      const r = 1 + .15 * Math.sin(angle * 3 + index) + .065 * Math.cos(angle * 5 - index);
+      const a = Math.cos(angle) * width * r, b = Math.sin(angle) * length * r;
+      return [x + a * c + b * s, z - a * s + b * c];
+    }).flat();
+    addFlatPoly(mirrors, shape, null, height + .06, support);
+    addWalls(mirrors, shape, height, height + .06, support, 1);
+    addFlatPoly(mirrors, shape, null, height, mirrorTone, false);
+    const soffitAnchor = 4.51, stem = soffitAnchor - height - .03;
+    for (const offset of [-.32, .32]) {
+      addBox(mirrors, x + offset * s, soffitAnchor - stem / 2, z + offset * c, .021, stem, .021, yaw, support);
+    }
+    if (radius > 0) {
+      const ring = new THREE.Mesh(ringGeometry, gold);
+      ring.position.set(x, height + .006, z);
+      ring.rotation.set(0, yaw + .55 * Math.sin(index), Math.PI, 'YXZ');
+      ring.scale.setScalar(radius);
+      artwork.add(ring);
+    }
   }
+  mesh(artwork, 'Polished steel panels and suspension rods', mirrors, steel, false);
   for (const [a, b] of [[1.2, 7.0], [8.7, 12.4], [15.0, 20.3], [22.2, 28.4]]) {
     const [x, z] = at(1.88, (a + b) / 2);
     addBox(ceiling, x, 4.465, z, 1.56, .038, b - a, siteYaw, joint);

@@ -1,6 +1,7 @@
 // People, Tim the Beaver, bikes, and the crowd of students that walk the footpaths.
 import * as THREE from 'three';
 import { hash1 } from './world.js';
+import { PERSON_RIG, clothingPrint, mergePersonParts, personParts } from './character-model.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -35,13 +36,8 @@ function mergeColored(parts) {
 const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1),
   sphere: new THREE.SphereGeometry(1, 14, 10),
-  hemi: new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-  hemiLow: new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.45),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
   rbox: new RoundedBoxGeometry(1, 1, 1, 3, 0.18),
-  leg: (() => { const g = new THREE.CapsuleGeometry(0.074, 0.72, 4, 10); g.translate(0, -0.43, 0); return g; })(),
-  arm: (() => { const g = new THREE.CapsuleGeometry(0.058, 0.44, 4, 10); g.translate(0, -0.27, 0); return g; })(),
-  hood: (() => { const g = new THREE.TorusGeometry(0.135, 0.05, 8, 18); g.rotateX(Math.PI / 2); return g; })(),
 };
 
 export const LOOK_OPTIONS = {
@@ -58,7 +54,7 @@ export function randomLook(seed) {
   return {
     skin: pick(LOOK_OPTIONS.skin, 1), hoodie: pick(LOOK_OPTIONS.hoodie, 2), pants: pick(LOOK_OPTIONS.pants, 3),
     hair: pick(LOOK_OPTIONS.hair, 4), hairStyle: pick(LOOK_OPTIONS.hairStyle, 5), backpack: hash1(seed * 3.3) < 0.7,
-    shoes: hash1(seed * 5.1) < 0.5 ? '#eeeeea' : '#2a2b2e', chest: '',
+    shoes: hash1(seed * 5.1) < 0.5 ? '#eeeeea' : '#2a2b2e', chest: '', features: hash1(seed * 19.83),
   };
 }
 
@@ -73,132 +69,105 @@ function chestTexture(text, hoodie) {
 
 // A person, rigged like a simple skeleton so the gait can be animated joint by joint.
 // root (at the feet, faces +z) > rig > hips > { thighL > shinL > footL, thighR > ..., torso > { head, upperArmL > forearmL, ... } }
-const THIGH = 0.44, SHIN = 0.43, SOLE = 0.075, HIP_Y = 0.95, UPPER = 0.28, FORE = 0.3;
-const LIMB = {
-  thigh: (() => { const g = new THREE.CapsuleGeometry(0.083, THIGH - 0.12, 4, 12); g.translate(0, -THIGH / 2, 0); return g; })(),
-  shin: (() => { const g = new THREE.CapsuleGeometry(0.066, SHIN - 0.1, 4, 12); g.translate(0, -SHIN / 2, 0); return g; })(),
-  upper: (() => { const g = new THREE.CapsuleGeometry(0.06, UPPER - 0.08, 4, 10); g.translate(0, -UPPER / 2 + 0.02, 0); return g; })(),
-  fore: (() => { const g = new THREE.CapsuleGeometry(0.052, FORE - 0.14, 4, 10); g.translate(0, -FORE / 2 + 0.03, 0); return g; })(),
-};
-// all rigid parts are bound to bones of one SkinnedMesh, so a person is a single draw call however many joints it has
-function mergeSkinned(parts) {
-  const geo = mergeColored(parts.map((p) => ({ geo: p.geo, m: p.m, color: p.color })));
-  const n = geo.attributes.position.count; const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
-  let o = 0;
-  for (const p of parts) { const c = (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count); for (let i = 0; i < c; i++) { si[(o + i) * 4] = p.bone; sw[(o + i) * 4] = 1; } o += c; }
-  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-  return geo;
-}
+const {
+  hip: HIP_Y, thigh: THIGH, shin: SHIN, sole: SOLE, upper: UPPER, fore: FORE,
+  torsoOffset: TORSO_OFFSET, head: HEAD_Y, shoulderY: SHOULDER_Y, shoulderX: SHOULDER_X,
+} = PERSON_RIG;
 const PHONE_G = new THREE.BoxGeometry(0.072, 0.145, 0.011);
 const phoneMat = new THREE.MeshStandardMaterial({ color: 0x1a1b1e, roughness: 0.35, metalness: 0.4 });
 const screenMat = new THREE.MeshStandardMaterial({ color: 0x0b0d12, emissive: 0x9ec4ff, emissiveIntensity: 0.9, roughness: 0.2 });
 const SCREEN_G = new THREE.PlaneGeometry(0.064, 0.13);
-export const personSkinMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.78, sheen: 0.7, sheenRoughness: 0.55, sheenColor: new THREE.Color(0.55, 0.55, 0.55) });
+export const personSkinMat = new THREE.MeshPhysicalMaterial({
+  vertexColors: true, roughness: 0.83, sheen: 0.32, sheenRoughness: 0.75, sheenColor: new THREE.Color(0.44, 0.44, 0.44),
+});
+
 export function buildPerson(look) {
   const L = { ...randomLook(1), ...look };
-  const root = new THREE.Group(); const rig = new THREE.Group(); root.add(rig);
-  const bones = [], partsAll = [];
-  const skin = L.skin, hood = new THREE.Color(L.hoodie), hoodDark = hood.clone().multiplyScalar(0.8), pants = new THREE.Color(L.pants), pantsDark = pants.clone().multiplyScalar(0.85);
-  const mesh = (parts, bone) => { for (const p of parts) partsAll.push({ ...p, boneObj: bone }); return bone; };
-  const group = (parent, x, y, z) => { const g = new THREE.Bone(); g.position.set(x, y, z); if (parent !== rig) parent.add(g); bones.push(g); return g; };
-  // pelvis
+  const root = new THREE.Group();
+  const rig = new THREE.Group();
+  root.add(rig);
+  const bones = [];
+  const group = (parent, x, y, z) => {
+    const bone = new THREE.Bone();
+    bone.position.set(x, y, z);
+    parent.add(bone);
+    bones.push(bone);
+    return bone;
+  };
+  const T = (y) => y - HIP_Y - TORSO_OFFSET;
   const hips = group(rig, 0, HIP_Y, 0);
-  mesh([{ geo: GEO.rbox, m: M(0, 0.0, 0, 0.36, 0.2, 0.22), color: L.pants }, { geo: GEO.box, m: M(0, 0.09, 0, 0.365, 0.03, 0.225), color: '#2a2724' }], hips);
-  // legs: thigh > shin > foot
   const leg = (side) => {
-    const thigh = group(hips, side * 0.1, -0.03, 0);
-    mesh([{ geo: LIMB.thigh, m: M(0, 0, 0, 1.05, 1, 1.08), color: pants }], thigh);
+    const thigh = group(hips, side * 0.097, -0.03, 0);
     const shin = group(thigh, 0, -THIGH, 0);
-    mesh([{ geo: LIMB.shin, m: M(0, 0, 0, 1.08, 1, 1.1), color: pants }, { geo: GEO.cyl, m: M(0, -SHIN + 0.1, 0, 0.072, 0.05, 0.072), color: pantsDark }], shin);
     const foot = group(shin, 0, -SHIN, 0);
-    mesh([
-      { geo: GEO.rbox, m: M(0, -0.035, 0.05, 0.12, 0.085, 0.27), color: L.shoes },
-      { geo: GEO.box, m: M(0, -0.072, 0.05, 0.122, 0.02, 0.272), color: '#d9d6cf' },
-      { geo: GEO.cyl, m: M(0, 0.02, 0, 0.06, 0.06, 0.06), color: L.shoes },
-    ], foot);
     return { thigh, shin, foot };
   };
   const lL = leg(1), lR = leg(-1);
-  // torso (pivots at the pelvis), with the chest, hood, pocket, backpack
-  const torso = group(hips, 0, 0.04, 0);
-  const T = (y) => y - HIP_Y - 0.04;
-  const torsoParts = [
-    { geo: GEO.rbox, m: M(0, T(1.21), 0, 0.42, 0.58, 0.25), color: hood },
-    { geo: GEO.rbox, m: M(0, T(1.06), 0.115, 0.24, 0.11, 0.04), color: hoodDark },
-    { geo: GEO.hood, m: M(0, T(1.49), -0.015, 1, 1, 1), color: hoodDark },
-    { geo: GEO.box, m: M(0, T(1.43), -0.13, 0.24, 0.12, 0.05), color: hoodDark },
-    { geo: GEO.cyl, m: M(0.04, T(1.36), 0.125, 0.006, 0.12, 0.006), color: '#e8e4da' },
-    { geo: GEO.cyl, m: M(-0.04, T(1.36), 0.125, 0.006, 0.12, 0.006), color: '#e8e4da' },
-    { geo: GEO.sphere, m: M(0.22, T(1.43), 0, 0.075, 0.07, 0.1), color: hood },
-    { geo: GEO.sphere, m: M(-0.22, T(1.43), 0, 0.075, 0.07, 0.1), color: hood },
-  ];
-  if (L.backpack) torsoParts.push({ geo: GEO.rbox, m: M(0, T(1.2), -0.2, 0.31, 0.4, 0.16), color: '#2e3238' }, { geo: GEO.rbox, m: M(0, T(1.07), -0.285, 0.24, 0.13, 0.05), color: '#3a3f46' }, { geo: GEO.box, m: M(0.1, T(1.38), -0.12, 0.04, 0.02, 0.12), color: '#24272c' }, { geo: GEO.box, m: M(-0.1, T(1.38), -0.12, 0.04, 0.02, 0.12), color: '#24272c' });
-  const chest = mesh(torsoParts, torso);
-  if (L.chest) {
-    const tm = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.15), new THREE.MeshStandardMaterial({ map: chestTexture(L.chest, L.hoodie), transparent: true, roughness: 0.8 }));
-    tm.position.set(0, T(1.29), 0.127); torso.add(tm);
-  }
-  // head on the neck
-  const head = group(torso, 0, T(1.52), 0);
-  const H = (y) => y - 1.52;
-  const headParts = [
-    { geo: GEO.cyl, m: M(0, H(1.55), 0, 0.055, 0.1, 0.055), color: skin },
-    { geo: GEO.sphere, m: M(0, H(1.665), 0, 0.122, 0.138, 0.128), color: skin },
-    { geo: GEO.sphere, m: M(0.118, H(1.665), -0.005, 0.025, 0.035, 0.018), color: skin },
-    { geo: GEO.sphere, m: M(-0.118, H(1.665), -0.005, 0.025, 0.035, 0.018), color: skin },
-    { geo: GEO.sphere, m: M(0, H(1.645), 0.125, 0.018, 0.022, 0.02), color: skin },
-    { geo: GEO.sphere, m: M(0.045, H(1.69), 0.112, 0.016, 0.019, 0.01), color: '#17181b' },
-    { geo: GEO.sphere, m: M(-0.045, H(1.69), 0.112, 0.016, 0.019, 0.01), color: '#17181b' },
-    { geo: GEO.box, m: M(0.045, H(1.718), 0.115, 0.035, 0.007, 0.006), color: L.hair },
-    { geo: GEO.box, m: M(-0.045, H(1.718), 0.115, 0.035, 0.007, 0.006), color: L.hair },
-    { geo: GEO.box, m: M(0, H(1.6), 0.118, 0.05, 0.008, 0.006), color: '#7a3b33' },
-  ];
-  const hs = L.hairStyle;
-  if (hs === 'beanie') {
-    const bc = L.hoodie === '#a31f34' ? '#e2ddd0' : '#a31f34';
-    headParts.push({ geo: GEO.hemi, m: M(0, H(1.69), -0.005, 0.138, 0.15, 0.138), color: bc }, { geo: GEO.sphere, m: M(0, H(1.84), -0.01, 0.04, 0.04, 0.04), color: '#f2efe6' });
-  } else if (hs === 'buzz') headParts.push({ geo: GEO.hemiLow, m: M(0, H(1.675), -0.006, 0.13, 0.14, 0.13), color: L.hair });
-  else if (hs === 'curly') headParts.push({ geo: GEO.sphere, m: M(0, H(1.72), -0.02, 0.16, 0.13, 0.16), color: L.hair });
-  else {
-    headParts.push({ geo: GEO.hemi, m: M(0, H(1.675), -0.012, 0.135, 0.145, 0.135), color: L.hair });
-    if (hs === 'long') headParts.push({ geo: GEO.box, m: M(0, H(1.56), -0.095, 0.25, 0.28, 0.07), color: L.hair });
-    if (hs === 'bun') headParts.push({ geo: GEO.sphere, m: M(0, H(1.79), -0.07, 0.065, 0.06, 0.065), color: L.hair });
-  }
-  mesh(headParts, head);
-  // arms: upper arm > forearm (with cuff and hand)
+  const torso = group(hips, 0, TORSO_OFFSET, 0);
+  const head = group(torso, 0, T(HEAD_Y), 0);
   const arm = (side) => {
-    const upper = group(torso, side * 0.255, T(1.43), 0);
-    mesh([{ geo: LIMB.upper, m: M(0, 0, 0, 1.1, 1, 1.1), color: hood }], upper);
+    const upper = group(torso, side * SHOULDER_X, T(SHOULDER_Y), 0);
     const fore = group(upper, 0, -UPPER, 0);
-    mesh([
-      { geo: LIMB.fore, m: M(0, 0, 0, 1.08, 1, 1.08), color: hood },
-      { geo: GEO.cyl, m: M(0, -FORE + 0.08, 0, 0.058, 0.05, 0.058), color: hoodDark },
-      { geo: GEO.sphere, m: M(0, -FORE + 0.02, 0.006, 0.048, 0.064, 0.04), color: skin },
-      { geo: GEO.sphere, m: M(side * -0.03, -FORE + 0.045, 0.03, 0.018, 0.035, 0.018, 0.3, 0, 0), color: skin },
-    ], fore);
     return { upper, fore };
   };
   const aL = arm(1), aR = arm(-1);
-  // a phone in the right hand, shown while the person is reading it (screen faces the palm side / the face)
-  const phone = new THREE.Group(); phone.position.set(-0.01, -FORE, 0.05); phone.rotation.set(-0.15, 0.6, 0);
-  phone.add(new THREE.Mesh(PHONE_G, phoneMat)); const scr = new THREE.Mesh(SCREEN_G, screenMat); scr.position.z = 0.0062; phone.add(scr);
-  phone.visible = false; aR.fore.add(phone);
-  // bind: rest-pose world matrices of the bones place every part
-  rig.add(hips); rig.updateMatrixWorld(true);
-  const skinParts = partsAll.map((p) => ({ geo: p.geo, color: p.color, bone: bones.indexOf(p.boneObj), m: p.boneObj.matrixWorld.clone().multiply(p.m) }));
-  const skinned = new THREE.SkinnedMesh(mergeSkinned(skinParts), personSkinMat); skinned.castShadow = true; skinned.frustumCulled = false;
-  rig.remove(hips); skinned.add(hips); rig.add(skinned); skinned.bind(new THREE.Skeleton(bones));
-  // low-detail stand-in for distant crowds: one static merged mesh in a neutral standing pose
-  const low = new THREE.Mesh(mergeColored([
-    ...torsoParts.map((p) => ({ ...p, m: new THREE.Matrix4().makeTranslation(0, HIP_Y + 0.04, 0).multiply(p.m) })),
-    ...headParts.map((p) => ({ ...p, m: new THREE.Matrix4().makeTranslation(0, 1.52, 0).multiply(p.m) })),
-    { geo: GEO.rbox, m: M(0, HIP_Y, 0, 0.36, 0.2, 0.22), color: L.pants },
-    { geo: GEO.leg, m: M(0.1, 0.92, 0, 1.05, 1, 1.1), color: L.pants }, { geo: GEO.leg, m: M(-0.1, 0.92, 0, 1.05, 1, 1.1), color: L.pants },
-    { geo: GEO.arm, m: M(0.27, 1.44, 0, 1.15, 1, 1.15), color: hood }, { geo: GEO.arm, m: M(-0.27, 1.44, 0, 1.15, 1, 1.15), color: hood },
-  ]), personMat);
-  low.castShadow = true; low.visible = false; root.add(low);
+  if (L.chest) {
+    const print = new THREE.Mesh(clothingPrint(), new THREE.MeshStandardMaterial({
+      map: chestTexture(L.chest, L.hoodie), transparent: true, depthWrite: false, roughness: 0.83,
+    }));
+    torso.add(print);
+  }
+  // The right forearm carries a phone when the pose calls for it.
+  const phone = new THREE.Group();
+  phone.position.set(-0.01, -FORE, 0.05);
+  phone.rotation.set(-0.15, 0.6, 0);
+  const screen = new THREE.Mesh(SCREEN_G, screenMat);
+  screen.position.z = 0.0062;
+  phone.add(new THREE.Mesh(PHONE_G, phoneMat), screen);
+  phone.visible = false;
+  aR.fore.add(phone);
+  rig.updateMatrixWorld(true);
+
+  const boneIndices = new Map(bones.map((bone, i) => [bone, i]));
+  const featureScale = new THREE.Matrix4().makeScale(
+    0.942 + 0.116 * L.features, 0.966 + 0.068 * hash1(L.features * 7.19), 0.962 + 0.076 * hash1(L.features * 11.1),
+  );
+  const makeMesh = (detail) => {
+    const model = personParts(L, detail);
+    const parts = [];
+    const add = (geometry, bone, joint = null, shoulder = null, transform = null) => {
+      for (const part of geometry) {
+        const m = bone.matrixWorld.clone();
+        if (transform) m.multiply(transform);
+        parts.push({ ...part, m: m.multiply(part.m), bone: boneIndices.get(bone), joint, shoulder });
+      }
+    };
+    add(model.hips, hips);
+    add(model.torso, torso);
+    add(model.head, head, null, null, featureScale);
+    for (const [i, limb] of [lL, lR].entries()) {
+      add(model.thigh, limb.thigh, { bone: boneIndices.get(limb.shin), y: -THIGH, width: 0.083 });
+      add(model.foot, limb.foot);
+      const { upper, fore } = i === 0 ? aL : aR;
+      add(model.upper(i === 0 ? 1 : -1), upper, { bone: boneIndices.get(fore), y: -UPPER, width: 0.061 }, boneIndices.get(torso));
+      add(model.fore(i === 0 ? 1 : -1), fore);
+    }
+    return mergePersonParts(parts, detail);
+  };
+  // One indexed skinned draw for the close model and one static draw for the distant model.
+  const skinned = new THREE.SkinnedMesh(makeMesh(true), personSkinMat);
+  const low = new THREE.Mesh(makeMesh(false), personMat);
+  skinned.castShadow = true;
+  skinned.frustumCulled = false;
+  skinned.add(hips);
+  rig.add(skinned);
+  skinned.bind(new THREE.Skeleton(bones));
+  low.position.y = SOLE - (lL.foot.getWorldPosition(new THREE.Vector3()).y - root.position.y);
+  low.castShadow = true;
+  low.visible = false;
+  root.add(low);
   const legL = lL.thigh, legR = lR.thigh, armL = aL.upper, armR = aR.upper;
-  return { phone, root, rig, body: skinned, hips, torso, chest, head, lL, lR, aL, aR, legL, legR, armL, armR, low, look: L, phase: Math.random() * 6, t: Math.random() * 10, pose: null };
+  return { phone, root, rig, body: skinned, hips, torso, chest: torso, head, lL, lR, aL, aR, legL, legR, armL, armR, low, look: L, phase: Math.random() * 6, t: Math.random() * 10, pose: null };
 }
 
 export function disposePerson(p) {
@@ -311,10 +280,10 @@ export function animatePerson(p, dt, state) {
     P.hipL = lA.hip; P.kneeL = lA.knee; P.ankleL = lA.ankle; P.hipR = rA.hip; P.kneeR = rA.knee; P.ankleR = rA.ankle;
     P.hipLz = 0.04; P.hipRz = -0.04;
     // arms: target grips expressed in the leaning torso's frame
-    const shY = 0.43, gy = BIKE.barY - (P.pelvisY + 0.04), gz = BIKE.barZ - P.pelvisZ;
+    const shY = SHOULDER_Y - HIP_Y - TORSO_OFFSET, gy = BIKE.barY - (P.pelvisY + TORSO_OFFSET), gz = BIKE.barZ - P.pelvisZ;
     const cy = gy * Math.cos(lean) + gz * Math.sin(lean), cz = -gy * Math.sin(lean) + gz * Math.cos(lean);
-    const [sh, el] = ik2(cz, cy - shY, UPPER, FORE + 0.04, true);
-    P.armL = sh; P.armR = sh; P.elbowL = el; P.elbowR = el; P.armLz = -0.02; P.armRz = 0.02;
+    const [sh, el] = ik2(cz, cy - shY, UPPER, FORE + 0.004, true);
+    P.armL = sh; P.armR = sh; P.elbowL = el; P.elbowR = el; P.armLz = 0.073; P.armRz = -0.073;
     p.phase = crank * 1;
   } else if (mode === 'sit') {
     // on a bench: seat top ~0.48 m; thighs forward, shins down; idle fidgets; on the phone or leaning back
@@ -424,17 +393,23 @@ export function buildBike(color = '#a31f34') {
   const steer = new THREE.Group(); pivot.add(steer);
   pivot.updateMatrix(); const inv = pivot.matrix.clone().invert(); const L = (v) => v.clone().applyMatrix4(inv);
   const grips = [V(0.27, BK.bar.y, BK.bar.z), V(-0.27, BK.bar.y, BK.bar.z)];
+  const stemTop = BK.htTop.clone().addScaledVector(axis, 0.117);
+  const bellCenter = L(off(BK.bar, 0.17, 0.03));
+  const lampCenter = V(0, 0.84, 0.5);
   const fork = [
     tube(L(off(BK.htBot, 0.045)), L(off(BK.front, 0.045)), 0.013, steel), tube(L(off(BK.htBot, -0.045)), L(off(BK.front, -0.045)), 0.013, steel),
     tube(L(off(BK.htBot, -0.045)), L(off(BK.htBot, 0.045)), 0.016, steel),
-    tube(L(BK.htTop), L(V(0, BK.bar.y - 0.02, BK.bar.z + 0.06)), 0.016, steel),
+    tube(L(BK.htTop), L(stemTop), 0.016, steel), tube(L(stemTop), L(BK.bar), 0.018, steel),
     tube(L(V(-0.3, BK.bar.y, BK.bar.z)), L(V(0.3, BK.bar.y, BK.bar.z)), 0.012, '#2b2d31'),
+    tube(L(off(BK.bar, -0.023)), L(off(BK.bar, 0.023)), 0.021, dark),
     tube(L(off(grips[0], -0.05)), L(off(grips[0], 0.05)), 0.019, black), tube(L(off(grips[1], -0.05)), L(off(grips[1], 0.05)), 0.019, black),
-    { geo: GEO.sphere, m: new THREE.Matrix4().makeTranslation(L(V(0.17, BK.bar.y + 0.03, BK.bar.z)).x, L(V(0.17, BK.bar.y + 0.03, BK.bar.z)).y, L(V(0.17, BK.bar.y + 0.03, BK.bar.z)).z).multiply(new THREE.Matrix4().makeScale(0.025, 0.02, 0.025)), color: '#d9d4c3' },
+    tube(L(off(BK.bar, 0.17)), bellCenter, 0.011, dark),
+    { geo: GEO.sphere, m: M(bellCenter.x, bellCenter.y, bellCenter.z, 0.025, 0.02, 0.025), color: '#d9d4c3' },
+    tube(L(V(0, 0.84, 0.407)), L(lampCenter), 0.013, dark),
   ];
   const forkMesh = new THREE.Mesh(mergeColored(fork), bikeMat); forkMesh.castShadow = true; steer.add(forkMesh);
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff2cc, emissiveIntensity: 0.4, roughness: 0.2 }));
-  lamp.position.copy(L(V(0, 0.84, 0.5))); steer.add(lamp);
+  lamp.position.copy(L(lampCenter)); steer.add(lamp);
   const frontWheel = mkWheel(steer, L(BK.front));
   // cranks: a chainring, two arms and pedals that stay level as the cranks turn
   const crank = new THREE.Group(); crank.position.copy(BK.bb); root.add(crank);

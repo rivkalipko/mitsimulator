@@ -508,6 +508,7 @@ export class World {
     return true;
   }
   roofAt(b, x, z) {
+    if (b.roofHeight) return b.roofHeight(x, z);
     if (b.roof === 'flat') return b.top;
     if (b.roof === 'barrel') { const g = b.gable; const q = Math.abs((x - g.ox) * -g.az + (z - g.oz) * g.ax) / g.hw; return b.wallTop + b.rh * Math.sqrt(Math.max(0, 1 - q * q)); }
     if (b.roof === 'gable') {
@@ -627,7 +628,8 @@ export class World {
             if (d2 < best) { best = d2; bx = q[0]; bz = q[1]; }
           }
         }
-        const blockTop = inside ? this.roofAt(b, p.x, p.z) : b.roof === 'shell' ? this.roofAt(b, bx, bz) : b.wallTop;
+        const tapered = b.roofHeight || b.roof === 'shell';
+        const blockTop = inside ? this.roofAt(b, p.x, p.z) : tapered ? this.roofAt(b, bx, bz) : b.wallTop;
         if (y >= blockTop - STEP) continue;
         if (!inside && best >= r * r) continue;
         const d = Math.sqrt(best) || 1e-4;
@@ -635,7 +637,7 @@ export class World {
         if (inside) { nx = (bx - p.x) / d; nz = (bz - p.z) / d; }
         else { nx = (p.x - bx) / d; nz = (p.z - bz) / d; }
         p.x = bx + nx * (r + 0.001); p.z = bz + nz * (r + 0.001);
-        hit = { nx, nz, top: b.roof === 'shell' ? blockTop : b.wallTop, b }; moved = true;
+        hit = { nx, nz, top: tapered ? blockTop : b.wallTop, b }; moved = true;
       }
       if (this.extraColliders) for (const c of this.extraColliders) {
         if (y > c.top - STEP || y + height < c.base) continue;
@@ -982,8 +984,10 @@ export class World {
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -8 });
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 });
+    const roadCuts = this.site?.roadCuts ?? [];
+    const roadCutters = roadCuts.length ? [...cutters, ...triangulateTerrainCuts(roadCuts)] : cutters;
     for (const [a, m] of [[roads, roadMat], [walks, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
-      const geometry = groundMesh(a);
+      const geometry = cutGroundGeometry(a.geometry(), roadCutters);
       if (a !== marks) this.lawnPlacement.addPaving(geometry);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
