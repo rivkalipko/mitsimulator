@@ -385,7 +385,7 @@ export class World {
     this.hideRefs = new Set(opts.hideRefs || []);
   }
   async build(progress = () => {}) {
-    const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
+    const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     progress(0.46, 'Painting facades'); await tick();
     this.facades = makeFacades(this.quality);
     this.groundTex = makeGround(this.quality);

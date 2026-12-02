@@ -37,6 +37,7 @@ import { CAMPUS_RIVER_DETAILS_REFS, buildCampusRiverDetails, prepareCampusRiverD
 import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.js';
 import { buildComptonCourt, comptonCourtCuts, prepareComptonCourt, registerComptonCourtPaving } from './compton-court.js';
 import { buildCampusBenches } from './campus-benches.js';
+import { Harpoon } from './harpoon.js';
 const sfx = new Sound();
 
 const $ = (id) => document.getElementById(id);
@@ -64,11 +65,12 @@ let R3;
 try {
   R3 = new Renderer(canvas);
 } catch (e) {
-  $('loadText').textContent = 'This game needs WebGL, which is turned off or unavailable in this browser.';
+  window.showSimulatorLoadError('WebGL is unavailable. Enable WebGL or try another browser.');
   throw e;
 }
 const renderer = R3.r;
 const scene = new THREE.Scene();
+const harpoon = new Harpoon(scene);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
 camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
 
@@ -108,25 +110,51 @@ let spawn = { x: 0, z: 0, heading: Math.PI }, killian = { x: 0, z: 0 }, axis = {
 let waypoint = null;
 
 // ------------------------------------------------------------------ boot
-function setLoad(f, text) { $('loadFill').style.width = (f * 100).toFixed(0) + '%'; if (text) $('loadText').textContent = text; }
+function setLoad(fraction, text) {
+  const bar = $('loadProgress'), label = $('loadPercent');
+  if (fraction === null) {
+    bar.removeAttribute('value');
+    label.textContent = '';
+  } else {
+    const percent = Math.max(bar.value, Math.round(clamp(fraction, 0, 1) * 100));
+    bar.value = percent;
+    label.textContent = `${percent}%`;
+  }
+  if (text) $('loadText').textContent = text;
+}
+
+const paintLoad = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 async function boot(hot) {
-  setLoad(0.05, 'Fetching the campus map');
+  setLoad(null, 'Downloading the campus map…');
   let data;
   try {
     const res = await fetch('campus.json');
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const total = +res.headers.get('content-length') || 0;
+    const encoding = res.headers.get('content-encoding');
+    // Fetch delivers decoded bytes, while a compressed Content-Length is the transfer size.
+    const total = !encoding || encoding === 'identity' ? Number(res.headers.get('content-length')) : 0;
     if (res.body && total) {
-      const reader = res.body.getReader(); const chunks = []; let got = 0;
-      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; setLoad(0.05 + 0.4 * got / total); }
+      setLoad(0.07);
+      const reader = res.body.getReader();
+      const chunks = []; let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        setLoad(0.07 + 0.36 * Math.min(got / total, 1));
+      }
       const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
       data = JSON.parse(new TextDecoder().decode(buf));
     } else data = await res.json();
   } catch (e) {
-    $('loadText').textContent = 'Could not load the campus map (' + e.message + '). Reload the page to try again.';
+    console.error('Could not load campus map', e);
+    window.showSimulatorLoadError('Could not download the campus map. Check your connection and reload.');
     return;
   }
+  setLoad(0.44, 'Preparing the campus map…');
+  await paintLoad();
   now = cambridgeNow(); weather = weatherFor(now);
   gameMinutes = startMinutes();
   const season = settings.season && settings.season !== 'auto' ? settings.season : seasonFor(now.m);
@@ -155,11 +183,13 @@ async function boot(hot) {
       'N4', '32', '45', '46', 'W18', 'W70',
     ], site, terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts, ...comptonCourtCuts, ...lindeGarageCuts] });
   await world.build(setLoad);
-  setLoad(0.9, 'Planting trees');
-  await new Promise((r) => requestAnimationFrame(r));
+  setLoad(0.9, 'Planting trees…');
+  await paintLoad();
   trees = new Trees(scene, world, season, settings.quality);
   grass = new GrassField(scene, world, season);
   try { await Promise.race([document.fonts.load('600 64px Cinzel'), new Promise((r) => setTimeout(r, 2500))]); } catch { /* fallback serif */ }
+  setLoad(0.93, 'Building campus landmarks…');
+  await paintLoad();
   landmarks = buildLandmarks(scene, world);
   buildNorthCampusBuildings(world);
   computingBuilding = buildComputingBuilding(world);
@@ -184,8 +214,8 @@ async function boot(hot) {
   buildPrudentialEntrance(world);
   buildFiller(scene, world);
   rats = new Rats(scene, world, progress);
-  setLoad(0.95, 'Waking up the students');
-  await new Promise((r) => requestAnimationFrame(r));
+  setLoad(0.96, 'Getting the campus ready…');
+  await paintLoad();
   sky = new Sky(scene, renderer);
   applyQuality();
   crowd = new Crowd(scene, world, 96);
@@ -235,9 +265,11 @@ async function boot(hot) {
   cam.yaw = h ? h.yaw : spawn.heading + Math.PI;
   if (progress.hacks.length) placeHack(progress.hacks[progress.hacks.length - 1]);
 
-  $('loading').hidden = true;
   if (h && h.playing) startPlay(); else { state = 'title'; $('title').hidden = false; }
   resize();
+  canvas.inert = false;
+  setLoad(1, 'Ready to play');
+  $('loading').hidden = true;
 }
 
 function findOpenSpot(x, z) {
@@ -253,6 +285,7 @@ function findOpenSpot(x, z) {
 }
 
 function teleport(x, z, heading) {
+  stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
   let y = world.groundAt(x, z, 400);
@@ -287,10 +320,49 @@ function startMinutes() {
 const keys = new Set(), pressed = new Set();
 const touch = { active: false, x: 0, y: 0, run: false, jump: false, jumpPressed: false, stickId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
 const overlayOpen = () => !$('panel').hidden || !$('mapView').hidden;
+let harpoonTrigger = null;
+
+function updateHarpoonControls() {
+  $('crosshair').hidden = !cam.fp && !harpoon.equipped;
+  $('crosshair').classList.toggle('harpoon-reticle', harpoon.equipped);
+  $('harpoonGuide').hidden = !harpoon.equipped || touch.active;
+  $('tHarpoon').setAttribute('aria-pressed', String(harpoonTrigger !== null));
+}
+
+function stowHarpoon() {
+  harpoon.cancel();
+  harpoon.equipped = false;
+  harpoonTrigger = null;
+  updateHarpoonControls();
+}
+
+function canUseHarpoon() {
+  if (state !== 'play' || overlayOpen() || photo) return false;
+  if (inside || player.riding || player.swimming) {
+    toast('Harpoon', 'Use it outdoors while on foot.');
+    return false;
+  }
+  return true;
+}
+
+function beginHarpoon(trigger) {
+  if (harpoonTrigger !== null || !canUseHarpoon()) return;
+  harpoonTrigger = trigger;
+  if (harpoon.fire(world, player, camera)) sfx.tick();
+  updateHarpoonControls();
+}
+
+function endHarpoon(trigger) {
+  if (harpoonTrigger !== trigger) return;
+  harpoonTrigger = null;
+  harpoon.release();
+  updateHarpoonControls();
+}
 
 addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { if (e.code === 'Escape') e.target.blur(); return; }
+  if (e.code === 'Space' && e.target === touchHarpoon) return;
   if (state !== 'play') return;
   if (overlayOpen()) {
     if (e.code === 'Escape') closeOverlays();
@@ -307,7 +379,12 @@ addEventListener('keydown', (e) => {
     case 'KeyB': callBike(); break;
     case 'KeyM': openMap(); break;
     case 'KeyJ': openPanel('missions'); break;
-    case 'KeyV': cam.fp = !cam.fp; $('crosshair').hidden = !cam.fp; break;
+    case 'KeyV': cam.fp = !cam.fp; updateHarpoonControls(); break;
+    case 'KeyG':
+      if (harpoon.equipped) stowHarpoon();
+      else if (canUseHarpoon()) { harpoon.equipped = true; updateHarpoonControls(); }
+      break;
+    case 'KeyR': beginHarpoon('key'); break;
     case 'KeyF': { const i = cam.presets.indexOf(cam.dist); cam.dist = cam.presets[(i + 1) % cam.presets.length]; break; }
     case 'KeyH': settings.help = !settings.help; $('help').hidden = !settings.help; saveSettings(); break;
     case 'KeyP': togglePhoto(); break;
@@ -315,8 +392,11 @@ addEventListener('keydown', (e) => {
     case 'Escape': openPanel('settings'); break;
   }
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'KeyR') endHarpoon('key');
+});
+addEventListener('blur', () => { keys.clear(); stowHarpoon(); });
 
 function readInput() {
   let x = 0, y = 0;
@@ -348,7 +428,8 @@ canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture?.(e.pointerId);
     return;
   }
-  drag = { x: e.clientX, y: e.clientY, moved: 0 };
+  if (e.button === 0 && harpoon.equipped) beginHarpoon(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
   canvas.setPointerCapture?.(e.pointerId);
   if (e.button === 0 && canvas.requestPointerLock && document.pointerLockElement !== canvas) {
     try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* optional */ }
@@ -374,11 +455,20 @@ const endPointer = (e) => {
   if (e.pointerType !== 'touch') drag = null;
 };
 canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+addEventListener('pointerup', (e) => endHarpoon(e.pointerId));
+addEventListener('pointercancel', (e) => endHarpoon(e.pointerId));
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && drag) {
+    endHarpoon(drag.pointerId);
+    drag = null;
+  }
+});
 canvas.addEventListener('wheel', (e) => { if (state !== 'play') return; e.preventDefault(); cam.dist = clamp(cam.dist * (e.deltaY > 0 ? 1.12 : 0.89), 2.2, photo ? 120 : 40); }, { passive: false });
 
 function showTouch() {
   if (!touch.active) $('tipsList').replaceChildren();
   touch.active = true; $('touch').hidden = photo;
+  updateHarpoonControls();
 }
 if (matchMedia('(pointer: coarse)').matches) touch.active = true;
 const tb = (id, down, up) => { const el = $(id); el.addEventListener('pointerdown', (e) => { e.preventDefault(); down(); }); if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up); } };
@@ -386,6 +476,19 @@ tb('tJump', () => { touch.jump = true; touch.jumpPressed = true; }, () => { touc
 tb('tRun', () => { touch.run = !touch.run; $('tRun').classList.toggle('on', touch.run); });
 tb('tAct', () => interact());
 tb('tBike', () => callBike());
+const touchHarpoon = $('tHarpoon');
+touchHarpoon.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  touchHarpoon.setPointerCapture?.(e.pointerId);
+  beginHarpoon(e.pointerId);
+});
+touchHarpoon.addEventListener('lostpointercapture', (e) => endHarpoon(e.pointerId));
+touchHarpoon.addEventListener('click', (e) => {
+  if (e.detail !== 0) return;
+  if (harpoonTrigger === 'accessible') endHarpoon('accessible');
+  else beginHarpoon('accessible');
+});
 
 // ------------------------------------------------------------------ player update
 function freeGroundSpot(x, z, feet, radius, heading) {
@@ -427,6 +530,7 @@ function updatePlayer(dt) {
   const fun = settings.fun;
   const wasSwimming = player.swimming;
   const b = world.bounds;
+  const pull = harpoon.equipped ? harpoon.step(dt, player, inp, wx * m, wz * m) : null;
 
   if (player.riding) {
     const previous = { x: player.x, z: player.z, heading: player.heading };
@@ -449,22 +553,33 @@ function updatePlayer(dt) {
   } else {
     let maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? 7.6 : 4.1;
     if (fun.speed && !player.swimming) maxS *= 1.9;
-    const acc = player.onGround || player.swimming ? 12 : 3.2;
-    player.vx += (wx * maxS * m - player.vx) * Math.min(1, dt * acc);
-    player.vz += (wz * maxS * m - player.vz) * Math.min(1, dt * acc);
-    if (player.climbing) { player.vx = 0; player.vz = 0; }
-    const pos = { x: player.x + player.vx * dt, z: player.z + player.vz * dt };
-    if (player.climbing && player.wall) { pos.x -= player.wall.nx * 0.6 * dt; pos.z -= player.wall.nz * 0.6 * dt; }
-    const { wall: hit, vehicle } = collidePlayer(pos, 0.34);
-    if (vehicle) {
-      const into = Math.min(0, player.vx * vehicle.nx + player.vz * vehicle.nz);
-      player.vx -= vehicle.nx * into; player.vz -= vehicle.nz * into;
+    const acc = player.onGround || player.swimming ? 12 : harpoon.momentum ? .85 : 3.2;
+    if (pull) player.climbing = false;
+    else {
+      player.vx += (wx * maxS * m - player.vx) * Math.min(1, dt * acc);
+      player.vz += (wz * maxS * m - player.vz) * Math.min(1, dt * acc);
     }
-    if (inside) { player.x = pos.x; player.z = pos.z; } else { player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3); }
+    if (player.climbing) { player.vx = 0; player.vz = 0; }
+    const steps = pull ? Math.max(1, Math.ceil(Math.hypot(player.vx, player.vz) * dt / .38)) : 1;
+    const step = dt / steps;
+    let hit;
+    for (let i = 0; i < steps; i++) {
+      const pos = { x: player.x + player.vx * step, z: player.z + player.vz * step };
+      if (player.climbing && player.wall) { pos.x -= player.wall.nx * 0.6 * step; pos.z -= player.wall.nz * 0.6 * step; }
+      const contact = collidePlayer(pos, 0.34);
+      hit = contact.wall || hit;
+      if (contact.vehicle) {
+        const { nx, nz } = contact.vehicle;
+        const into = Math.min(0, player.vx * nx + player.vz * nz);
+        player.vx -= nx * into; player.vz -= nz * into;
+      }
+      player.x = inside ? pos.x : clamp(pos.x, b.x0 + 3, b.x1 - 3);
+      player.z = inside ? pos.z : clamp(pos.z, b.z0 + 3, b.z1 - 3);
+    }
     if (hit) { player.wall = hit; player.wallT = time; }
     const touching = player.wall && time - player.wallT < 0.15;
     const pushing = touching && m > 0.2 && (wx * -player.wall.nx + wz * -player.wall.nz) > 0.3;
-    if (!player.swimming && touching && pushing && inp.jumpHeld && player.y < player.wall.top - 0.02) {
+    if (!pull && !player.swimming && touching && pushing && inp.jumpHeld && player.y < player.wall.top - 0.02) {
       if (!player.climbing) player.climbStartY = player.y;
       player.climbing = true;
     } else if (player.climbing) {
@@ -472,21 +587,31 @@ function updatePlayer(dt) {
       if (player.y - player.climbStartY > 30) unlock('climber');
     }
     if (player.climbing) { player.vy = fun.fastClimb ? 10 : 4.4; player.heading = turn(player.heading, Math.atan2(-player.wall.nx, -player.wall.nz), dt * 12); }
+    else if (pull) player.heading = turn(player.heading, Math.atan2(player.vx, player.vz), dt * 9);
     else if (m > 0.1) player.heading = turn(player.heading, Math.atan2(wx, wz), dt * 11);
   }
 
   // vertical motion
   const g = fun.moon ? 6.5 : 24;
   player.gliding = false;
-  if (!player.climbing) {
+  if (!player.climbing && pull !== 'zip') {
     player.vy -= g * dt;
     if (fun.glider && inp.jumpHeld && player.vy < -2 && !player.onGround && !player.swimming && player.airT > 0.25 && !player.riding) { player.vy = Math.max(player.vy, -2.2); player.gliding = true; }
   }
-  if (inp.jumpPressed && !player.climbing && !player.swimming) {
+  if (inp.jumpPressed && pull) {
+    harpoon.cancel(true);
+    player.vy = Math.max(player.vy, 5.8);
+    player.onGround = false;
+  } else if (inp.jumpPressed && !player.climbing && !player.swimming) {
     if (player.onGround) { player.vy = player.riding ? 5.5 : 7.4; player.onGround = false; player.jumps = 1; }
     else if (fun.doubleJump && player.jumps < 2 && !player.riding) { player.vy = 7.8; player.jumps = 2; }
   }
-  player.y += player.vy * dt;
+  const rise = player.vy * dt;
+  if (pull && rise > 0 && !world.solidAt(player.x, player.y + 1.72, player.z) &&
+      [0.5, 1].some(f => world.solidAt(player.x, player.y + 1.72 + rise * f, player.z))) {
+    player.vy = 0;
+    harpoon.cancel();
+  } else player.y += rise;
   const gy = env().groundAt(player.x, player.z, player.y);
   if (player.y <= gy) {
     if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);
@@ -504,6 +629,7 @@ function updatePlayer(dt) {
   }
   player.swimming = !inside && world.typeAt(player.x, player.z) === 1 && player.y <= WATER_Y + 0.05;
   if (player.swimming && !wasSwimming) {
+    stowHarpoon();
     if (player.riding) { dismount(); bike.root.visible = false; toast('Splash', 'Your bike sank to the bottom of the Charles. Press B for another one.'); }
     unlock('dip'); sfx.splash();
     if (run && run.kind === 'smoot') endRun(false, 'You went for a swim. That run is over.');
@@ -568,6 +694,7 @@ function callBike() {
 function mount() {
   const spot = freeGroundSpot(bike.x, bike.z, bike.y, 0.45, bike.heading) ?? nearbyBikeSpot(0.45, 1.3, -2, bike.heading);
   if (!spot) { toast('Bike', 'There’s no room to mount here.'); return; }
+  stowHarpoon();
   Object.assign(player, spot, { riding: true, heading: bike.heading, bikeBlocked: false, speed: 0, vx: 0, vy: 0, vz: 0 });
 }
 function dismount() {
@@ -609,6 +736,7 @@ function updateTim(dt) {
 // ------------------------------------------------------------------ interactions
 let interactTarget = null;
 function setInside(v) {
+  if (v) stowHarpoon();
   inside = v;
   (v ? corridor.scene : scene).add(person.root);
   R3.setScene(v ? corridor.scene : scene);
@@ -1122,6 +1250,7 @@ const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
 function openMap() {
   if (state !== 'play') return;
   if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Lobby 10 or the Building 8 doors.'); return; }
+  stowHarpoon();
   document.exitPointerLock?.();
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
@@ -1228,6 +1357,7 @@ function setWaypointMarker() {
 // ------------------------------------------------------------------ panels
 let panelKind = null, panelTab = null;
 function openPanel(kind, tab) {
+  stowHarpoon();
   document.exitPointerLock?.();
   panelKind = kind; keys.clear();
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
@@ -1250,6 +1380,7 @@ $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel'))
 
 const KEYMAP = [
   ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
+  ['Equip or stow harpoon', 'G'], ['Fire and hold the tether', 'Hold R or left mouse'], ['Reel in faster while swinging', 'Hold Shift'],
   ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
 ];
 function swatchRow(key, options) {
@@ -1381,6 +1512,7 @@ $('tipsClose').onclick = () => { progress.tipsHidden = true; saveProgress(); $('
 let photo = false;
 function togglePhoto() {
   photo = !photo;
+  if (photo) stowHarpoon();
   $('hud').hidden = photo; $('labels').hidden = photo; $('touch').hidden = photo || !touch.active;
   if (photo) { cam.distBeforePhoto = cam.dist; toast('Photo mode', 'HUD hidden. Scroll to zoom out, drag to orbit, P to return.', 3); setTimeout(() => { $('toast').classList.remove('show'); }, 2500); }
   else { cam.dist = cam.distBeforePhoto || cam.dist; resize(); }
@@ -1510,6 +1642,7 @@ function loop(t) {
   updateTim(dt);
   animateMarkers(time);
   updateCamera(dt);
+  harpoon.draw(player, camera, cam.fp, state === 'play' && harpoon.equipped);
   if (state === 'play' || state === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
@@ -1611,4 +1744,10 @@ if (/[?&]debug\b/.test(location.search)) window.__sim = { player, cam, settings,
     teleport(best.x, best.z, Math.atan2(-best.nx, -best.nz)); cam.yaw = player.heading + Math.PI; cam.pitch = pitch; cam.dist = 3.5; return g.name || ref;
   }, startRun, teleport, interact, enterCorridor, get rats() { return rats; }, get inside() { return inside; }, get corridor() { return corridor; }, callBike, openPanel, openMap, closeOverlays, get state() { return state; }, get gameMinutes() { return gameMinutes; }, set gameMinutes(v) { gameMinutes = v; }, renderer, scene, camera };
 const hot = window.claude?.hot;
-if (hot?.ready) hot.ready((data) => boot(data || {})); else boot(hot?.data ?? {});
+function startBoot(data) {
+  boot(data).catch(error => {
+    console.error('Could not start MIT Simulator', error);
+    window.showSimulatorLoadError('Could not finish loading the simulator. Reload to try again.');
+  });
+}
+if (hot?.ready) hot.ready((data) => startBoot(data || {})); else startBoot(hot?.data ?? {});
