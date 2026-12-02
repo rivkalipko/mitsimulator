@@ -303,26 +303,43 @@ export function buildLandmarks(scene, world) {
 
   // ---------------- Lobby 7: four Ionic columns in antis atop a broad flight of steps, facing Mass Ave
   const lob = world.byRef.get('7')?.parts.find((b) => b.roof === 'dome');
-  if (lob) {
-    const ux = -0.969, uz = 0.246;
-    const f = exitPoint(world, '7', lob.cx, lob.cz, ux, uz, 15);
-    const F = frameAt(f.x, f.z, ux, uz);
+  const lobbyAttic = world.lobby7Attic;
+  if (lob && lobbyAttic) {
+    // Align the hand-built frontage to the mapped attic, including its angle.
+    const [ax, az, fx0, fz0, fx1, fz1, bx, bz] = lobbyAttic.ring;
+    const span = Math.hypot(fx1 - fx0, fz1 - fz0);
+    const ux = (fz0 - fz1) / span, uz = (fx1 - fx0) / span;
+    const F = frameAt((ax + bx) / 2, (az + bz) / 2, ux, uz);
+    const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 10, stD = 0.42, styl = 3.8;
     fbox(stone, F, 0, styl / 2, stH / 2, 25, stH, styl, STONE_D);
     for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; fbox(stone, F, 0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D); }
     for (const s of [-1, 1]) { fbox(stone, F, s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE); }
     const y0 = stH, colH = 12.4;
     for (const t of [-6.45, -2.15, 2.15, 6.45]) { ionicColumn(stone, F, t, 2.0, y0, colH, 0.72); const [x, z] = F.at(t, 2.0); colliders.push({ x, z, r: 0.95, base: 0, top: 18 }); }
-    for (const s of [-1, 1]) { fbox(stone, F, s * 10.0, 1.95, y0 + colH / 2, 3.0, colH, 3.9, STONE); const [x, z] = F.at(s * 10, 2); colliders.push({ x, z, r: 1.8, base: 0, top: 18 }); }
-    const ey = y0 + colH, ed = 4.0;
-    fbox(stone, F, 0, ed / 2, ey + 0.6, 23.2, 1.2, ed, STONE_D);
-    fbox(stone, F, 0, ed / 2 + 0.05, ey + 1.95, 23.3, 1.5, ed + 0.1, STONE);
-    for (let t = -11.4; t <= 11.4; t += 0.55) fbox(stone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
-    fbox(stone, F, 0, (ed + 0.6) / 2, ey + 3.12, 24.4, 0.36, ed + 0.6, STONE_L);
-    inscription(group, 'WILLIAM BARTON ROGERS FOUNDER', F, 0, ed + 0.12, ey + 1.95, 17.5, 0.9);
-    fbox(stone, F, 0, 0.9, ey + 3.3 + 2.0, 22.0, 4.0, 1.8, STONE);
-    fbox(stone, F, 0, 1.0, ey + 3.3 + 4.15, 22.6, 0.3, 2.0, STONE_L);
-    inscription(group, 'MASSACHVSETTS INSTITVTE OF TECHNOLOGY', F, 0, 1.82, ey + 3.3 + 2.0, 19.5, 1.0);
+    for (const s of [-1, 1]) { fbox(stone, F, s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE); const [x, z] = F.at(s * 10.55, 1.65); colliders.push({ x, z, r: 1.8, base: 0, top: 18 }); }
+    const ey = y0 + colH, ed = 3.45;
+    fbox(stone, F, 0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
+    fbox(stone, F, 0, ed / 2 + 0.05, ey + 1.95, 25.3, 1.5, ed + 0.1, STONE);
+    for (let t = -12.1; t <= 12.1; t += 0.55) fbox(stone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
+    fbox(stone, F, 0, (ed + 0.6) / 2, ey + 3.12, 26.1, 0.36, ed + 0.6, STONE_L);
+    const founder = inscription(group, 'WILLIAM BARTON ROGERS FOVNDER', F, 0, ed + 0.12, ey + 1.95, 21.4, 0.96);
+    founder.name = 'Lobby 7 founder inscription';
+
+    const atticBase = ey + 3.29, atticTop = lobbyAttic.top;
+    const backing = -0.3, atticDepth = front - backing;
+    fbox(stone, F, 0, (front + backing) / 2, (atticBase + atticTop) / 2,
+      span, atticTop - atticBase, atticDepth, STONE);
+    fbox(stone, F, 0, (front + backing) / 2, atticTop - 0.08, span + 0.16, 0.17, atticDepth + 0.15, STONE_L);
+
+    const plaqueWidth = span - 2.15, plaqueY = atticTop - 1.72;
+    for (const side of [-1, 1]) {
+      fbox(stone, F, 0, front + 0.061, plaqueY + side * 0.76, plaqueWidth, 0.16, 0.13, STONE_L);
+      fbox(stone, F, side * (plaqueWidth - 0.14) / 2, front + 0.061, plaqueY, 0.14, 1.38, 0.13, STONE_D);
+    }
+    const institute = inscription(group, 'MASSACHVSETTS · INSTITVTE · OF · TECHNOLOGY', F, 0, front + 0.022, plaqueY, plaqueWidth - 0.65, 1.04,
+      { spacing: 0.085 });
+    institute.name = 'Lobby 7 institute inscription';
     // tall windows with bronze tracery behind the columns, doors beneath
     const grille = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 768; const g = c.getContext('2d'); g.fillStyle = '#1b2026'; g.fillRect(0, 0, 256, 768); g.strokeStyle = '#6b5a3e'; g.lineWidth = 5; for (let x = 0; x <= 256; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 768); g.stroke(); } for (let y = 0; y <= 768; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); } g.lineWidth = 3; for (let y = 0; y < 768; y += 96) for (let x = 0; x < 256; x += 64) { g.beginPath(); g.arc(x + 32, y + 48, 18, 0, TAU); g.stroke(); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
     const gm = new THREE.MeshStandardMaterial({

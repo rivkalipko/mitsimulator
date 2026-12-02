@@ -471,6 +471,10 @@ export class World {
     }
     // OpenStreetMap draws Building 10's portico as a solid 21 m slab; it is replaced by a modelled colonnade
     for (const b of this.buildings) if (b.ref === '10' && b.ring.length === 8 && Math.abs(b.top - 21) < 1.6 && b.base < 1) { b.hidden = true; this.portico10 = b; }
+    // Keep the mapped Lobby 7 attic solid for climbing. Landmarks renders its
+    // street-facing limestone and inscription instead of the generic slab.
+    this.lobby7Attic = this.byRef.get('7')?.parts.find((b) => b.base === 18.7 && b.top === 22.7 && b.ring.length === 12);
+    if (this.lobby7Attic) this.lobby7Attic.hidden = true;
     // Baker House: the thin full-height strips on the north side are Aalto's cascading stair runs, modelled in landmarks
     this.bakerStairs = [];
     for (const b of this.buildings) {

@@ -133,7 +133,11 @@ kbd { font-family: var(--mono); font-size: 11px; line-height: 1; padding: 3px 5p
 .fps { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .crosshair { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: rgba(255,255,255,0.8); pointer-events: none; }
 .crosshair.harpoon-reticle { width: 16px; height: 16px; margin: -8px; box-sizing: border-box; border: 2px solid #80ebfa; background: transparent; box-shadow: 0 0 0 1px #15282d, inset 0 0 0 1px #15282d; }
+.harpoon-reticle[data-harpoon="ready"] { border-color: #a5f2f4; background: radial-gradient(circle, #c4f8f9 0 2px, transparent 2.5px); }
+.harpoon-reticle:is([data-harpoon="swing"], [data-harpoon="zip"]) { border-color: var(--signal); }
+.harpoon-reticle[data-harpoon="miss"] { border-style: dashed; }
 .harpoon-guide { position: absolute; top: calc(50% + 24px); left: 50%; transform: translateX(-50%); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); font-size: 12px; text-align: center; white-space: nowrap; pointer-events: none; }
+.harpoon-guide b { display: block; margin-bottom: 4px; color: #b9eef3; font-weight: 600; }
 
 /* ---------- world labels */
 #labels { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
@@ -311,7 +315,7 @@ input[type="text"] { width: 100%; }
   <div id="tips" class="tips" hidden><div class="tips-head"><span>Things to try</span><button id="tipsClose" aria-label="Hide this list">×</button></div><div id="tipsList"></div></div>
   <div class="minimap-wrap"><canvas id="minimap"></canvas></div>
   <div id="crosshair" class="crosshair" hidden></div>
-  <div id="harpoonGuide" class="harpoon-guide" hidden>Hold <kbd>R</kbd> or left mouse to fire · <kbd>Shift</kbd> to reel faster</div>
+  <div id="harpoonGuide" class="harpoon-guide" hidden><b id="harpoonStatus"></b>Hold <kbd>R</kbd> or left mouse to fire · <kbd>Shift</kbd> to reel faster</div>
   <div id="fps" class="fps" hidden></div>
 </div>
 <div id="labels"></div>

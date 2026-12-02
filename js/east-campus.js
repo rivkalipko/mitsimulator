@@ -24,14 +24,33 @@ function ribbon(a, b, width) {
   return section([a[0] + nx, a[1] + nz], [a[0] - nx, a[1] - nz], [b[0] + nx, b[1] + nz], [b[0] - nx, b[1] - nz]);
 }
 
-function surfaceTop(acc, ring, height, col, holes = []) {
+function surfaceTriangles(ring, holes, breaks) {
   const contour = (points) => Array.from({length:points.length/2},(_,i)=>new THREE.Vector2(points[i*2],points[i*2+1]));
-  const outside = contour(ring), voids = holes.map(contour), points = outside.concat(...voids);
-  const vertex = (v) => [v.x, height(v.x, v.y), v.y];
-  for (const [ai, bi, ci] of THREE.ShapeUtils.triangulateShape(outside, voids)) {
-    const a = points[ai], b = points[bi], c = points[ci];
-    const up = (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y) >= 0;
-    acc.tri(...vertex(a), ...vertex(up ? b : c), ...vertex(up ? c : b), col);
+  const outside = contour(ring), voids = holes.map(contour);
+  const faces = THREE.ShapeUtils.triangulateShape(outside, voids), points = outside.concat(...voids);
+  const triangles = [];
+  for (const [ai, bi, ci] of faces) {
+    let patches = [[ai, bi, ci].flatMap(i => [points[i].x, points[i].y])];
+    for (const gradeBreak of breaks) {
+      patches = patches.flatMap(patch => {
+        const levels = patch.filter((_, i) => i % 2 === 0).map((x, i) => gradeBreak(x, patch[i * 2 + 1]));
+        if (!levels.some(value => value < 0) || !levels.some(value => value > 0)) return [patch];
+        return [clip(patch, gradeBreak, 0, true), clip(patch, gradeBreak, 0, false)];
+      });
+    }
+    for (const patch of patches) for (let i = 2; i + 3 < patch.length; i += 2) {
+      const [ax, az] = patch, bx = patch[i], bz = patch[i + 1], cx = patch[i + 2], cz = patch[i + 3];
+      const normal = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      if (Math.abs(normal) < 1e-8) continue;
+      triangles.push(normal > 0 ? [ax, az, bx, bz, cx, cz] : [ax, az, cx, cz, bx, bz]);
+    }
+  }
+  return triangles;
+}
+
+function surfaceTop(acc, ring, height, col, holes = []) {
+  for (const [ax, az, bx, bz, cx, cz] of surfaceTriangles(ring, holes, [])) {
+    acc.tri(ax, height(ax, az), az, bx, height(bx, bz), bz, cx, height(cx, cz), cz, col);
   }
 }
 
@@ -90,11 +109,19 @@ function projection(ax, az, bx, bz) {
 }
 
 class Surface {
-  constructor(ring, height, kind, holes = []) {
+  constructor(ring, height, kind, holes = [], breaks = []) {
     this.ring = ring;
     this.holes = holes;
-    this.height = typeof height === 'number' ? () => height : height;
     this.kind = kind;
+    this.breaks = breaks;
+    const elevation = typeof height === 'number' ? () => height : height;
+    this.top = kind === 'deck' || kind === 'vehicle' ? [] : surfaceTriangles(ring, holes, breaks).map(([ax, az, bx, bz, cx, cz]) =>
+      [ax, elevation(ax, az), az, bx, elevation(bx, bz), bz, cx, elevation(cx, cz), cz]);
+    // If an authored grade changes slope inside its outline, use the drawn
+    // triangle for contact as well. Affine ramps can keep their fast sampler.
+    const needsSampling = typeof height !== 'number' && this.top.some(([ax, ay, az, bx, by, bz, cx, cy, cz]) =>
+      Math.abs((ay + by + cy) / 3 - elevation((ax + bx + cx) / 3, (az + bz + cz) / 3)) > .002);
+    this.height = needsSampling ? (x, z) => this.heightOnMesh(x, z) ?? elevation(x, z) : elevation;
     const xs = ring.filter((_, i) => i % 2 === 0), zs = ring.filter((_, i) => i % 2 === 1);
     this.bounds = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
     this.edges = [ring,...holes].flatMap((outline,hole) => {
@@ -106,6 +133,19 @@ class Surface {
       }
       return nodes;
     });
+  }
+
+  heightOnMesh(x, z) {
+    for (const [ax, ay, az, bx, by, bz, cx, cy, cz] of this.top) {
+      if (x < Math.min(ax, bx, cx) - .001 || x > Math.max(ax, bx, cx) + .001 ||
+          z < Math.min(az, bz, cz) - .001 || z > Math.max(az, bz, cz) + .001) continue;
+      const denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      const a = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator;
+      const b = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator;
+      const c = 1 - a - b;
+      if (Math.min(a, b, c) >= -1e-5) return a * ay + b * by + c * cy;
+    }
+    return null;
   }
 
   contains(x,z) { return pip(x,z,this.ring) && !this.holes.some((ring)=>pip(x,z,ring)); }
@@ -136,18 +176,29 @@ class Surface {
     return { nx, nz, top, b: null };
   }
 
-  draw(top, walls, surfaceColor, wallColor, gradeAt) {
-    surfaceTop(top, this.ring, this.height, surfaceColor, this.holes);
+  draw(top, walls, surfaceColor, wallColor) {
+    for (const triangle of this.top) top.tri(...triangle, surfaceColor);
     for (const e of this.edges) {
-      const x1 = e.x + e.dx, z1 = e.z + e.dz, a = this.height(e.x, e.z), b = this.height(x1, z1);
-      const tx = e.dx / e.length * 0.025, tz = e.dz / e.length * 0.025;
-      const nx = e.nx * 0.026, nz = e.nz * 0.026;
-      const lowA = Math.min(a, gradeAt(e.x + tx + nx, e.z + tz + nz));
-      const lowB = Math.min(b, gradeAt(x1 - tx + nx, z1 - tz + nz));
-      if (Math.max(a - lowA, b - lowB) < 0.018) continue;
-      const p = [[e.x, lowA, e.z], [x1, lowB, z1], [x1, b, z1], [e.x, a, e.z]];
-      if (e.nz * e.dx - e.nx * e.dz > 0) walls.quad(...p, wallColor);
-      else walls.quad(p[1], p[0], p[3], p[2], wallColor);
+      const stations = [0, 1];
+      for (const gradeBreak of this.breaks) {
+        const a = gradeBreak(e.x, e.z), b = gradeBreak(e.x + e.dx, e.z + e.dz);
+        if (a * b < 0) stations.push(a / (a - b));
+      }
+      stations.sort((a, b) => a - b);
+      // Raised paving and planting beds are solid to the foundation. A
+      // neighboring stair or terrace hides the buried portion of this wall.
+      const foundation = -.04;
+      for (let i = 1; i < stations.length; i++) {
+        const a = stations[i - 1], b = stations[i];
+        if (b - a < 1e-6) continue;
+        const xa = e.x + e.dx * a, za = e.z + e.dz * a;
+        const xb = e.x + e.dx * b, zb = e.z + e.dz * b;
+        const ya = this.height(xa, za), yb = this.height(xb, zb);
+        if (Math.max(ya, yb) < .018) continue;
+        const p = [[xa, foundation, za], [xb, foundation, zb], [xb, yb, zb], [xa, ya, za]];
+        if (e.nz * e.dx - e.nx * e.dz > 0) walls.quad(...p, wallColor);
+        else walls.quad(p[1], p[0], p[3], p[2], wallColor);
+      }
     }
   }
 }
@@ -330,11 +381,12 @@ export class EastCampus {
     }
 
     // The long west stair and its northern approach meet the top landing on Wadsworth.
-    const north = (x, z) => Math.max((x - 654) / 13, (z + 196) / 28);
-    const high = clip(plazaRing, north, 1, true);
-    this.add(high, plazaHeight, 'plaza');
-    const rest = clip(plazaRing, north, 1, false);
-    this.add(rest, (x, z) => lerp(0.06, plazaHeight, clamp(north(x, z), 0, 1)), 'plaza');
+    const eastRise = x => (x - 654) / 13, northRise = (_, z) => (z + 196) / 28;
+    const plazaGrade = (x, z) => lerp(.06, plazaHeight, clamp(Math.max(eastRise(x), northRise(x, z)), 0, 1));
+    this.add(plazaRing, plazaGrade, 'plaza', [], [
+      (x, z) => eastRise(x) - northRise(x, z), eastRise, northRise,
+      x => eastRise(x) - 1, (x, z) => northRise(x, z) - 1,
+    ]);
     this.steps(plazaStairs, [657.85, -155.95], [664.8, -159.08], 0.08, plazaHeight, 11);
     const northStart = [661.8, -174.2], northEnd = [663.6, -170];
     const northWalk = projection(...northStart, ...northEnd);
@@ -359,9 +411,9 @@ export class EastCampus {
     registerFairchildEntrance(this);
   }
 
-  add(ring, height, kind, holes) {
+  add(ring, height, kind, holes, breaks) {
     if (ring.length < 6 || Math.abs(ringArea(ring)) <= 0.02) return;
-    const surface = new Surface(ring, height, kind, holes);
+    const surface = new Surface(ring, height, kind, holes, breaks);
     this.surfaces.push(surface);
     const [x0, z0, x1, z1] = surface.bounds;
     for (let ix = Math.floor((x0-SURFACE_PAD)/SURFACE_CELL); ix <= Math.floor((x1+SURFACE_PAD)/SURFACE_CELL); ix++) {
@@ -473,7 +525,7 @@ export class EastCampus {
     for (const s of this.surfaces) if (s.kind !== 'deck') s.draw({ lot: asphalt, plaza: paving, garden: grass, mulch, granite, checker,
       cycleway: asphalt, cycleEdge: paving }[s.kind],
       s.kind === 'granite' ? stairWalls : walls,
-      surfaceColors[s.kind], s.kind === 'lot' ? asphaltWall : s.kind === 'granite' ? color('#99988e') : wall, ground);
+      surfaceColors[s.kind], s.kind === 'lot' ? asphaltWall : s.kind === 'granite' ? color('#99988e') : wall);
     const others = new Acc(true, world.groundTex.asphalt.size), otherPaint = new Acc();
     const islands = new Acc(true, world.groundTex.grass.size), parkingCurbs = new Acc();
     const stripe = color('#d4d2c6');

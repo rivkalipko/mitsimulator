@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 function part(parent, geometry, material, x, y, z) {
   const mesh = new THREE.Mesh(geometry, material);
@@ -43,9 +44,12 @@ export class HarpoonEffects {
     spool(launcher, glow, 0, -.172, -.173, .071, .222);
     spool(launcher, metal, 0, -.172, -.173, .039, .226);
 
-    // A tapered profile keeps the tether legible at distance without filling the view at the muzzle.
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(1, .20, 1, 5).rotateX(Math.PI / 2), glow);
+    // Reuse one tapered tube for the straight and slack shapes.
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(1, .12, 1, 6, 10).rotateX(Math.PI / 2), glow);
     cable.name = 'Harpoon cable';
+    cable.frustumCulled = false;
+    const cablePositions = cable.geometry.attributes.position;
+    cablePositions.setUsage(THREE.DynamicDrawUsage);
     this.root.add(cable);
 
     const head = new THREE.Group();
@@ -58,15 +62,37 @@ export class HarpoonEffects {
     Object.assign(this, { launcher, cable, head, ring });
     this.delta = new THREE.Vector3();
     this.aim = new THREE.Vector3();
+    this.headAim = new THREE.Vector3();
+    this.gravityAcrossCable = new THREE.Vector3();
+    this.localGravity = new THREE.Vector3();
+    this.inverseCableRotation = new THREE.Quaternion();
+    this.straightCable = cablePositions.array.slice();
+    this.cableBent = false;
   }
 
-  update(origin, direction, destination, attached, visible) {
+  bendCable(sag, radius) {
+    if (!sag && !this.cableBent) return;
+    const { position } = this.cable.geometry.attributes;
+    const local = this.localGravity.copy(this.gravityAcrossCable)
+      .applyQuaternion(this.inverseCableRotation.copy(this.cable.quaternion).invert());
+    const scale = sag / radius;
+    for (let i = 0; i < this.straightCable.length; i += 3) {
+      const t = this.straightCable[i + 2] + .5;
+      const bend = 4 * t * (1 - t) * scale;
+      position.array[i] = this.straightCable[i] + local.x * bend;
+      position.array[i + 1] = this.straightCable[i + 1] + local.y * bend;
+    }
+    position.needsUpdate = true;
+    this.cableBent = sag > 0;
+  }
+
+  update(origin, direction, destination, attached, visible, slack = 0) {
     this.root.visible = visible;
+    this.cable.visible = this.head.visible = visible && destination != null;
     if (!visible) return;
 
     this.launcher.position.copy(origin);
     this.launcher.quaternion.setFromUnitVectors(FORWARD, direction);
-    this.cable.visible = this.head.visible = destination != null;
     if (!destination) return;
 
     const delta = this.delta.subVectors(destination, origin);
@@ -77,13 +103,20 @@ export class HarpoonEffects {
     }
 
     const aim = this.aim.copy(delta).divideScalar(length);
-    const thickness = .014 + Math.min(length, 55) * .00027;
+    const thickness = .023 + Math.min(length, 160) * .00067;
     this.cable.position.copy(origin).addScaledVector(delta, .5);
     this.cable.quaternion.setFromUnitVectors(FORWARD, aim);
     this.cable.scale.set(thickness, thickness, length);
-    this.head.position.copy(destination).addScaledVector(aim, -.02);
-    this.head.quaternion.copy(this.cable.quaternion);
+
+    // Gravity bends across the chord. Keep the ends fixed and damp visual sag near vertical.
+    const sag = attached && slack > .025 ? Math.min(4, length * .22, Math.sqrt(.375 * length * slack)) : 0;
+    this.gravityAcrossCable.copy(DOWN).addScaledVector(aim, aim.y);
+    this.bendCable(sag, thickness);
+
+    const headAim = this.headAim.copy(aim).addScaledVector(this.gravityAcrossCable, -4 * sag / length).normalize();
+    this.head.position.copy(destination).addScaledVector(headAim, -.02);
+    this.head.quaternion.setFromUnitVectors(FORWARD, headAim);
     this.ring.visible = attached;
-    this.ring.scale.setScalar(1 + Math.min(length, 60) * .012);
+    this.ring.scale.setScalar(1 + Math.min(length, 160) * .017);
   }
 }

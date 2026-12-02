@@ -16,6 +16,27 @@ const serviceBuildings = [
 
 export function prepareCampusAuditGeometry(data) {
   const buildings = data.B;
+  const lobbyRoof = buildings.find((part) => part.ref === '7' && part.m === 22.7 && part.h === 24.5 &&
+    part.p[0] === -99.1 && part.p[1] === 42 && part.p[2] === -101.1 && part.p[3] === 42.9);
+  if (lobbyRoof) {
+    // The flat roof is behind the Mass Ave parapet. Its outline in the map
+    // repeats the forward projection of the carved attic underneath it.
+    const [x, z, ax, az, bx, bz] = lobbyRoof.p;
+    const length = Math.hypot(bx - ax, bz - az);
+    const nx = -(bz - az) / length, nz = (bx - ax) / length;
+    const ring = lobbyRoof.p.slice(8);
+    for (let i = 0; i < ring.length; i += 2) {
+      const depth = (ring[i] - x) * nx + (ring[i + 1] - z) * nz;
+      const shift = Math.max(0, depth + 4.2);
+      ring[i] -= shift * nx;
+      ring[i + 1] -= shift * nz;
+    }
+    lobbyRoof.p = ring;
+  }
+  // The first step of the Little Dome drum rests on the square stone podium.
+  const littleDomeDrum = buildings.find((part) => part.ref === '7' && part.m === 27.8 && part.h === 28.5 &&
+    part.p[0] === -72.6 && part.p[1] === 39);
+  if (littleDomeDrum) littleDomeDrum.m = 27;
   for (const [index, ref, x, z, old, height] of SURVEYED_ROOF_LEVELS) {
     const b = buildings[index];
     if (!b || b.h !== old || b.ref !== ref || b.p[0] !== x || b.p[1] !== z) continue;

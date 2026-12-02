@@ -37,7 +37,7 @@ import { CAMPUS_RIVER_DETAILS_REFS, buildCampusRiverDetails, prepareCampusRiverD
 import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.js';
 import { buildComptonCourt, comptonCourtCuts, prepareComptonCourt, registerComptonCourtPaving } from './compton-court.js';
 import { buildCampusBenches } from './campus-benches.js';
-import { Harpoon } from './harpoon.js';
+import { Harpoon, HARPOON_RANGE } from './harpoon.js';
 const sfx = new Sound();
 
 const $ = (id) => document.getElementById(id);
@@ -321,18 +321,34 @@ const keys = new Set(), pressed = new Set();
 const touch = { active: false, x: 0, y: 0, run: false, jump: false, jumpPressed: false, stickId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
 const overlayOpen = () => !$('panel').hidden || !$('mapView').hidden;
 let harpoonTrigger = null;
+let harpoonQueued = false;
+let lastHarpoonFeedback;
+const harpoonLabels = {
+  search: `Aim at a surface within ${HARPOON_RANGE} m`, ready: 'Anchor in range', flying: 'Line out',
+  swing: 'Swinging', zip: 'Zipping', miss: 'No clear anchor',
+};
+
+function updateHarpoonFeedback() {
+  const feedback = harpoon.equipped ? harpoon.feedback : '';
+  if (feedback === lastHarpoonFeedback) return;
+  lastHarpoonFeedback = feedback;
+  $('crosshair').dataset.harpoon = feedback;
+  $('harpoonStatus').textContent = harpoonLabels[feedback] ?? '';
+}
 
 function updateHarpoonControls() {
   $('crosshair').hidden = !cam.fp && !harpoon.equipped;
   $('crosshair').classList.toggle('harpoon-reticle', harpoon.equipped);
   $('harpoonGuide').hidden = !harpoon.equipped || touch.active;
   $('tHarpoon').setAttribute('aria-pressed', String(harpoonTrigger !== null));
+  updateHarpoonFeedback();
 }
 
 function stowHarpoon() {
   harpoon.cancel();
   harpoon.equipped = false;
   harpoonTrigger = null;
+  harpoonQueued = false;
   updateHarpoonControls();
 }
 
@@ -348,7 +364,9 @@ function canUseHarpoon() {
 function beginHarpoon(trigger) {
   if (harpoonTrigger !== null || !canUseHarpoon()) return;
   harpoonTrigger = trigger;
-  if (harpoon.fire(world, player, camera)) sfx.tick();
+  harpoon.equipped = true;
+  harpoonQueued = true;
+  cam.lastLook = time;
   updateHarpoonControls();
 }
 
@@ -356,6 +374,7 @@ function endHarpoon(trigger) {
   if (harpoonTrigger !== trigger) return;
   harpoonTrigger = null;
   harpoon.release();
+  cam.lastLook = time;
   updateHarpoonControls();
 }
 
@@ -415,7 +434,12 @@ function readInput() {
 
 // mouse / touch look
 let drag = null;
-const lookBy = (dx, dy) => { cam.yaw -= dx * 0.0042 * settings.sens; cam.pitch = clamp(cam.pitch + dy * 0.0036 * settings.sens, -0.45, 1.35); cam.lastLook = time; };
+const lookBy = (dx, dy) => {
+  cam.yaw -= dx * .0042 * settings.sens;
+  const minPitch = harpoon.equipped ? -1.25 : Math.min(-.45, cam.pitch);
+  cam.pitch = clamp(cam.pitch + dy * .0036 * settings.sens, minPitch, 1.35);
+  cam.lastLook = time;
+};
 canvas.addEventListener('pointerdown', (e) => {
   if (state !== 'play') return;
   canvas.focus();
@@ -528,9 +552,12 @@ function updatePlayer(dt) {
   const mag = Math.hypot(wx, wz); const m = Math.min(1, mag);
   if (mag > 1e-3) { wx /= mag; wz /= mag; }
   const fun = settings.fun;
+  const gravity = fun.moon ? 6.5 : 24;
   const wasSwimming = player.swimming;
   const b = world.bounds;
-  const pull = harpoon.equipped ? harpoon.step(dt, player, inp, wx * m, wz * m) : null;
+  const pull = harpoon.equipped ? harpoon.step(dt, player, inp, wx * m, wz * m, gravity) : null;
+  const startX = player.x, startY = player.y, startZ = player.z;
+  let pullObstructed = false;
 
   if (player.riding) {
     const previous = { x: player.x, z: player.z, heading: player.heading };
@@ -568,10 +595,12 @@ function updatePlayer(dt) {
       if (player.climbing && player.wall) { pos.x -= player.wall.nx * 0.6 * step; pos.z -= player.wall.nz * 0.6 * step; }
       const contact = collidePlayer(pos, 0.34);
       hit = contact.wall || hit;
-      if (contact.vehicle) {
-        const { nx, nz } = contact.vehicle;
+      for (const wall of [contact.vehicle, pull && contact.wall]) {
+        if (!wall) continue;
+        const { nx, nz } = wall;
         const into = Math.min(0, player.vx * nx + player.vz * nz);
         player.vx -= nx * into; player.vz -= nz * into;
+        if (pull && into < -.08) pullObstructed = true;
       }
       player.x = inside ? pos.x : clamp(pos.x, b.x0 + 3, b.x1 - 3);
       player.z = inside ? pos.z : clamp(pos.z, b.z0 + 3, b.z1 - 3);
@@ -592,14 +621,13 @@ function updatePlayer(dt) {
   }
 
   // vertical motion
-  const g = fun.moon ? 6.5 : 24;
   player.gliding = false;
   if (!player.climbing && pull !== 'zip') {
-    player.vy -= g * dt;
+    player.vy -= gravity * dt;
     if (fun.glider && inp.jumpHeld && player.vy < -2 && !player.onGround && !player.swimming && player.airT > 0.25 && !player.riding) { player.vy = Math.max(player.vy, -2.2); player.gliding = true; }
   }
   if (inp.jumpPressed && pull) {
-    harpoon.cancel(true);
+    harpoon.finish(true);
     player.vy = Math.max(player.vy, 5.8);
     player.onGround = false;
   } else if (inp.jumpPressed && !player.climbing && !player.swimming) {
@@ -610,13 +638,14 @@ function updatePlayer(dt) {
   if (pull && rise > 0 && !world.solidAt(player.x, player.y + 1.72, player.z) &&
       [0.5, 1].some(f => world.solidAt(player.x, player.y + 1.72 + rise * f, player.z))) {
     player.vy = 0;
-    harpoon.cancel();
+    pullObstructed = true;
   } else player.y += rise;
   const gy = env().groundAt(player.x, player.z, player.y);
   if (player.y <= gy) {
     if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);
     player.y = gy; if (player.vy < 0) player.vy = 0; player.onGround = true; player.jumps = 0; player.airT = 0;
   } else { player.onGround = player.y - gy < 0.06 && player.vy <= 0; if (player.onGround) player.y = gy; player.airT += dt; }
+  if (pull) harpoon.checkMotion(dt, world, player, Math.hypot(player.x - startX, player.y - startY, player.z - startZ), pullObstructed);
   // A jump can pass above a car, then land inside it between horizontal sweeps.
   if (!inside) {
     const radius = player.riding ? 0.45 : 0.34, heading = player.riding ? player.heading : undefined;
@@ -1641,8 +1670,20 @@ function loop(t) {
   } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
   animateMarkers(time);
+  if (harpoon.shot) cam.lastLook = time;
   updateCamera(dt);
-  harpoon.draw(player, camera, cam.fp, state === 'play' && harpoon.equipped);
+  const harpoonVisible = state === 'play' && harpoon.equipped;
+  if (harpoonVisible) {
+    if (harpoonQueued) {
+      harpoonQueued = false;
+      harpoon.fire(world, player, camera, cam.fp);
+      if (harpoonTrigger === null) harpoon.release();
+      sfx.tick();
+    }
+    harpoon.updateAim(dt, world, player, camera);
+    updateHarpoonFeedback();
+  }
+  harpoon.draw(player, camera, cam.fp, harpoonVisible);
   if (state === 'play' || state === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
