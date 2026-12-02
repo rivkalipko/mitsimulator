@@ -3,6 +3,31 @@ import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, ringArea } from 
 
 const C = (hex) => new THREE.Color(hex);
 const mix = THREE.MathUtils.lerp;
+const garageStair = new THREE.Vector2(-330.709,169.830);
+const stairAxis = new THREE.Vector2(-5.092,2.293).normalize();
+const stairAcross = new THREE.Vector2(stairAxis.y,-stairAxis.x);
+const stairLength = 5.58, stairWidth = 2.95, turnAt = 4.15, flightLength = 3.96;
+const stairCount = 12, stairRise = .159, stairTop = .04, stairMid = stairTop-stairCount*stairRise;
+const stairBottom = stairMid-stairCount*stairRise;
+const stairPoint = (s,v,y) => [garageStair.x+stairAxis.x*s+stairAcross.x*v,y,
+  garageStair.y+stairAxis.y*s+stairAcross.y*v];
+const stairXZ = (s,v) => { const [x,,z]=stairPoint(s,v,0); return [x,z]; };
+const stairRect = (a,b,c,d) => [...stairXZ(a,c),...stairXZ(b,c),...stairXZ(b,d),...stairXZ(a,d)];
+const stairApron=stairRect(-1.96,.06,-1.35,1.48), apronLevel=.061;
+
+// The north-west stair outside W18 uses two parallel flights and a shared landing.
+// The outer wall and first-flight centreline follow OSM ways 1323051575 and 1566662535.
+export const lindeGarageCuts = [{ring:stairRect(.06,stairLength-.10,.12,stairWidth-.12),height(x,z) {
+  const dx=x-garageStair.x,dz=z-garageStair.y;
+  const s=dx*stairAxis.x+dz*stairAxis.y,v=dx*stairAcross.x+dz*stairAcross.y;
+  if (s>=turnAt) return stairMid;
+  const first=v<stairWidth/2;
+  if (first && s<.12) return stairTop;
+  const distance=first?s-.12:turnAt-s;
+  const step=THREE.MathUtils.clamp(Math.floor(distance/flightLength*stairCount),0,stairCount-1);
+  return (first?stairTop:stairMid)-(step+1)*stairRise;
+}}];
+
 const JOINT = [[-302.50, 201.70], [-295.00, 200.50], [-299.10, 207.70]];
 // Roof edges read from the 2025 orthophoto. Profiles follow the three different entrance heights in the exterior photographs.
 const VAULTS = [
@@ -23,6 +48,12 @@ const grounds = [
 
 export function prepareLindeMusic(data) {
   data.G.push(...grounds);
+  // This outline was imported as an anonymous building at the default 12 m height.
+  data.B = data.B.filter(b=>b.ref||b.h!==12||b.p.length!==8||b.p[0]!==-335.8||b.p[1]!==170.9);
+}
+
+export function registerLindeGaragePaving(site) {
+  site.add(stairApron,apronLevel,'deck');
 }
 
 function vaultedPoint(vault, span, depth) {
@@ -64,6 +95,46 @@ function strut(acc, a, b, width, col) {
   const ring = (p) => [[-1,-1], [1,-1], [1,1], [-1,1]].map(([s, t]) => [p[0] + width*(s*u.x+t*v.x)/2, p[1] + width*(s*u.y+t*v.y)/2, p[2] + width*(s*u.z+t*v.z)/2]);
   const a4=ring(a), b4=ring(b);
   for (let i = 0; i < 4; i++) acc.quad(a4[i], a4[(i + 1) % 4], b4[(i + 1) % 4], b4[i], col);
+}
+
+function buildGarageStair(world, stone, frames) {
+  const concrete=C('#a19b8c'), cap=C('#c4c0b3'), trim=C('#555854');
+  addFlatPoly(stone,stairApron,null,apronLevel,cap);
+  const slab=(s0,s1,v0,v1,base,top,color)=>{
+    const ring=stairRect(s0,s1,v0,v1);
+    addWalls(stone,ring,base,top,color,1);
+    addFlatPoly(stone,ring,null,top,color);
+  };
+  const ends=[.12,turnAt];
+  for (const [flight,v0,v1] of [[0,.12,1.43],[1,1.54,2.83]]) {
+    const start=ends[flight], sign=flight?-1:1, datum=flight?stairMid:stairTop;
+    for(let i=0;i<stairCount;i++) {
+      const a=start+sign*i*flightLength/stairCount, b=start+sign*(i+1)*flightLength/stairCount;
+      const y=datum-(i+1)*stairRise;
+      slab(Math.min(a,b),Math.max(a,b),v0,v1,y-stairRise,y,i%3===0?cap:concrete);
+    }
+  }
+  slab(.06,.12,.12,1.43,-.30,stairTop,concrete);
+  slab(.12+flightLength,turnAt,.12,1.54,stairMid-.24,stairMid,concrete);
+  slab(turnAt,stairLength-.10,.12,2.83,stairMid-.24,stairMid,concrete);
+  slab(.06,turnAt-flightLength,1.54,2.83,stairBottom-.24,stairBottom,concrete);
+  for (const [s0,s1,v0,v1,top] of [[0,stairLength,0,.15,.25],[0,stairLength,2.80,2.95,.25],
+    [stairLength-.13,stairLength,0,2.95,.25],[0,.13,1.43,2.83,.25],[.08,turnAt-.24,1.43,1.54,.14]]) {
+    slab(s0,s1,v0,v1,stairBottom-.29,top,concrete);
+    slab(s0,s1,v0,v1,top,top+.071,cap);
+    const v=(v0+v1)/2, s=(s0+s1)/2;
+    const [a,b]=s1-s0>v1-v0?[[s0,v],[s1,v]]:[[s,v0],[s,v1]];
+    for (const y of [.71,1.03]) strut(frames,stairPoint(...a,y),stairPoint(...b,y),.042,trim);
+    const posts=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1.42);
+    for (let i=0;i<=posts;i++) {
+      const [u,v]=[mix(a[0],b[0],i/posts),mix(a[1],b[1],i/posts)];
+      strut(frames,stairPoint(u,v,top+.06),stairPoint(u,v,1.03),.042,trim);
+    }
+    world.addRail(...stairXZ(...a),...stairXZ(...b),stairBottom-.23,1.04,Math.min(s1-s0,v1-v0));
+  }
+  const front=(v,y)=>stairPoint(.143,v,y);
+  frames.quad(front(2.74,stairBottom+.04),front(1.67,stairBottom+.04),
+    front(1.67,stairBottom+2.13),front(2.74,stairBottom+2.13),trim);
 }
 
 function volumeFaces(ring) {
@@ -165,6 +236,7 @@ export function buildLindeMusic(world) {
     }
   }
   addFlatPoly(paved, connector.ring, null, 0.078, C('#d5cdbb'));
+  buildGarageStair(world,paved,frames);
   const [a,b,c] = JOINT.map(([x,z])=>[x,8.25,z]);
   roofQuad(roof,a,b,c,c,edge,vaultFacets);
   (world.extraGround ??= []).push((x,z) => x > -324 && x < -277 && z > 178 && z < 224 ? lerpedTopSurface(x,z,vaultFacets) : null);

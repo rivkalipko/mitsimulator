@@ -51,6 +51,12 @@ export function prepareEastBuildingAudit(data) {
   prepareMemorialApartments(data);
   prepareKendallOpenSpace(data);
   prepareKendallTransit(data);
+  const pergola = data.B.find(({p,k,m,h}) => k==='roof' && m===2.5 && h===2.5 &&
+    p.length===8 && p[0]===435.8 && p[1]===-20.1);
+  if (pergola) {
+    pergola.duplicate = true;
+    data.seniorHousePergola = pergola;
+  }
   const e14 = data.B.find((b) => b.ref === 'E14' && !b.part);
   if (e14) {
     e14.h = 22.875;
@@ -75,6 +81,16 @@ export function prepareEastBuildingAudit(data) {
     if (piece.ref === 'E1' && piece.m) piece.h = 15.75;
     if (piece.ref === 'E2' && piece.h === 15) piece.h = 14.5;
     if (piece.ref === 'E2' && piece.h > 20) piece.h = 20.5;
+    if (piece.part && piece.h===14 && piece.m===13.5 && piece.p[0]===355.1 && piece.p[1]===-158.2) {
+      Object.assign(piece,{ref:'E15',eastAudit:'gateway roof'});
+    }
+    if (piece.part && piece.h===14 && !piece.m && piece.p[0]===347.2 && piece.p[1]===-171.2) {
+      Object.assign(piece,{ref:'E15',eastAudit:'gateway pier',h:13.52});
+    }
+    if (piece.k==='roof' && piece.p[0]===784.8 && piece.p[1]===-199.1) {
+      piece.duplicate = true;
+      data.sloanGardenVestibule = piece;
+    }
     if (piece.ref === 'E18' && piece.m === 22) piece.h = 27.5;
     if (piece.ref === 'E19' && piece.h === 29.2) piece.h = 29.75;
     // The western span already extends all the way to the roof in its own footprint.
@@ -654,6 +670,46 @@ function grayHouse(world,group) {
   finish(world,group,b);
 }
 
+function seniorHousePergola(world,group) {
+  const surveyed=world.data.seniorHousePergola;
+  if (!surveyed) return;
+  // OSM 212292107 and MIT Admissions' courtyard photo show an open trellis on masonry piers.
+  const [x,z,bx,bz,,,dx,dz]=surveyed.p;
+  const length=Math.hypot(dx-x,dz-z), width=Math.hypot(bx-x,bz-z);
+  const tx=(dx-x)/length,tz=(dz-z)/length,nx=-tz,nz=tx;
+  const point=(u,v)=>[x+tx*u+nx*v,z+tz*u+nz*v];
+  const grade=world.gradeAt(...point(length/2,width/2));
+  const top=grade+surveyed.h, beamBottom=top-.28;
+  const yaw=Math.atan2(-tz,tx), geometry=new Acc();
+  const pier=color('#b9af98'), plinth=color('#c3b9a3');
+  const beam=color('#38585e'), rafter=color('#4a6970');
+  const timber=(u,v,y,w,h,d,shade)=>{
+    const [px,pz]=point(u,v);
+    addBox(geometry,px,y,pz,w,h,d,yaw,shade);
+  };
+  for(const u of [.43,length-.43]) for(const v of [.33,width-.33]) {
+    const ground=world.gradeAt(...point(u,v));
+    timber(u,v,(ground+beamBottom)/2,.41,beamBottom-ground,.41,pier);
+    timber(u,v,ground+.086,.53,.17,.53,plinth);
+    timber(u,v,beamBottom-.062,.49,.12,.49,plinth);
+    world.addRail(...point(u-.02,v),...point(u+.02,v),ground,beamBottom,.46);
+  }
+  for(const v of [.33,width-.33]) {
+    timber(length/2,v,top-.18,length-.26,.20,.20,beam);
+    world.addRail(...point(.13,v),...point(length-.13,v),beamBottom,top-.08,.20);
+  }
+  const rafters=Math.ceil(length/.56);
+  for(let i=0;i<rafters;i++) {
+    const u=(i+.5)*length/rafters;
+    timber(u,width/2,top-.04,.095,.08,width,rafter);
+    world.addRail(...point(u,.061),...point(u,width-.061),top-.08,top,.095);
+  }
+  const mesh=new THREE.Mesh(geometry.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86}));
+  mesh.name='70 Amherst courtyard pergola';
+  mesh.castShadow=mesh.receiveShadow=true;
+  group.add(mesh);
+}
+
 function seniorHouse(world,group) {
   const parts=world.byRef.get('E2')?.parts || [];
   if(!parts.length)return;
@@ -714,6 +770,7 @@ function seniorHouse(world,group) {
       addBox(b.trim,x,7.11,z,0.69,0.29,0.60,Math.atan2(-f.tz,f.tx),lighterStone);
     }
   }
+  seniorHousePergola(world,group);
   finish(world,group,b);
 }
 
@@ -725,7 +782,8 @@ export function buildEastBuildingAudit(world) {
   for(const [name,build] of [['E14 Media Lab',buildMedia],['E37–E38 Kendall Gateway',buildSite4],
     ['E28 MIT Museum at the Gambrill Center',buildKendallMuseum],['Kendall/MIT South Headhouse',buildKendallTransit],
     ['E17–E19 Ames and Main Street',buildFactories],['E1 Gray House',grayHouse],['E2 70 Amherst',seniorHouse],
-    ['E15 Wiesner Building',wiesner],['E23–E25 Whitaker and MIT Health',whitaker],['E40 Muckley Building',muckley],['One Broadway and Northeast offices',eastOffices],
+    ['E15 Wiesner Building',wiesner],['E23–E25 Whitaker and MIT Health',whitaker],['E40 Muckley Building',muckley],
+    ['E62 North Garden entrance',sloanGardenEntry],['One Broadway and Northeast offices',eastOffices],
     ['100 Memorial Drive Apartments',buildMemorialApartments]]){
     const group=new THREE.Group();
     group.name=name;
@@ -734,6 +792,54 @@ export function buildEastBuildingAudit(world) {
     if(name==='E14 Media Lab')mediaGlow=lighting;
   }
   return { update(night) { if(mediaGlow)mediaGlow.emissiveIntensity=0.03+night*0.21; } };
+}
+
+function sloanGardenEntry(world,group) {
+  const roof=world.data.sloanGardenVestibule;
+  if (!roof) return;
+  // The North Garden's glazed entry fills the level below the projecting metal roof.
+  const top=6.05, soffit=5.77, floor=2.13;
+  const ring=roof.p, b=newBuffers(world);
+  const limestone=color('#bcb6a8'), fascia=color('#a7ada9');
+  const mullion=color('#485c5c'), glass=color('#81a3a4'), interior=color('#a8a392');
+  addFlatPoly(b.trim,ring,null,top,fascia);
+  addFlatPoly(b.trim,ring,null,soffit,fascia.clone().multiplyScalar(.79),false);
+  addWalls(b.trim,ring,soffit,top,fascia,1);
+  (world.extraGround??=[]).push((x,z)=>pip(x,z,ring)?top:null);
+  for(let i=0;i<ring.length;i+=2){
+    const j=(i+2)%ring.length;
+    world.addRail(ring[i],ring[i+1],ring[j],ring[j+1],soffit,top,.08);
+  }
+  const walls=[790.48,-210.11,789.39,-210.01,786.05,-206.27,771.48,-202.00,773.11,-195.81];
+  addFlatPoly(b.wall,[...walls,784.62,-198.97,783.6,-203.4,784.5,-204.6,788.9,-203.5],
+    null,floor,interior);
+  for(let i=0;i<walls.length-2;i+=2){
+    const [x,z,px,pz]=walls.slice(i,i+4), L=Math.hypot(px-x,pz-z);
+    const tx=(px-x)/L,tz=(pz-z)/L;
+    const f={x,z,tx,tz,nx:-tz,nz:tx,offset:0};
+    const bottom=Math.min(floor,world.gradeAt(x,z),world.gradeAt(px,pz))-.03;
+    plane(b.wall,f,0,L,bottom,floor+.07,limestone);
+    world.addRail(x,z,px,pz,bottom,soffit,.095);
+    const bays=Math.max(1,Math.round(L/1.23)), step=L/bays;
+    for(let k=0;k<bays;k++){
+      const a=k*step, c=glass.clone().multiplyScalar(.88+.14*hash1(i*2.17+k*3.41));
+      for(const [lo,hi] of [[floor+.094,4.49],[4.55,soffit-.035]]) {
+        plane(b.glass,f,a+.029,a+step-.028,lo,hi,c);
+      }
+      block(b.metal,f,a,(floor+soffit)/2,.052,soffit-floor,.072,0,mullion);
+      if(i===4&&k===Math.floor(bays/2)){
+        block(b.metal,f,a+step/2,3.31,.045,2.37,.082,0,mullion);
+        for(const side of [-1,1]) block(b.metal,f,a+step/2+side*.085,3.18,.028,.27,.052,.055,fascia);
+      }
+    }
+    block(b.metal,f,L,(floor+soffit)/2,.052,soffit-floor,.072,0,mullion);
+    for(const y of [floor+.075,4.52,soffit-.018]) block(b.metal,f,L/2,y,L,.055,.082,0,mullion);
+  }
+  layer(group,b.trim,'North Garden entrance roof and soffit',{roughness:.68});
+  layer(group,b.wall,'Raised entrance threshold and lobby floor',{roughness:.88});
+  layer(group,b.metal,'North Garden curtain wall frames',{roughness:.57,metalness:.30});
+  layer(group,b.glass,'North Garden vestibule glazing',
+    {roughness:.33,metalness:.20,transparent:true,opacity:.52,depthWrite:false,side:THREE.DoubleSide},false);
 }
 
 function panelJoints(b,f,spacing,course,tone,width=0.012) {
@@ -764,7 +870,11 @@ function wiesnerPanels() {
 }
 
 function wiesner(world,group) {
-  const parts=world.byRef.get('E15')?.parts || [];
+  const complete=world.byRef.get('E15')?.parts || [];
+  const kind=p=>world.data.B[p.i].eastAudit;
+  const gatewayRoof=complete.find(p=>kind(p)==='gateway roof');
+  const gatewayPier=complete.find(p=>kind(p)==='gateway pier');
+  const parts=complete.filter(p=>p!==gatewayRoof&&p!==gatewayPier);
   if(!parts.length)return;
   const b=newBuffers(world), panels=new Acc(true);
   const pale=color('#d8d9d5'), slate=color('#293a44');
@@ -800,17 +910,20 @@ function wiesner(world,group) {
   addFlatPoly(b.ground,frontCap,null,0.91,stone);
   (world.extraGround??=[]).push((x,z)=>pip(x,z,frontCap)?0.91:null);
 
-  // Pei's projecting concrete gateway spans the stepped Ames entrance court.
-  const gateA=[346.27,-172.48],gateB=[353.96,-155.18];
-  const len=Math.hypot(gateB[0]-gateA[0],gateB[1]-gateA[1]);
-  const rotate=Math.atan2(gateA[1]-gateB[1],gateB[0]-gateA[0]), y=12.36;
-  const u=[(gateB[0]-gateA[0])/len,(gateB[1]-gateA[1])/len];
-  const midpoint=[(gateA[0]+gateB[0])/2,(gateA[1]+gateB[1])/2];
-  addBox(b.trim,midpoint[0],y,midpoint[1],len+2.25,0.76,1.34,rotate,stone);
-  for(const d of [2.12,len-0.91]){
-    const x=gateA[0]+d*u[0],z=gateA[1]+d*u[1];
-    addBox(b.trim,x,y/2,z,0.84,y,1.07,rotate,stone);
-    world.addRail(x-u[0]*0.42,z-u[1]*0.42,x+u[0]*0.42,z+u[1]*0.42,0,y,1.07);
+  // Pei's courtyard gateway has one curved lintel on a round pier and a rectangular entrance pier.
+  if (gatewayRoof && gatewayPier) {
+    const concrete=color('#b4a68a'), joint=color('#a5967c');
+    addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.top,concrete);
+    addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.base,joint,false);
+    addWalls(b.trim,gatewayRoof.ring,gatewayRoof.base,gatewayRoof.top,concrete,1);
+    addWalls(b.trim,gatewayPier.ring,gatewayPier.base,gatewayRoof.top,concrete,1);
+    for(const y of [2.75,5.42,8.06,10.72]) {
+      addWalls(b.trim,offsetRing(gatewayPier.ring,.006),y,y+.052,joint,1);
+    }
+    const x=354.95,z=-155.33,angle=Math.atan2(-.914,.406);
+    const base=world.gradeAt(x,z);
+    addBox(b.trim,x,(base+gatewayRoof.base)/2,z,1.50,gatewayRoof.base-base,1.24,angle,concrete);
+    world.addRail(x-.406*.38,z-.914*.38,x+.406*.38,z+.914*.38,base,gatewayRoof.base,1.24);
   }
   layer(group,panels,'Rounded white aluminum curtain wall panels',{},true,wiesnerPanels());
   finish(world,group,b);

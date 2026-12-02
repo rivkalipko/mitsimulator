@@ -133,6 +133,12 @@ const SEASON_LEAVES = {
 };
 const crownColorIndex = (id, length) => Math.floor(hash1(id * 3.3) * length);
 
+function plantGradeAt(world, x, z, fallback, cut = world.terrainCutAt(x, z)) {
+  if (cut) return cut.planting?.(x, z) ?? null;
+  if (world.site?.hasPaving(x, z)) return null;
+  return world.surfaceGradeAt(x, z) || fallback;
+}
+
 function placeMappedTrees(world) {
   const original = world.data.T;
   const positions = original.slice(), lanes = fixtureLanes(world);
@@ -152,7 +158,12 @@ function placeMappedTrees(world) {
     }
     return true;
   };
-  const clear = (x, z) => world.isLand(x, z) && !lanes.near(x, z, 0.27) && !world.solidAt(x, world.gradeAt(x, z) + 0.75, z);
+  const clear = (x, z) => {
+    if (!world.isLand(x, z) || lanes.near(x, z, 0.27)) return false;
+    const cut = world.terrainCutAt(x, z);
+    const grade = cut ? cut.planting?.(x, z) : world.surfaceGradeAt(x, z);
+    return grade != null && !world.solidAt(x, grade + 0.75, z);
+  };
   for (let i = 0; i < original.length; i += 2) {
     const x = original[i], z = original[i + 1];
     if (clear(x, z)) claim(x, z);
@@ -352,12 +363,12 @@ class GroundCover {
         const fade = Math.min(1, (radius - Math.hypot(px - x, pz - z)) / 7);
         if (fade <= 0) continue;
         const surface = this.world.typeAt(px, pz);
-        if ((surface !== 0 && surface !== 3) || this.world.site?.hasPaving(px, pz)) continue;
-        const grade = this.world.gradeAt(px, pz);
-        if (this.world.solidAt(px, grade + 0.11, pz) || (surface === 0 && this.world.streetAt(px, pz))) continue;
+        if (surface !== 0 && surface !== 3) continue;
+        const grade = plantGradeAt(this.world, px, pz, surface === 3 ? 0.02 : 0.064);
+        if (grade === null || this.world.solidAt(px, grade + 0.11, pz) || (surface === 0 && this.world.streetAt(px, pz))) continue;
         const size = this.profile.size * (0.57 + hash1(seed + 3.3) * 0.9) * fade;
         rotation.setFromEuler(tilt.set((hash1(seed + 4.3) - 0.5) * 0.2, angle * 1.73, (hash1(seed + 5.3) - 0.5) * 0.15));
-        matrix.compose(position.set(px, grade + (surface === 3 ? 0.033 : 0.072), pz), rotation, scale.set(size * (0.75 + hash1(seed + 6.3) * 0.45), size, size));
+        matrix.compose(position.set(px, grade + 0.008, pz), rotation, scale.set(size * (0.75 + hash1(seed + 6.3) * 0.45), size, size));
         this.mesh.setMatrixAt(count, matrix);
         color.copy(this.colors[Math.floor(hash1(seed + 7.3) * this.colors.length)]).multiplyScalar(0.88 + hash1(seed + 8.3) * 0.24);
         this.mesh.setColorAt(count, color);
@@ -375,6 +386,8 @@ export class GrassField {
   constructor(scene, world, season, count = 16000) {
     this.world = world; this.count = count;
     const blades = 14; const pos = [], nor = [], col = [];
+    const windAmount = .6, worstWind = windAmount * .9 * 1.15 * Math.hypot(1, .6);
+    this.bladeReach = 0; this.bladeHeight = 0;
     let s = 7; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     for (let b = 0; b < blades; b++) {
       const a = R() * Math.PI * 2, r = R() * 0.26, x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -382,7 +395,11 @@ export class GrassField {
       const dx = Math.cos(rot) * w, dz = Math.sin(rot) * w;
       const tipx = x + Math.cos(a) * lean, tipz = z + Math.sin(a) * lean;
       const v = [[x - dx, 0, z - dz, 0], [x + dx, 0, z + dz, 0], [tipx, h, tipz, 1]];
-      for (const [px, py, pz, t] of v) { pos.push(px, py, pz); nor.push(0, 1, 0); const k = 0.84 + t * 0.3; col.push(k, k, k); }
+      for (const [px, py, pz, t] of v) {
+        this.bladeReach = Math.max(this.bladeReach, Math.hypot(px, pz) + worstWind * py * py);
+        this.bladeHeight = Math.max(this.bladeHeight, py);
+        pos.push(px, py, pz); nor.push(0, 1, 0); const k = 0.84 + t * 0.3; col.push(k, k, k);
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -390,8 +407,9 @@ export class GrassField {
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     const base = { winter: '#8c9470', spring: '#6c9a45', summer: '#66943e', fall: '#7d8e46' }[season];
     const mat = new THREE.MeshStandardMaterial({ color: base, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
-    windify(mat, 0.6, 'grass');
+    windify(mat, windAmount, 'grass');
     this.mesh = new THREE.InstancedMesh(g, mat, count);
+    this.mesh.name = 'Grass tufts';
     this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.count = 0; this.mesh.layers.set(1);
     this.colors = [new THREE.Color(base).multiplyScalar(0.9), new THREE.Color(base).multiplyScalar(1.1), new THREE.Color(base).lerp(new THREE.Color('#b0a060'), 0.25)];
     scene.add(this.mesh);
@@ -400,19 +418,37 @@ export class GrassField {
   update(px, pz) {
     if (Math.hypot(px - this.last.x, pz - this.last.z) < 3) return;
     this.last = { x: px, z: pz };
-    const R = 24, step = 0.42; const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const R = 24, step = 0.42;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tilt = new THREE.Quaternion();
+    const s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), normal = new THREE.Vector3();
     let n = 0;
     const gx0 = Math.floor((px - R) / step), gx1 = Math.ceil((px + R) / step), gz0 = Math.floor((pz - R) / step), gz1 = Math.ceil((pz + R) / step);
     for (let ix = gx0; ix <= gx1 && n < this.count; ix++) for (let iz = gz0; iz <= gz1 && n < this.count; iz++) {
       const h = hash1(ix * 12.9898 + iz * 78.233);
       const x = (ix + h) * step, z = (iz + hash1(ix * 3.1 + iz * 7.7)) * step;
-      const d = Math.hypot(x - px, z - pz); if (d > R) continue;
-      if (this.world.typeAt(x, z) !== 3 || this.world.site?.hasPaving(x, z)) continue;
+      const d = Math.hypot(x - px, z - pz); if (d >= R) continue;
+      if (this.world.typeAt(x, z) !== 3) continue;
+      const cut = this.world.terrainCutAt(x, z);
+      const grade = plantGradeAt(this.world, x, z, 0.02, cut);
+      if (grade === null) continue;
       const fade = Math.min(1, (R - d) / 7);
       const sc = (0.75 + h * 0.6) * fade;
+      const height = sc * (0.8 + hash1(ix + iz * 1.7) * 0.5);
+      const spread = this.bladeReach * sc + .022;
+      let reach = spread;
       q.setFromAxisAngle(up, h * 31);
-      const grade = this.world.gradeAt(x, z);
-      m.compose(p.set(x, Math.max(0.02, grade), z), q, s.set(sc, sc * (0.8 + hash1(ix + iz * 1.7) * 0.5), sc));
+      if (Math.abs(grade - 0.02) > 0.015) {
+        const west = plantGradeAt(this.world, x - spread, z, .02), east = plantGradeAt(this.world, x + spread, z, .02);
+        const north = plantGradeAt(this.world, x, z - spread, .02), south = plantGradeAt(this.world, x, z + spread, .02);
+        if (west === null || east === null || north === null || south === null ||
+          Math.max(Math.abs(grade - west), Math.abs(grade - east), Math.abs(grade - north), Math.abs(grade - south)) > .16) continue;
+        normal.set(west - east, 2 * spread, north - south).normalize();
+        q.premultiply(tilt.setFromUnitVectors(up, normal));
+        reach += this.bladeHeight * height * Math.hypot(normal.x, normal.z);
+      }
+      if (!cut && !this.world.lawnPlacement.supports(x, z, reach, grade)) continue;
+      if (this.world.solidAt(x, grade + 0.10, z)) continue;
+      m.compose(p.set(x, grade - .016, z), q, s.set(sc, height, sc));
       this.mesh.setMatrixAt(n, m); this.mesh.setColorAt(n, this.colors[(h * 3) | 0]); n++;
     }
     this.mesh.count = n;

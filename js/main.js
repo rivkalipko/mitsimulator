@@ -13,13 +13,14 @@ import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { Sound } from './audio.js';
 import { buildSkyline } from './skyline.js';
+import { buildPrudentialEntrance, preparePrudentialEntrance, PRUDENTIAL_ENTRANCE_REF } from './prudential-entrance.js';
 import { buildFiller } from './filler.js';
 import { Rats } from './collectibles.js';
 import { EastCampus } from './east-campus.js';
 import { buildSiteFences } from './site-fences.js';
 import { buildNorthCampusBuildings, prepareNorthCampusBuildings } from './north-campus-buildings.js';
 import { buildWestCampusBuildings, WEST_CAMPUS_REFS } from './west-campus-buildings.js';
-import { buildLindeMusic, prepareLindeMusic } from './linde-music.js';
+import { buildLindeMusic, lindeGarageCuts, prepareLindeMusic, registerLindeGaragePaving } from './linde-music.js';
 import { buildComputingBuilding, prepareComputingBuilding } from './computing-building.js';
 import { buildVassarBuildingSite } from './vassar-building-site.js';
 import { buildNewHouse, prepareNewHouse } from './new-house.js';
@@ -141,16 +142,18 @@ async function boot(hot) {
   prepareCentralFacadeDetails(data);
   prepareStataBuilding(data);
   prepareCampusRiverDetails(data);
+  preparePrudentialEntrance(data);
   prepareComptonCourt(data);
   const site = new EastCampus();
   registerComptonCourtPaving(site);
+  registerLindeGaragePaving(site);
   world = new World(data, scene, { season, quality: settings.quality,
     hideRefs: [
       ...LANDMARK_REFS, ...WEST_CAMPUS_REFS, ...WEST_BUILDING_AUDIT_REFS, ...CENTRAL_AUDIT_REFS,
       ...EAST_BUILDING_AUDIT_REFS, ...NORTH_BUILDING_AUDIT_REFS, ...CENTRAL_FACADE_DETAILS_REFS, ...COGENERATION_AUDIT_REFS,
-      ...CAMPUS_RIVER_DETAILS_REFS,
+      ...CAMPUS_RIVER_DETAILS_REFS, PRUDENTIAL_ENTRANCE_REF,
       'N4', '32', '45', '46', 'W18', 'W70',
-    ], site, terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts, ...comptonCourtCuts] });
+    ], site, terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts, ...comptonCourtCuts, ...lindeGarageCuts] });
   await world.build(setLoad);
   setLoad(0.9, 'Planting trees');
   await new Promise((r) => requestAnimationFrame(r));
@@ -178,6 +181,7 @@ async function boot(hot) {
   buildCampusBenches(scene, world);
   street = buildStreet(scene, world);
   buildSkyline(scene, world);
+  buildPrudentialEntrance(world);
   buildFiller(scene, world);
   rats = new Rats(scene, world, progress);
   setLoad(0.95, 'Waking up the students');

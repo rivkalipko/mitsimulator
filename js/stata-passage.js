@@ -30,6 +30,8 @@ const polygons = sections.slice(1).map(([d1, l1, r1, high], i) => {
   const ring = [...plan(l0, d0), ...plan(r0, d0), ...plan(r1, d1), ...plan(l1, d1)];
   return { d0, d1, l0, l1, r0, r1, low, high, ring };
 });
+// The plaza fans out after the soffit ends. Its paving outline does not cut walls.
+const coveredPassage = polygons.slice(0, 3);
 
 export function registerStataPassage(site) {
   for (const { ring, d0, d1, low, high } of polygons) {
@@ -44,7 +46,7 @@ export const isDreyfoosCanopyFace = id => lobbyScanFaces.has(id);
 
 export function withinStataPassage(x, y, z) {
   if (y > soffit + .065 || x < 51 || x > 82 || z < -239 || z > -200) return false;
-  return polygons.some(({ ring }) => pip(x, z, ring));
+  return coveredPassage.some(({ ring }) => pip(x, z, ring));
 }
 
 function splitFace(face, distance) {
@@ -66,7 +68,7 @@ function splitFace(face, distance) {
 
 const side = p => (p.x - originX) * uz - (p.z - originZ) * ux;
 const along = p => station(p.x, p.z);
-const passageCuts = polygons.slice(0, -1).map(({ d0, d1, l0, l1, r0, r1 }) => {
+const passageCuts = coveredPassage.map(({ d0, d1, l0, l1, r0, r1 }) => {
   const fraction = p => (along(p) - d0) / (d1 - d0);
   return [
     p => along(p) - d0, p => d1 - along(p), p => soffit - p.y,
@@ -185,17 +187,30 @@ export function buildStataPassage(world) {
     box(trim, -3.549, 2.63, d, .012, 4.85, .024, color('#817d73'));
   }
 
-  // Dreyfoos lobby curtain wall backs onto the passage on the east.
-  for (let b = 0; b < 10; b++) {
-    const d = 5.9 + b * 1.94;
+  // The curtain wall meets the surveyed brick jamb at the Compton Court end.
+  const glazingStart = 4.70, glazingEnd = 26.41, bayCount = 11;
+  const glazingMid = (glazingStart + glazingEnd) / 2;
+  const span = glazingEnd - glazingStart, pitch = span / bayCount;
+  box(walls, 4.52, 2.62, glazingMid, .18, 4.96, span, shadow);
+  for (let b = 0; b < bayCount; b++) {
+    const d = glazingStart + (b + .5) * pitch;
     const tint = color('#31454a').lerp(color('#779496'), .19 + .34 * hash1(b + 93));
     for (const [lo, hi] of [[.27,2.62],[2.72,4.93]]) {
-      box(glazing, 4.40, (hi + lo) * .5, d, .15, hi - lo, 1.91, tint);
+      box(glazing, 4.40, (hi + lo) * .5, d, .15, hi - lo, pitch - .042, tint);
     }
-    box(trim, 4.29, 2.63, d - .97, .19, 4.81, .048, trimColor);
   }
-  for (const y of [.255, 2.67, 4.97]) box(trim, 4.28, y, 14.63, .22, .075, 19.40, trimColor);
-  world.addRail(...plan(4.38, 4.9), ...plan(4.38, 24.5), .16, soffit, .18);
+  for (let b = 0; b <= bayCount; b++) {
+    box(trim, 4.29, 2.62, glazingStart + b * pitch, .19, 4.94, .071, trimColor);
+  }
+  for (const [y, height] of [[.226,.145],[2.67,.128],[5.006,.188]]) {
+    box(trim, 4.29, y, glazingMid, .20, height, span, trimColor);
+  }
+  world.addRail(...plan(4.38, glazingStart), ...plan(4.38, glazingEnd), .14, soffit, .18);
+  // Below the link, carry the collision around the two stepped masonry returns.
+  const jamb = [[4.38,26.37], [5.18,26.34], [5.18,28.68], [8.48,28.61]];
+  for (let i = 1; i < jamb.length; i++) {
+    world.addRail(...plan(...jamb[i - 1]), ...plan(...jamb[i]), .10, soffit, .24);
+  }
   const lobbyFront = 4.70;
   const lobbyStone = { type:T.PLAIN, mat:MAT.BRICK, wall:color('#a5744e'), frame:bright, seed: 2.3,
     bayW:3.0, floorH:3.8, winW:.4, winH:.6, top:8.70, tint:1, mcols:1, mrows:1,
@@ -204,6 +219,7 @@ export function buildStataPassage(world) {
   masonry.walls(brickReturn, .14, canopyClearance + .12, lobbyStone);
   box(walls, 6.195, 7.91, lobbyFront + .12, 3.75, 1.63, .42, shadow);
   box(walls, 6.08, 8.71, 7.24, 3.98, 3.15, 4.75, color('#6f7270'));
+  box(walls, 6.08, 3.66, lobbyFront + .12, 3.44, 7.02, .16, shadow);
   for (let j = 0; j < 6; j++) {
     const s = 4.66 + j * .56;
     const door = j === 2 || j === 3;
@@ -214,8 +230,9 @@ export function buildStataPassage(world) {
     if (door) box(trim, s, 1.17, lobbyFront - .105, .53, .048, .031, silver);
     box(trim, s - .28, 3.67, lobbyFront - .073, .042, 6.96, .047, trimColor);
   }
-  for (const y of [.24,2.70,4.945,7.13]) box(trim, 6.07, y, lobbyFront - .084, 3.41, .075, .061, trimColor);
+  for (const y of [.24,2.70,4.945,7.13]) box(trim, 6.07, y, lobbyFront - .084, 3.41, .102, .061, trimColor);
   box(trim, 7.776, 3.68, lobbyFront - .078, .062, 6.95, .05, trimColor);
+  box(trim, 7.91, 3.69, lobbyFront, .24, 6.98, .22, trimColor);
   world.addRail(...plan(4.38,lobbyFront), ...plan(8.03,lobbyFront), .14, 7.14, .15);
   world.addRail(...plan(8.13,.17), ...plan(8.13,9.10), .14, canopyClearance, .23);
 

@@ -29,19 +29,41 @@ function southBank(east) {
 
 const edgeTaper = east => clamp(Math.min(east / 3.8, (62 - east) / 12), 0, 1);
 const tiers = [[0, pavingLevel], [.79, -.23], [1.62, -.60], [2.46, -.98], [3.30, -1.49]];
-const basinHeight = (east, south) => mix(pavingLevel,
-  mix(-1.49, pavingLevel, clamp((south - 3.3) / (southBank(east) - 3.3), 0, 1) ** 1.45), edgeTaper(east));
+const [basinStart, basinBottom] = tiers.at(-1);
+const basinRows = 5;
+const stations = [0, 3.8, 8, 12, 16, 20, 24, 28, 32, 35, 39, 43, 47, 50, 54, 58, 62];
+const basinSections = stations.map(east => Array.from({ length: basinRows + 1 }, (_, row) => {
+  const fraction = row / basinRows;
+  return [mix(basinStart, southBank(east), fraction),
+    mix(pavingLevel, mix(basinBottom, pavingLevel, fraction ** 1.45), edgeTaper(east))];
+}));
+
+// Query the same two triangles drawn for each part of the bank. A smooth
+// formula between survey stations places roots and boulders above the mesh.
+function basinHeight(east, south) {
+  const end = stations.findIndex(station => station >= east);
+  const i = end === -1 ? stations.length - 1 : Math.max(end, 1);
+  const t = clamp((east - stations[i - 1]) / (stations[i] - stations[i - 1]), 0, 1);
+  const row = clamp(Math.floor((south - basinStart) * basinRows / (southBank(east) - basinStart)), 0, basinRows - 1);
+  const low = basinSections[i - 1][row], high = basinSections[i - 1][row + 1];
+  const nextLow = basinSections[i][row], nextHigh = basinSections[i][row + 1];
+  const diagonal = mix(low[0], nextHigh[0], t);
+  const diagonalY = mix(low[1], nextHigh[1], t);
+  const [west, eastEdge] = south <= diagonal ? [low, nextLow] : [high, nextHigh];
+  const edge = mix(west[0], eastEdge[0], t), y = mix(west[1], eastEdge[1], t);
+  return Math.abs(edge - diagonal) < 1e-8 ? diagonalY : mix(diagonalY, y, clamp((south - diagonal) / (edge - diagonal), 0, 1));
+}
 
 function swaleHeight(x, z) {
   const east = eastAt(x, z), south = southAt(x, z);
-  if (south < 3.3) {
+  if (south < basinStart) {
     const index = tiers.findLastIndex(([start]) => start <= south);
     return mix(pavingLevel, tiers[Math.max(0, index)][1], edgeTaper(east));
   }
   return basinHeight(east, south);
 }
 
-export const comptonCourtCuts = [{ ring: swale, height: swaleHeight }];
+export const comptonCourtCuts = [{ ring: swale, height: swaleHeight, planting: swalePlantingHeight }];
 
 export function registerComptonCourtPaving(site) {
   site.add(court, pavingLevel, 'deck', [swale]);
@@ -82,7 +104,6 @@ function buildGrading(group) {
   addGroundMesh(group, apron, 'Granite plaza and Whitaker walkway', { map: graniteTexture() });
 
   const vertex = (u, v, y) => { const [x, z] = swalePoint(u, v); return [x, y, z]; };
-  const stations = [0, 3.8, 8, 12, 16, 20, 24, 28, 32, 35, 39, 43, 47, 50, 54, 58, 62];
   for (let i = 1; i < stations.length; i++) {
     const a = stations[i - 1], b = stations[i], f0 = edgeTaper(a), f1 = edgeTaper(b);
     for (let j = 1; j < tiers.length; j++) {
@@ -96,13 +117,10 @@ function buildGrading(group) {
         treads.v(...p, southX, 0, southZ, stone, u / 1.15, p[1] / 1.15);
       }
     }
-    for (let j = 0; j < 5; j++) {
-      const at = (u, row) => {
-        const s = mix(3.3, southBank(u), row / 5);
-        return vertex(u, s, basinHeight(u, s));
-      };
+    for (let j = 0; j < basinRows; j++) {
+      const at = (station, row) => vertex(stations[station], ...basinSections[station][row]);
       const tint = color(j < 2 ? '#657647' : '#797356').multiplyScalar(.86 + hash1(a + j * 19) * .23);
-      banksMesh.quad(at(a, j), at(a, j + 1), at(b, j + 1), at(b, j), tint);
+      banksMesh.quad(at(i - 1, j), at(i - 1, j + 1), at(i, j + 1), at(i, j), tint);
     }
   }
   addGroundMesh(group, treads, 'Terraced gabion edge', { map: gabionTexture() });
@@ -240,32 +258,84 @@ function buildSwaleBridge(world, group) {
   });
 }
 
+const rockCells = new Map(), rockLayout = [];
+const rockCell = 3;
+const cellKey = (x, z) => x * 100003 + z;
+for (let i = 0; i < 220; i++) {
+  const seed = i * 11.13;
+  const east = .6 + hash1(seed + 2.5) * 60.8, bank = southBank(east);
+  const radius = .18 + hash1(seed + 1.26) ** 1.65 * 1.24;
+  const south = mix(3.8, Math.max(3.95, bank - radius * .53), .46 + hash1(seed + 3.7) * .52);
+  const [x, z] = swalePoint(east, south);
+  const h = radius * (.55 + hash1(seed + 7.17) * .36);
+  const distanceFromSpan = Math.abs((x - bridgeStart[0]) * bridgeZ - (z - bridgeStart[1]) * bridgeX);
+  const y = swaleHeight(x, z) - h * .50;
+  if (distanceFromSpan <= bridgeHalfWidth + radius + .10 && y + h >= pavingLevel - .20) continue;
+  const depth = radius * (.73 + hash1(seed + 3.31) * .47);
+  rockLayout.push({ x, y, z, radius, height: h, depth, seed });
+  const clearance = Math.max(radius, depth) + .13, footprint = { x, z, clearance2: clearance ** 2 };
+  for (let ix = Math.floor((x - clearance) / rockCell); ix <= Math.floor((x + clearance) / rockCell); ix++) {
+    for (let iz = Math.floor((z - clearance) / rockCell); iz <= Math.floor((z + clearance) / rockCell); iz++) {
+      const key = cellKey(ix, iz);
+      let cell = rockCells.get(key);
+      if (!cell) rockCells.set(key, cell = []);
+      cell.push(footprint);
+    }
+  }
+}
+
+function swalePlantingHeight(x, z) {
+  const east = eastAt(x, z), south = southAt(x, z);
+  if (south < basinStart + .28 || south > southBank(east) - .20 || east < .32 || east > 61.68) return null;
+  const stones = rockCells.get(cellKey(Math.floor(x / rockCell), Math.floor(z / rockCell)));
+  if (stones?.some(rock => (x - rock.x) ** 2 + (z - rock.z) ** 2 < rock.clearance2)) return null;
+  return basinHeight(east, south);
+}
+
+function addWetlandPlants(world, group) {
+  const plants = new Acc();
+  const colors = (world.season === 'winter' ? ['#647145', '#6d7750', '#80744d'] : ['#657946', '#7e8848', '#586b3d']).map(color);
+  for (let i = 0; i < 220; i++) {
+    const seed = i * 17.45, east = 1.4 + hash1(seed) * 59.6;
+    const south = mix(basinStart + .4, southBank(east) - .28, hash1(seed + 3.1) ** 1.3);
+    const [x, z] = swalePoint(east, south);
+    const grade = swalePlantingHeight(x, z);
+    const along = (x - bridgeStart[0]) * bridgeX + (z - bridgeStart[1]) * bridgeZ;
+    const across = (x - bridgeStart[0]) * bridgeZ - (z - bridgeStart[1]) * bridgeX;
+    if (grade === null || (along > 0 && along < bridgeLength && Math.abs(across) < bridgeHalfWidth + .25)) continue;
+    for (let k = 0; k < 7; k++) {
+      const a = k * 2.39996 + hash1(seed + 26) * Math.PI, dx = Math.cos(a), dz = Math.sin(a);
+      const h = .18 + .35 * hash1(seed + k * 7.84), w = .019 + .026 * hash1(seed + k * 2.17);
+      const reach = .10 + .20 * hash1(seed + k * 4.31), y = grade - .021;
+      const rootA = [x - dz * w, y, z + dx * w], rootB = [x + dz * w, y, z - dx * w];
+      const bendA = [x + dx * reach * .45 - dz * w * .72, y + h * .66, z + dz * reach * .45 + dx * w * .72];
+      const bendB = [x + dx * reach * .45 + dz * w * .72, y + h * .66, z + dz * reach * .45 - dx * w * .72];
+      const tip = [x + dx * reach, y + h, z + dz * reach];
+      const tint = colors[(i + k) % colors.length];
+      plants.quad(rootA, rootB, bendB, bendA, tint);
+      plants.tri(...bendA, ...bendB, ...tip, tint);
+    }
+  }
+  addGroundMesh(group, plants, 'Swale wetland planting', { side: THREE.DoubleSide });
+}
+
 function buildLandscape(world, group) {
   const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), 220);
+    new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), rockLayout.length);
   const rockColors = ['#aba095', '#89867a', '#b4b3a6', '#a19a84', '#969489'].map(color);
   const transform = new THREE.Object3D();
-  for (let i = 0; i < rocks.count; i++) {
-    const seed = i * 11.13;
-    const east = .6 + hash1(seed + 2.5) * 60.8, bank = southBank(east);
-    const south = mix(3.8, bank - .25, .46 + hash1(seed + 3.7) * .52);
-    const [x, z] = swalePoint(east, south);
-    const radius = .18 + hash1(seed + 1.26) ** 1.65 * 1.24;
-    const h = radius * (.55 + hash1(seed + 7.17) * .36);
-    const distanceFromSpan = Math.abs((x - bridgeStart[0]) * bridgeZ - (z - bridgeStart[1]) * bridgeX);
-    const y = swaleHeight(x, z) - h * .42;
-    const headroom = distanceFromSpan > bridgeHalfWidth + radius + .10 || y + h < pavingLevel - .20;
+  rockLayout.forEach(({ x, y, z, radius, height, depth, seed }, i) => {
     transform.position.set(x, y, z);
-    const grow = headroom ? 1 : 0;
-    transform.scale.set(grow * radius, grow * h, grow * radius * (.73 + hash1(seed + 3.31) * .47));
+    transform.scale.set(radius, height, depth);
     transform.rotation.set(hash1(seed + 19) * .64, hash1(seed + 87) * 6.28, hash1(seed + 72) * .31);
     transform.updateMatrix();
     rocks.setMatrixAt(i, transform.matrix);
     rocks.setColorAt(i, rockColors[i % rockColors.length]);
-  }
-  rocks.name = 'Glacial boulders and gabion stone';
+  });
+  rocks.name = 'Glacial boulders';
   rocks.receiveShadow = true;
   group.add(rocks);
+  addWetlandPlants(world, group);
 
   const bollards = new Acc();
   for (const [x, z] of [[129.4,-141.2],[131.0,-142.0],[132.7,-142.7],[195.6,-156.4],[197.3,-157.2],[199.0,-158]]) {

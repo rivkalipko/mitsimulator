@@ -13,9 +13,10 @@ import { buildGrandJunction, GRAND_JUNCTION } from './grand-junction.js';
 import { AUDITED_ROOF_COLORS } from './campus-roof-colors.js';
 import { cutGroundGeometry, terrainWaterPlane, triangulateTerrainCuts } from './terrain-cuts.js';
 import { buildKresgeOval, kresgeOvalHeight, kresgeOvalMatches, STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
-import { fixtureLanes } from './fixture-clearance.js';
+import { fixtureLanes, footprintBounds } from './fixture-clearance.js';
 import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-courtyard.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
+import { LawnPlacement } from './lawn-placement.js';
 import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
 
 export const WATER_Y = -1.3;
@@ -373,7 +374,7 @@ export class World {
     this.season = opts.season || 'fall';
     this.quality = opts.quality || 'high';
     this.site = opts.site;
-    this.terrainCuts = opts.terrainCuts ?? [];
+    this.terrainCuts = (opts.terrainCuts ?? []).map(cut => ({ ...cut, ...footprintBounds(cut.ring) }));
     this.rails = new Map();
     prepareNextCourtyard(data);
     this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
@@ -418,6 +419,9 @@ export class World {
       let R = 0; for (let k = 0; k < ring.length; k += 2) R += Math.hypot(ring[k] - cx, ring[k + 1] - cz); R /= (ring.length / 2);
       let Rmax = 0; for (let k = 0; k < ring.length; k += 2) Rmax = Math.max(Rmax, Math.hypot(ring[k] - cx, ring[k + 1] - cz));
       const rec = { i, ring, holes, minx, minz, maxx, maxz, cx, cz, base, top, wallTop: top - rh, roof: b.r || 'flat', rh, R, Rmax, name: b.n || '', ref: b.ref || '', kind: b.k || '', area: Math.abs(ringArea(ring)), part: !!b.part };
+      this.buildings.push(rec);
+      // Curated replacements keep their original index for survey and collision lookups.
+      if (b.duplicate) { rec.duplicate = true; return; }
       const limits = [minx, minz, maxx, maxz, base, top, rec.roof, rh, rec.ref, rec.name, ring.length, holes.length].join('|');
       const matching = footprints.get(limits);
       if (matching) {
@@ -437,7 +441,6 @@ export class World {
         const g = gableFor(ring); const vrh = vault.rh < 0 ? top - 1.2 : Math.min(vault.rh, top - 4);
         rec.roof = 'barrel'; rec.rh = vrh; rec.wallTop = top - vrh; rec.gable = g;
       }
-      this.buildings.push(rec);
       if (rec.duplicate) return;
       const ix0 = Math.floor((minx - 2) / CELL), ix1 = Math.floor((maxx + 2) / CELL), iz0 = Math.floor((minz - 2) / CELL), iz1 = Math.floor((maxz + 2) / CELL);
       for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
@@ -454,7 +457,7 @@ export class World {
     // unnamed pieces take the number of the MIT building they sit inside or touch
     const q = [0, 0];
     for (const b of this.buildings) {
-      if (b.ref) continue;
+      if (b.ref || b.duplicate) continue;
       for (const o of this.cands(b.cx, b.cz)) {
         if (!o.ref || o === b) continue;
         let near = this.inside(o, b.cx, b.cz);
@@ -463,7 +466,7 @@ export class World {
       }
     }
     for (const c of this.buildings) {
-      if (c.base < 0.5) continue;
+      if (c.base < 0.5 || c.duplicate) continue;
       for (const b of this.cands(c.cx, c.cz)) if (b !== c && Math.abs(b.top - c.base) < 1.2 && this.inside(b, c.cx, c.cz)) b.covered = true;
     }
     // OpenStreetMap draws Building 10's portico as a solid 21 m slab; it is replaced by a modelled colonnade
@@ -503,7 +506,16 @@ export class World {
   roofAt(b, x, z) {
     if (b.roof === 'flat') return b.top;
     if (b.roof === 'barrel') { const g = b.gable; const q = Math.abs((x - g.ox) * -g.az + (z - g.oz) * g.ax) / g.hw; return b.wallTop + b.rh * Math.sqrt(Math.max(0, 1 - q * q)); }
-    if (b.roof === 'gable') { const g = b.gable; const d = Math.abs((x - g.ox) * -g.az + (z - g.oz) * g.ax); return b.wallTop + b.rh * Math.max(0, 1 - d / g.hw); }
+    if (b.roof === 'gable') {
+      const g = b.gable, dx = x - g.ox, dz = z - g.oz;
+      const across = Math.abs(-dx * g.az + dz * g.ax);
+      let fraction = 1 - across / g.hw;
+      if (g.hip > 0) {
+        const along = Math.abs(dx * g.ax + dz * g.az);
+        fraction = Math.min(fraction, (g.halfLength - along) / g.hip);
+      }
+      return b.wallTop + b.rh * Math.max(0, fraction);
+    }
     if (b.roof === 'shell') { const s = b.shell; return Math.max(0, Math.sqrt(Math.max(0, s.R * s.R - (x - s.ox) ** 2 - (z - s.oz) ** 2)) - s.h0); }
     const d = Math.hypot(x - b.cx, z - b.cz);
     if (b.roof === 'dome' || b.roof === 'onion') { const q = d / Math.max(b.R, 0.5); return q >= 1 ? b.wallTop : b.wallTop + b.rh * Math.sqrt(1 - q * q); }
@@ -511,12 +523,20 @@ export class World {
   }
   isWater(x, z) { return this.typeAt(x, z) === 1; }
   isLand(x, z) { const t = this.typeAt(x, z); return t === 0 || t === 3; }
-  terrainCutHeight(x, z) {
-    for (const { ring, height } of this.terrainCuts) if (pip(x, z, ring)) return height(x, z);
+  terrainCutAt(x, z) {
+    for (const cut of this.terrainCuts) {
+      if (x >= cut.minX && x <= cut.maxX && z >= cut.minZ && z <= cut.maxZ && pip(x, z, cut.ring)) return cut;
+    }
     return null;
   }
+  terrainCutHeight(x, z) {
+    return this.terrainCutAt(x, z)?.height(x, z) ?? null;
+  }
   gradeAt(x, z) {
-    return this.terrainCutHeight(x, z) ?? Math.max(this.site?.heightAt(x, z) ?? 0, kresgeOvalHeight(x, z));
+    return this.terrainCutHeight(x, z) ?? this.surfaceGradeAt(x, z);
+  }
+  surfaceGradeAt(x, z) {
+    return Math.max(this.site?.heightAt(x, z) ?? 0, kresgeOvalHeight(x, z));
   }
   addRail(ax, az, bx, bz, base, top, width) {
     const length = Math.hypot(bx - ax, bz - az);
@@ -900,6 +920,7 @@ export class World {
     this.waterGeometry = terrainWaterPlane(gx0, gz0, gx1, gz1, this.terrainCuts);
     this.setWaterQuality(this.quality);
     const lawn = new Acc(true, GT.grass.size);
+    this.lawnPlacement = new LawnPlacement(d.G);
     const grassC = C(seasonGrass);
     d.G.forEach((g) => { if (!kresgeOvalMatches(g)) addFlatPoly(lawn, g, null, 0.02, grassC, true, (x, z) => macro(x, z, grassC, 0.32)); });
     for (const s of d.S) addFlatPoly(lawn, s, null, 0.025, C('#e2d3ad'));
@@ -916,7 +937,11 @@ export class World {
     }
     const turfMat = new THREE.MeshStandardMaterial({ map: GT.turf.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 });
     const trackMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 });
-    for (const [a, m] of [[turf, turfMat], [track, trackMat]]) if (!a.empty) { const mesh = new THREE.Mesh(groundMesh(a), m); mesh.receiveShadow = true; this.group.add(mesh); }
+    for (const [a, m] of [[turf, turfMat], [track, trackMat]]) if (!a.empty) {
+      const geometry = groundMesh(a);
+      this.lawnPlacement.addPaving(geometry);
+      const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
+    }
     const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, 2.4), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
     const RC = {
       motorway: C('#eeeeee'), trunk: C('#eeeeee'), primary: C('#f2f2f2'), secondary: C('#f5f5f5'), tertiary: C('#f7f7f7'),
@@ -953,7 +978,11 @@ export class World {
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -8 });
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 });
-    for (const [a, m] of [[roads, roadMat], [walks, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) { const mesh = new THREE.Mesh(groundMesh(a), m); mesh.receiveShadow = true; this.group.add(mesh); }
+    for (const [a, m] of [[roads, roadMat], [walks, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
+      const geometry = groundMesh(a);
+      if (a !== marks) this.lawnPlacement.addPaving(geometry);
+      const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
+    }
     this.roadMat = roadMat;
     buildGrandJunction(this);
     buildRobertsStadium(this);
@@ -1275,7 +1304,7 @@ export class World {
     g.strokeStyle = '#a09788'; g.lineWidth = 1.8; g.beginPath();
     for (let i = 0; i < GRAND_JUNCTION.length; i += 2) g[i ? 'lineTo' : 'moveTo'](GRAND_JUNCTION[i], GRAND_JUNCTION[i + 1]);
     g.stroke();
-    const sorted = [...this.buildings].sort((a, b) => a.top - b.top);
+    const sorted = this.buildings.filter((b) => !b.duplicate).sort((a, b) => a.top - b.top);
     for (const b of sorted) {
       const t = Math.min(1, b.top / 60);
       const base = b.ref ? [182, 150, 146] : [170, 164, 154];

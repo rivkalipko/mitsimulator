@@ -3,14 +3,14 @@ import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, pip } from './wo
 import { campusBrickMaterial, exposedFaces, mountWindowFrame, openingFitsFace } from './west-campus-buildings.js';
 import { WEST_SITE_REFS, buildWestSiteDetails, prepareWestSiteDetails } from './west-site-details.js';
 import { buildWestStreetFacades, prepareWestStreetFacades } from './west-street-facades.js';
-import { buildWestRiverWalk, prepareWestRiverWalk } from './west-river-walk.js';
+import { MEMORIAL_SHADE_REF, buildWestRiverWalk, prepareWestRiverWalk } from './west-river-walk.js';
 import {
   graduateEastTower, graduateEastPenthouse, graduateWestTower, graduateWestPenthouse,
   sidneyPacific, theaterArts,
 } from './west-survey-geometry.js';
 
 const SURVEY_REFS = ['W41', 'W61', 'W87', 'W88', 'NW86', 'W97'];
-export const WEST_BUILDING_AUDIT_REFS = [...SURVEY_REFS, ...WEST_SITE_REFS, 'W8', 'W11'];
+export const WEST_BUILDING_AUDIT_REFS = [...SURVEY_REFS, ...WEST_SITE_REFS, 'W8', 'W11', MEMORIAL_SHADE_REF];
 const C = (hex) => new THREE.Color(hex);
 const red = C('#8f5448'), metRed = C('#8e5041');
 const graphite = C('#424b4e'), silver = C('#bfc3bd'), pavingTone = C('#adaba0');

@@ -105,7 +105,7 @@ export const MIT = {
   W1: { ...DORM_BRICK, wall: '#a75e48', bayW: 3.2, floorH: 3.5, winW: 0.4, winH: 0.58, mrows: 3, frame: '#f2f0ea', plinth: 1.1, cornice: 0.5 },
   W2: { ...DORM_BRICK, bayW: 2.15, floorH: 3.48, winW: 0.71, winH: 0.68, wall: '#854d44', frame: '#d1c5ae', plinth: 0.74 },
   W4: { type: T.PIERS, mat: MAT.CONCRETE, bayW: 2.29, floorH: 3.1, winW: 0.54, winH: 0.74, tint: 1, mcols: 1, mrows: 2, frame: '#53554b', wall: '#b5b3a5', parapet: 0.6, ground: G.LOBBY },
-  W5: { ...DORM_BRICK, wall: '#864f45', bayW: 2.46, winH: 0.7, winW: 0.50, frame: '#3e4546', cornice: 0.39 },
+  W5: { ...DORM_BRICK, wall: '#864f45', cornice: 0, parapet: 0, baseTrim: false },
   W7: { type: T.PUNCHED, mat: MAT.CLINKER, bayW: 2.85, floorH: 3.04, winW: 0.62, winH: 0.47, tint: 0, mcols: 1, mrows: 2, frame: '#98816a', wall: '#855141', cornice: 0.08, parapet: 0.31, plinth: 1.16, baseTrim: false, ground: G.SAME },
   W8: { ...LAB_CONC, type: T.RIBBON, mat: MAT.METAL, floorH: 4.48, winH: 0.46, winW: 0.91, bayW: 2.54, wall: '#98a7ab', frame: '#d9dfda', cornice: 0.16 },
   W11: { ...LAB_CONC, type: T.PLAIN, mat: MAT.SMOOTH, wall: '#bdb59c', cornice: 0.08, parapet: 0.33 },

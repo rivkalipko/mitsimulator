@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, hash1 } from './world.js';
-import { exposedFaces, openingFitsFace } from './west-campus-buildings.js';
+import { campusBrickMaterial, exposedFaces, openingFitsFace } from './west-campus-buildings.js';
 
 const limestone = new THREE.Color('#b4b1a6');
 const limestoneFin = new THREE.Color('#c1bdaf');
@@ -16,12 +16,88 @@ const rockwellMortar = new THREE.Color('#a0a59f');
 
 export function prepareWestStreetFacades(data) {
   for (const part of data.B) {
+    if (part.ref === 'W5') {
+      // The 16.5 m datum is the roofline of the main masonry block.
+      if (part.m === 16.5 && part.h === 16.5 && part.p.length > 40) part.m = 0;
+      part.streetFacade = 'Green Hall';
+    }
     if (part.m) continue;
     if (part.ref === 'W4' && part.h > 18) part.streetFacade = 'tower';
     if (part.ref === 'W33' && part.h > 9) part.streetFacade = 'cage';
     // The narrow northern link contains the lobby entrance shown in MIT's courtyard photos.
     if (part.ref === 'W4' && part.h > 3 && part.h < 5 && part.p.every((coord, i) =>
       i % 2 ? coord >= 246 && coord <= 263 : coord >= -205 && coord <= -179)) part.streetFacade = 'lobby';
+  }
+}
+
+function greenHall(world, parent) {
+  const parts = world.byRef.get('W5')?.parts;
+  if (!parts?.length) return;
+  const brick = new Acc(true), stone = new Acc(), glass = new Acc();
+  const masonry = new THREE.Color('#795149'), cutStone = new THREE.Color('#b5ab9a');
+  const trim = new THREE.Color('#c1b4a1'), eave = new THREE.Color('#4b5048');
+  const pane = new THREE.Color('#475653');
+  for (const f of exposedFaces(world, parts, 'W5')) {
+    const { lo, hi, low, high, L, part } = f;
+    const stoneBase = f.nz > -0.1;
+    const base = stoneBase ? 5.13 : 0.72;
+    for (const [u,y] of [[lo,Math.max(low,base)],[hi,Math.max(low,base)],[hi,high],
+      [lo,Math.max(low,base)],[hi,high],[lo,high]]) {
+      if (high > base) brick.v(...point(f,u,y,0),f.nx,0,f.nz,masonry,f.offset+u,y);
+    }
+    panel(stone,f,lo,hi,low,base,cutStone);
+    if ((part.area < 14 && part.top >= 17) || part.base > 15) continue;
+    if (part.area > 260) {
+      for (const [y,height,depth,tone] of [[base,0.20,0.15,trim],[12.32,0.15,0.17,trim],
+        [part.top-.59,0.37,0.21,eave],[part.top-.22,0.22,0.34,eave]]) {
+        bar(stone,f,lo,hi,y,y+height,depth+0.045,depth/2,tone);
+      }
+    }
+    if (L < 2.35) continue;
+    const riverFront = f.nz > 0.79 && f.z > 307 && L > 12.5;
+    const bays = riverFront ? 3 : Math.max(1,Math.round(L/3.04));
+    for (let column = 0; column < bays; column++) {
+      const u = (column+.5)*L/bays;
+      for (const [bottom,top,wide] of [[0.30,1.18,false],[2.44,4.53,false],[5.77,8.14,true],
+        [9.20,11.73,true],[13.03,15.20,false]]) {
+        const entrance = riverFront && column === 1 && bottom === 2.44;
+        const framed = stoneBase || bottom > 5;
+        const width = riverFront && wide ? 2.29 : entrance ? 1.73 : Math.min(1.34,L/bays*.58);
+        const sill = entrance ? 0.67 : bottom;
+        if ((entrance ? low <= 0.1 : sill > low + .10) && top < high-.10 &&
+          u-width/2-.15 > lo+.04 && u+width/2+.15 < hi-.04 && !(riverFront && column === 1 && bottom < 1)) {
+          const a = u-width/2, b = u+width/2;
+          panel(stone,f,a-.13,b+.13,sill-.086,top+.13,framed?trim:cutStone,.026);
+          panel(glass,f,a,b,sill+.08,top-.065,pane.clone().multiplyScalar(.86+.22*hash1(u+bottom+f.x)),.034);
+          bar(stone,f,a-.03,b+.03,sill+.50*(top-sill),sill+.50*(top-sill)+.046,.078,.045,eave);
+          if (riverFront && wide) bar(stone,f,u-.057,u+.057,sill+.08,top-.065,.086,.047,trim);
+          if (entrance) {
+            for (const side of [-1,1]) bar(stone,f,u+side*1.25-.16,u+side*1.25+.16,.65,4.45,.43,.42,trim);
+            bar(stone,f,u-1.57,u+1.57,4.42,4.65,.65,.29,trim);
+            for (let j=0;j<4;j++) {
+              const [x,,z]=point(f,u,.085*(j+1),1.12-j*.25);
+              addBox(stone,x,.085*(j+1),z,3.15,.17*(j+1),.52,Math.atan2(-f.tz,f.tx),cutStone);
+            }
+            const [ax,,az]=point(f,u-1.575,0,0);
+            (world.extraGround??=[]).push((x,z)=>{
+              const across=(x-ax)*f.tx+(z-az)*f.tz, depth=(x-ax)*f.nx+(z-az)*f.nz;
+              return across>=0 && across<=3.15 && depth >= .109 && depth <= 1.381
+                ? .17*THREE.MathUtils.clamp(Math.floor((1.381-depth)/.25)+1,1,4) : null;
+            });
+          }
+        }
+      }
+    }
+  }
+  for (const [acc,name,mat] of [[brick,'Green Hall brick masonry',campusBrickMaterial()],
+    [stone,'Green Hall stone base, window surrounds and dark cornice',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84})],
+    [glass,'Green Hall window glass',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.40,metalness:.23})]]) {
+    if (acc.empty) continue;
+    const mesh = new THREE.Mesh(acc.geometry(),mat);
+    mesh.name = name;
+    mesh.castShadow = acc !== glass;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
   }
 }
 
@@ -217,6 +293,7 @@ function rockwell(stone, metal, glass, f) {
 }
 
 export function buildWestStreetFacades(world, parent) {
+  greenHall(world,parent);
   for (const [ref, name, model] of [['W4', 'McCormick Hall', mccormick], ['W33', 'Rockwell Cage', rockwell]]) {
     const parts = world.byRef.get(ref)?.parts;
     if (!parts?.length) continue;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Acc, WATER_Y, addBox, addFlatPoly, addWalls, hash1, pip, ringArea } from './world.js';
 import { exposedFaces } from './west-campus-buildings.js';
+import { fixtureLanes } from './fixture-clearance.js';
 import { textTexture } from './textures.js';
 
 const C = (hex) => new THREE.Color(hex);
@@ -27,6 +28,15 @@ const reschHull = rect(resch,0.78,35.58,0.62,32.85);
 const reschRoof = rect(resch,-0.28,36.54,-0.40,33.65);
 const reschTop = 5.6, balcony = 1.73;
 
+export const MEMORIAL_SHADE_REF = 'Memorial Drive Shade Shelter';
+// Move the older map footprints onto the shelter roofs visible in the spring 2025 aerial.
+const memorialShelterOffsets = new Map([
+  [428.1,[81.1,.10,1.05]], [-533.2,[512.2,.20,3.65]], [-713.7,[571.3,.30,4.65]],
+  [-224.6,[374,.15,2.75]], [-143.3,[337.6,.25,2.75]], [-311.4,[413.4,.25,2.45]],
+  [-985.4,[679.8,.10,5.10]], [64.3,[244.7,.15,2.60]], [260.8,[156.4,.15,1.50]],
+  [524.6,[41.2,.20,.80]],
+]);
+
 export function prepareWestRiverWalk(data) {
   for (const part of data.B) {
     if (part.ref === 'W7' && (part.p[0] === -308.0 && part.p[1] === 334.3 || part.p[0] === -296.0 && part.p[1] === 321.1)) {
@@ -38,11 +48,81 @@ export function prepareWestRiverWalk(data) {
     if (part.ref === 'W11' && part.m === 5 && part.h === 8.5) {
       Object.assign(part, { h: 7.52, roofMonitor: true });
     }
+    if (!part.ref && part.k === 'roof' && part.p.length === 8) {
+      const offset=memorialShelterOffsets.get(part.p[0]);
+      if (offset && offset[0] === part.p[1]) {
+        const [,dx,dz]=offset;
+        Object.assign(part,{p:part.p.map((n,i)=>n+(i%2?dz:dx)),m:2.47,h:3.05,
+          ref:MEMORIAL_SHADE_REF,n:MEMORIAL_SHADE_REF});
+      }
+    }
   }
 }
 
 function rect(site, u0, u1, v0, v1) {
   return [site.point(u0,v0),site.point(u1,v0),site.point(u1,v1),site.point(u0,v1)].flat();
+}
+
+function memorialShadeShelters(world,group) {
+  const parts=world.byRef.get(MEMORIAL_SHADE_REF)?.parts;
+  if (!parts?.length) return;
+  const roof=new Acc(), supports=new Acc(), paving=new Acc(true,3.8);
+  const lanes=fixtureLanes(world);
+  const shingle=C('#80847b'), timber=C('#6f6150'), pier=C('#c1b7a1');
+  const green=C('#455a4e'), stone=C('#b7b1a0');
+  for (const p of parts) {
+    const ring=Array.from(p.ring),[x,z]=ring;
+    const next=Math.hypot(ring[2]-x,ring[3]-z)>Math.hypot(ring[6]-x,ring[7]-z)?2:6;
+    // Aim the long axis east so the same side of every bench faces the river.
+    const sign=ring[next]>x?1:-1;
+    const f=orientedSite(x,z,sign*(ring[next]-x),sign*(ring[next+1]-z));
+    const local=ring.flatMap((v,i)=>i%2?[]:[f.uv(v,ring[i+1])]);
+    const [u,v]=[0,1].map(axis=>local.map(pt=>pt[axis]));
+    const u0=Math.min(...u),u1=Math.max(...u),v0=Math.min(...v),v1=Math.max(...v);
+    const middle=(v0+v1)/2, eave=p.base+.15, hip=(v1-v0)*.42;
+    const pt=(u,v,y)=>{const [x,z]=f.point(u,v);return [x,y,z];};
+    const a=pt(u0,v0,eave),b=pt(u1,v0,eave),c=pt(u1,v1,eave),d=pt(u0,v1,eave);
+    const left=pt(u0+hip,middle,p.top),right=pt(u1-hip,middle,p.top);
+    roof.quad(b,a,left,right,shingle);
+    roof.quad(d,c,right,left,shingle);
+    roof.tri(...a,...d,...left,shingle);
+    roof.tri(...c,...b,...right,shingle);
+    const outline=rect(f,u0,u1,v0,v1);
+    addWalls(supports,outline,p.base,eave,timber,1);
+    addFlatPoly(supports,outline,null,p.base,timber,false);
+    addFlatPoly(paving,outline,null,.065,stone);
+
+    for (const along of [u0+.55,u1-.55]) for (const across of [v0+.37,v1-.37]) {
+      box(supports,f,along-.135,along+.135,across-.135,across+.135,.035,p.base-.21,pier);
+      box(supports,f,along-.102,along+.102,across-.102,across+.102,p.base-.26,p.base,timber);
+      world.addRail(...f.point(along-.01,across),...f.point(along+.01,across),.035,p.base,.27);
+    }
+    for (let r=u0+.32;r<u1-.20;r+=.59) box(supports,f,r-.034,r+.034,v0+.03,v1-.03,p.base-.12,p.base,timber);
+    const center=(u0+u1)/2;
+    const seat=[middle,middle-.40,middle+.40,middle-.65,middle+.65].find(v=>
+      !lanes.overlap(rect(f,center-1.06,center+1.06,v-.38,v+.28),true));
+    if (seat !== undefined) {
+      for (const along of [center-.80,center+.80]) box(supports,f,along-.044,along+.044,seat-.30,seat+.24,.065,.47,green);
+      for (let i=0;i<5;i++) {
+        box(supports,f,center-1.0,center+1.0,seat-.30+i*.105,seat-.222+i*.105,.45,.50,green);
+        box(supports,f,center-1.0,center+1.0,seat-.33,seat-.286,.55+i*.079,.615+i*.079,green);
+      }
+      world.addRail(...f.point(center-.76,seat-.04),...f.point(center+.76,seat-.04),.065,.50,.55);
+    }
+    const [ox,oz]=f.point(center,middle);
+    const tx=Math.cos(f.rotation),tz=-Math.sin(f.rotation);
+    Object.assign(p,{roof:'gable',wallTop:eave,rh:p.top-eave,
+      gable:{ox,oz,ax:tx,az:tz,hw:(v1-v0)/2,halfLength:(u1-u0)/2,hip}});
+  }
+  for(const [acc,label,options] of [[roof,'Memorial Drive shade shelter roofs',{roughness:.87}],
+    [supports,'Memorial Drive shade shelter piers, rafters and benches',{roughness:.90}],
+    [paving,'Memorial Drive shade shelter paving',{map:world.groundTex.concrete.map,roughness:.98}]]) {
+    const mesh=new THREE.Mesh(acc.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,...options}));
+    mesh.name=label;
+    mesh.castShadow=acc!==paving;
+    mesh.receiveShadow=true;
+    group.add(mesh);
+  }
 }
 
 function box(acc, site, u0, u1, v0, v1, low, high, color) {
@@ -424,6 +504,7 @@ export function buildWestRiverWalk(world) {
   bakerPavilion(world,m);
   reschBoathouse(world,m,group);
   religiousActivityCenter(world,m);
+  memorialShadeShelters(world,group);
   for (const [key,name,material] of [
     ['solid','Baker limestone and Resch waterfront structure',new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.88})],
     ['siding','Resch vertical siding',corrugatedSiding()],

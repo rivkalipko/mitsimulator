@@ -21,8 +21,9 @@ const parsonsRoof = [
   { p:[99.42,-295.59,96.56,-293.71,101.33,-286.01,104.39,-288.03], h:20.00 },
 ];
 const greenBases = [
-  { p:rect(greenFront,0.05,4.4,-12.3,-0.31), riverType:'green-pier' },
-  { p:rect(greenFront,30.01,33.55,-11.96,-0.31), riverType:'green-pier' },
+  // The narrow concrete ends continue to grade. Only the entrance side is recessed.
+  { p:[215.3,-76.9,...xz(greenFront,4.4,-12.3),...xz(greenFront,4.4,-0.31),221.1,-63.9], riverType:'green-pier' },
+  { p:[...xz(greenFront,30.01,-11.96),246.5,-90.3,252,-77.7,...xz(greenFront,30.01,-0.31)], riverType:'green-pier' },
   { p:rect(greenFront,4.4,30.01,-12.33,-6.15), riverType:'green-lobby' },
 ];
 
@@ -254,6 +255,32 @@ function walker(world,root,parts,m) {
   }
 }
 
+function greenEndPanels(m,f,wall){
+  const spacing=(f.L-1.38)/9;
+  const openings=m.shells.get(f).openings;
+  for(let row=0;row<20;row++){
+    const bottom=row<2?1.05+row*3.655:8.36+(row-2)*3.92;
+    const bandHeight=row<2?3.655:3.92;
+    const low=Math.max(f.low+0.03,bottom+0.11),high=Math.min(f.high-0.03,bottom+bandHeight-0.14);
+    if(high-low<0.03)continue;
+    for(let bay=0;bay<9;bay++){
+      const start=0.69+bay*spacing;
+      const left=Math.max(f.lo+0.03,start+0.052),right=Math.min(f.hi-0.03,start+spacing-0.052);
+      if(right-left<0.03)continue;
+      const panel=wall.clone().multiplyScalar(0.92+0.06*hash1(bay*4.8+row*17.7));
+      const corners=[[left,low],[right,low],[right,high],[left,high]];
+      const front=corners.map(([u,y])=>xyz(f,u,y));
+      const back=corners.map(([u,y])=>xyz(f,u,y,-0.055));
+      openings.push({u0:left,u1:right,low,high});
+      for(let i=0;i<4;i++){
+        const j=(i+1)%4;
+        m.stone.quad(front[i],front[j],back[j],back[i],panel);
+      }
+      plane(m.stone,f,left,right,low,high,panel,-0.055);
+    }
+  }
+}
+
 function green(world,root,parts,m){
   const wall=C('#afaaa0'), silver=C('#acaba0');
   for(const f of exposed(world,parts)){
@@ -267,24 +294,24 @@ function green(world,root,parts,m){
       }
       continue;
     }
-    if(mode!=='green-tower')continue;
-    if(f.L<8)continue;
-    const broad=f.L>18, count=broad?9:3;
+    if(f.L>12 && f.L<15 && Math.abs(f.nx)>0.88){
+      greenEndPanels(m,f,wall);
+    }
+    if(mode!=='green-tower'||f.L<=18)continue;
+    const count=9;
     const spacing=f.L/count;
     const bottom=9.08,rise=3.92;
     for(let floor=0;floor<18;floor++){
       const y=bottom+floor*rise;
       if(y<f.low+0.09||y+3.2>f.high-0.10)continue;
-      if(broad)box(m.trim,f,(f.lo+f.hi)/2,y+0.13,0.08,f.hi-f.lo,0.23,0.19,silver);
+      box(m.trim,f,(f.lo+f.hi)/2,y+0.13,0.08,f.hi-f.lo,0.23,0.19,silver);
       for(let j=0;j<count;j++){
-        const u=(j+0.5)*spacing, w=spacing*(broad?0.69:0.52);
+        const u=(j+0.5)*spacing, w=spacing*0.69;
         if(u-w/2<f.lo||u+w/2>f.hi)continue;
-        if(broad){
-          pane(m,f,u-w/2,u+w/2,y+0.42,y+3.08,1,C('#52656a'),0.052,0.26);
-          const pierShade=wall.clone().multiplyScalar(0.92+0.14*hash1(j*2.4+floor*8.11));
-          box(m.trim,f,u-w*0.5-0.065,y+1.80,0.078,0.13,2.82,0.15,pierShade);
-          box(m.trim,f,u+w*0.5+0.065,y+1.80,0.078,0.13,2.82,0.15,pierShade);
-        } else plane(m.trim,f,u-w/2,u+w/2,y+0.48,y+2.92,stoneShadow,0.037);
+        pane(m,f,u-w/2,u+w/2,y+0.42,y+3.08,1,C('#52656a'),0.052,0.26);
+        const pierShade=wall.clone().multiplyScalar(0.92+0.14*hash1(j*2.4+floor*8.11));
+        box(m.trim,f,u-w*0.5-0.065,y+1.80,0.078,0.13,2.82,0.15,pierShade);
+        box(m.trim,f,u+w*0.5+0.065,y+1.80,0.078,0.13,2.82,0.15,pierShade);
       }
     }
   }

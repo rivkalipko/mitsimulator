@@ -298,6 +298,8 @@ const haydenAlong = (x, z) => ((211.07 - x) * 1.35 + (90.11 - z) * 3.0) / stairR
 const haydenRect = (west, east, start, end) => [
   ...haydenPoint(west, start), ...haydenPoint(east, start), ...haydenPoint(east, end), ...haydenPoint(west, end),
 ];
+const haydenWestGardenEdge = [203.00,47.69, 194.19,51.62, 197.18,57.17, 201.05,62.06,
+  201.96,62.76, 202.95,63.11, 203.99,62.99, 204.72,62.65, 203.28,59.26, 204.21,58.97, 205.67,62.20, 208.81,60.55];
 
 function haydenApproach(site) {
   const end = rampLandings.at(-1)[0];
@@ -305,11 +307,12 @@ function haydenApproach(site) {
     ...haydenPoint(1.16, stairRun), ...haydenPoint(1.16, 1.62), ...haydenPoint(0, 0.46)],
     haydenPoint(0, 0), haydenPoint(0, stairRun), haydenLow, haydenHigh, 9, 'granite');
   site.add([...haydenPoint(divider, stairRun), ...haydenPoint(1.16, stairRun), 209.72,87.11,
-    196.54,60.34, 193.11,58.53, 188.47,51.15,
-    201.85,45.15, 203.00,47.69, 194.19,51.62, 197.18,57.17, 201.05,62.06,
-    201.96,62.76, 202.95,63.11, 203.99,62.99, 204.72,62.65, 203.28,59.26,
-    204.21,58.97, 205.67,62.20, 208.81,60.55, 211.00,65.38, 210.47,65.62,
+    196.54,60.34, 193.11,58.53, 188.47,51.15, 201.85,45.15, ...haydenWestGardenEdge,
+    211.00,65.38, 210.47,65.62,
     ...haydenPoint(approachWidth, end), ...haydenPoint(divider, end)], haydenHigh, 'granite');
+  // The garden beside the library sits at terrace height. The aerial also shows
+  // the short paved spur retained in the Cambridge footpath outline.
+  site.add(haydenWestGardenEdge, (_, z) => haydenHigh + 0.075 + (z - 47.69) * 0.004, 'garden');
 
   for (let i = 1; i < rampLandings.length; i++) {
     const [a, y0] = rampLandings[i - 1], [b, y1] = rampLandings[i];

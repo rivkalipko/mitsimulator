@@ -34,6 +34,9 @@ export const SITE_FENCE_LINES = [
   { id: 4807, style: 'tennis', path: [[-343.29, 269.04], [-313.47, 255.53], [-312.79, 256.91]] },
   { id: 3971, style: 'tennis', path: [[-373.11, 322.68], [-378.19, 312.12], [-387.0, 292.3]] },
   { id: 3747, style: 'tennis', path: [[-464.52, 350.57], [-471.25, 353.56], [-474.72, 351.67], [-478.31, 343.82], [-483.36, 332.28], [-474.4, 328.16]] },
+  // Westgate Lot shuttle-side frontage and the opening in the return by Amherst Alley.
+  { id: 3769, style: 'divider', path: [[-793.99, 497.38], [-805.62, 502.48], [-818.88, 508.47], [-829.22, 513.2], [-842.21, 519.0], [-854.96, 524.04], [-857.87, 517.41]] },
+  { id: 3964, style: 'divider', path: [[-858.47, 516.11], [-867.02, 496.45], [-870.48, 488.12]] },
   // Next House river-facing perimeter
   { id: 6890, style: 'perimeter', masonrySegments: [2, 4, 8, 9], gateSegments: [1], path: [[-762.39, 557.54], [-760.97, 560.68], [-771.23, 565.3], [-777.87, 568.31], [-787.77, 572.78], [-789.22, 569.77], [-797.18, 573.38], [-795.91, 576.51], [-808.11, 582.08], [-823.11, 588.87], [-825.27, 584.15]] },
   // Seat wall tracing the curved courtyard patio edge.

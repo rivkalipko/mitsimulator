@@ -47,6 +47,9 @@ export const kendallTransitCuts = [north.cut,south.cut];
 
 export function prepareKendallTransit(data) {
   // Keep the survey records in place for code that uses stable raw building indices.
+  // The northern headhouse was also exported as a partial outline inside its main footprint.
+  const repeatedOutline = data.B.find(({ k, h, p }) => k === 'train_station' && h === 12 && p.length === 10 && p[0] === 482.7 && p[1] === -339);
+  if (repeatedOutline) repeatedOutline.duplicate = true;
   const recorded = data.B.filter((part) => part.k === 'train_station' && part.p[0] > 480 && part.p[0] < 501 && part.p[1] > -296 && part.p[1] < -263);
   for (const part of recorded) {
     const northern = part.p[1] < -286;

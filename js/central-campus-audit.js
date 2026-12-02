@@ -214,6 +214,11 @@ export function prepareCentralCampusAudit(data) {
     if (!p.ref && p.p[0] === 224.8 && p.p[1] === -329.4) {
       return record(p.p,2.68,2.16,'76',instituteName,'institute-shelter');
     }
+    if (p.k === 'roof' && p.p[0] === 227.9 && p.p[1] === -272.4) {
+      // North Court's entrance hood is an aluminum extension of the first-floor soffit.
+      return { ...p, ...record([227.98,-273.2,227.6,-269.5,235.7,-268.6,236.08,-272.4],
+        4.625,4.125,'76',instituteName,'institute-court-hood') };
+    }
     if (p.ref === '68') {
       added.push(
         record(kochPenthouse, 32.875, 26, '68', kochName, 'koch-penthouse'),
@@ -241,29 +246,52 @@ function glassStrip(glass, trim, f, lo, hi, y0, y1, bay, out, tint, mullion = me
   for (const h of [y0, y1]) band(trim, f, lo, hi, h, 0.063, out, 0.08, mullion);
 }
 
-function pavilionFacade(panel, trim, glazing, shingles, f, front, isEnd) {
+function pavilionLowerFacade(panel, trim, glazing, f, front, isEnd) {
   const l = f.length;
-  const wood = color('#aa7040'), innerGlass = color('#466568');
-  const lowerEnd = front ? 4.3 : 0;
-  const lowerStart = front ? 1.15 : 0;
-  if (front) {
-    glassStrip(glazing, trim, f, lowerStart, l - lowerEnd, 0.19, pavilionOverhangFloor - 0.09, 1.64, -0.52, color('#527374'));
-    pane(panel, f, 0, lowerStart, 0.11, 3.98, -0.52, wood);
-    pane(panel, f, l - lowerEnd, l, 0.11, 3.98, -0.52, wood);
-    for (const [a, b] of [[8.87,10.95],[19.3,21.27]]) {
-      band(trim, f, a, b, 2.4, 0.07, -0.45, 0.12, metal);
-      for (const u of [a, (a + b) / 2, b]) bar(trim, f, u, 1.28, 0.085, 2.32, 0.096, -0.43, metal);
-      for (const u of [a + 0.88, b - 0.88]) bar(trim, f, u, 1.06, 0.035, 0.36, 0.045, -0.36, silver);
+  const wood = color(isEnd || front ? '#a37550' : '#8b7e69');
+  const bottom = .17, top = pavilionOverhangFloor + .015;
+  const clad = (start, end) => {
+    // Tile the wall face, including the shallow-looking seams, on a single plane.
+    const joint = wood.clone().multiplyScalar(.82);
+    const jointWidth = .024;
+    const rows = Math.ceil((top - bottom) / .40);
+    const columns = Math.max(1, Math.round((end - start) / 2.12));
+    for (let row = 0; row < rows; row++) {
+      const y0 = THREE.MathUtils.lerp(bottom, top, row / rows);
+      const y1 = THREE.MathUtils.lerp(bottom, top, (row + 1) / rows);
+      const y2 = y0 + (row ? jointWidth : 0);
+      if (row) pane(panel, f, start, end, y0, y2, 0, joint);
+      for (let column = 0; column < columns; column++) {
+        const a = THREE.MathUtils.lerp(start, end, column / columns);
+        const b = THREE.MathUtils.lerp(start, end, (column + 1) / columns);
+        const left = a + (column ? jointWidth : 0);
+        const tone = wood.clone().multiplyScalar(.93 + .12 * hash1(row * 13.2 + column + f.ax));
+        if (column) pane(panel, f, a, left, y2, y1, 0, joint);
+        pane(panel, f, left, b, y2, y1, 0, tone);
+      }
     }
-  } else if (isEnd) {
-    pane(panel, f, 0.08, l - 0.04, 0.11, 3.98, -0.52, wood);
-  } else {
-    pane(panel, f, 0.08, l - 0.04, 0.11, 3.98, -0.48, color('#8b7e69'));
+  };
+  if (!front) {
+    clad(0, l);
+    return;
   }
-  for (let y = 0.20; y < pavilionOverhangFloor - 0.07; y += 0.43) {
-    if (!front) band(trim, f, 0.05, l - 0.04, y, 0.011, -0.505, 0.012, color('#614631'));
-    else for (const [a, b] of [[0,lowerStart],[l - lowerEnd,l]]) band(trim, f, a, b, y, 0.012, -0.507, 0.013, color('#614631'));
+  const lowerStart = .72, lowerEnd = l - 3.87;
+  clad(0, lowerStart);
+  clad(lowerEnd, l);
+  const sill = .19, head = pavilionOverhangFloor - .09;
+  pane(panel, f, lowerStart, lowerEnd, bottom, sill, 0, metal);
+  pane(panel, f, lowerStart, lowerEnd, head, top, 0, metal);
+  glassStrip(glazing, trim, f, lowerStart, lowerEnd, sill, head, 1.64, .004, color('#527374'));
+  for (const [a, b] of [[8.44,10.52],[18.87,20.84]]) {
+    band(trim, f, a, b, 2.4, .07, .07, .12, metal);
+    for (const u of [a, (a + b) / 2, b]) bar(trim, f, u, 1.28, .085, 2.32, .096, .09, metal);
+    for (const u of [a + .88, b - .88]) bar(trim, f, u, 1.06, .035, .36, .045, .16, silver);
   }
+}
+
+function pavilionFacade(panel, trim, shingles, f, front) {
+  const l = f.length;
+  const innerGlass = color('#466568');
   const high = pavilionTop - 0.35;
   const dry = color('#9e724d');
   const upperWidth = front ? 1.55 : 1.18;
@@ -335,8 +363,12 @@ function modelPavilion(world) {
   const structure = new Acc(), trim = new Acc(), glass = new Acc(), outerGlass = new Acc();
   const court = new Acc(true, 3.2), plant = new Acc(true, 5);
   const faces = faceList(pavilionShell);
-  faces.forEach((f, i) => pavilionFacade(structure, trim, glass, outerGlass, f, i === 2, i === 1 || i === 3));
+  faces.forEach((f, i) => pavilionFacade(structure, trim, outerGlass, f, i === 2));
+  faceList(pavilionBase).forEach((f, i) => pavilionLowerFacade(structure, trim, glass, f, i === 2, i === 1 || i === 3));
   plate(structure, pavilionBase, 0, 0.17, concrete);
+  const veilBacking = rect(pavilionFrame, .26, pavilionWidth - .26, -8.19, -.26);
+  addWalls(structure, veilBacking, pavilionOverhangFloor, pavilionTop - .35, color('#8d745f'), 1);
+  addFlatPoly(structure, pavilionShell, null, pavilionOverhangFloor, metal, false);
   plate(structure, pavilionShell, pavilionTop - 0.35, pavilionTop, roof);
   plate(structure, pavilionConnection, 0.12, pavilionTop - 0.35, color('#727b78'));
   plate(structure, rect(pavilionFrame, 0.18, pavilionWidth - 0.18, -8.26, -7.89), 3.93, pavilionTop, concrete);
@@ -846,6 +878,16 @@ function modelInstitute(world) {
   const limestone = color('#c8c2b2'), aluminum = color('#aeb8b9');
   for (const b of parts) {
     const role = world.data.B[b.i]?.audit;
+    if (role === 'institute-court-hood') {
+      const underside = b.top - 0.19;
+      plate(panels,b.ring,underside,b.top,aluminum);
+      const front = frame(b.ring[2],b.ring[3],b.ring[4],b.ring[5],-1);
+      band(trim,front,0,front.length,b.top - 0.075,0.058,0,0.055,color('#949d9e'));
+      for (let u = 0.61; u < front.length - 0.38; u += 0.65) {
+        bar(trim,front,u,underside - 0.007,0.014,0.019,3.26,-1.63,color('#727d7d'));
+      }
+      continue;
+    }
     if (role === 'institute-shelter') {
       plate(panels,b.ring,2.57,2.68,color('#688482'));
       for (const f of faceList(b.ring)) {
