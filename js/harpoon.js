@@ -211,7 +211,8 @@ export class Harpoon {
   checkMotion(dt, world, player, moved, obstructed) {
     const shot = this.shot;
     if (!shot?.attached) return;
-    shot.stalled = obstructed && moved < .9 * dt ? shot.stalled + dt : 0;
+    const stopped = moved < .9 * dt && (obstructed || shot.mode === 'zip');
+    shot.stalled = stopped ? shot.stalled + dt : 0;
     if (shot.stalled > .38) {
       this.finish(shot.mode === 'swing');
       return;
