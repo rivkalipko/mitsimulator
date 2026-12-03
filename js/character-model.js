@@ -8,9 +8,11 @@ const scaledColor = (color, scale) => new THREE.Color(color).multiplyScalar(scal
 export const PERSON_RIG = {
   hip: 0.95, thigh: 0.44, shin: 0.43, sole: 0.075, upper: 0.28, fore: 0.3, wrist: 0.24,
   torsoOffset: 0.04, head: 1.52, shoulderY: 1.43, shoulderX: 0.214,
+  forefootZ: 0.095, forefootDepth: 0.053,
 };
 const R = PERSON_RIG;
 const torsoY = (y) => y - R.hip - R.torsoOffset;
+const forefootWeight = (z) => THREE.MathUtils.smoothstep(z, R.forefootZ - 0.025, R.forefootZ + 0.025);
 
 function matrix(x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
   const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
@@ -375,7 +377,7 @@ const cuff = loft([[-0.252, 0.027, 0.025], [-0.247, 0.033, 0.031], [-0.227, 0.03
 const palms = [1, -1].map((side) => loft(refineProfile([
   [-0.069, 0.016, 0.012, 0.013], [-0.061, 0.023, 0.016, 0.011], [-0.044, 0.025, 0.02, 0.006],
   [-0.025, 0.026, 0.019, 0.003], [-0.008, 0.021, 0.017, 0.001], [0.016, 0.023, 0.019],
-]), 12, ([x, y, z]) => [x + side * THREE.MathUtils.smoothstep(-y, 0.005, 0.066) * 0.004, y, z], true));
+]), 12, ([x, y, z]) => [x - side * THREE.MathUtils.smoothstep(-y, 0.005, 0.066) * 0.004, y, z], true));
 const handLow = loft([[-0.107, 0.01, 0.008, 0.025], [-0.085, 0.024, 0.016, 0.018],
   [-0.048, 0.028, 0.021, 0.007], [0.002, 0.023, 0.019]], 8, null, true);
 const digit = loft([[-1, 0.2, 0.18, 0.65], [-0.91, 0.68, 0.59, 0.61], [-0.73, 0.9, 0.74, 0.49],
@@ -401,6 +403,7 @@ const shoeSole = [
   [0.042, 0.056, 0.012, 0.063], [0.1, 0.057, 0.012, 0.063], [0.145, 0.052, 0.009, 0.062],
   [0.167, 0.029, 0.007, 0.057], [0.177, 0.002, 0.002, 0.056],
 ];
+export const shoeContactEdge = shoeSole.map(([z, , radius, center]) => [z, center + radius, forefootWeight(z)]);
 const shoeProfile = refineProfile(shoeUpper);
 const upperShoe = shoe(shoeProfile, 18), upperShoeLow = shoe(shoeUpper.filter((_, i) => i % 2 === 0 || i === shoeUpper.length - 1), 8);
 const outsole = shoe(shoeSole, 16, 0.45), outsoleLow = shoe(shoeSole.filter((_, i) => i % 2 === 0 || i === shoeSole.length - 1), 8, 0.45);
@@ -498,13 +501,13 @@ export function personParts(look, detail) {
       part(palms[side === 1 ? 0 : 1], skin),
       ...fingerLengths.map((length, i) => ({
         geo: digit, color: skin,
-        m: matrix(side * (-0.015 + i * 0.012), -0.047 + i * 0.0016, 0.012, 0.0066 - i * 0.0004,
-          length, 0.008 - i * 0.00047, -0.23 + i * 0.045, 0, side * (0.08 - i * 0.035)),
+        m: matrix(side * (0.015 - i * 0.012), -0.047 + i * 0.0016, 0.012, 0.0066 - i * 0.0004,
+          length, 0.008 - i * 0.00047, -0.23 + i * 0.045, 0, side * (i * 0.035 - 0.08)),
       })),
       {
         geo: digit, color: skin,
-        m: matrix(side * -0.014, -0.013, 0.012, 0.0096, 0.043, 0.009,
-          -0.42, 0, side * -0.36),
+        m: matrix(side * 0.014, -0.013, 0.012, 0.0096, 0.043, 0.009,
+          -0.42, 0, side * 0.36),
       },
     ] : [part(handLow, skin)],
   };
@@ -538,7 +541,11 @@ export function mergePersonParts(parts, skinned = false) {
       if (skinned) {
         const slot = (start + i) * 4;
         const y = srcPosition.getY(i);
-        const bend = part.joint ? 1 - THREE.MathUtils.smoothstep(y, part.joint.y - part.joint.width, part.joint.y + part.joint.width) : 0;
+        let bend = 0;
+        if (part.joint) {
+          bend = part.joint.forefoot ? forefootWeight(srcPosition.getZ(i))
+            : 1 - THREE.MathUtils.smoothstep(y, part.joint.y - part.joint.width, part.joint.y + part.joint.width);
+        }
         const parent = part.shoulder === null ? 0 : hipWeight ? hipWeight.getX(i) : THREE.MathUtils.smoothstep(y, -0.04, 0.056);
         skinIndex[slot] = part.bone;
         skinWeight[slot] = 1 - bend - parent;

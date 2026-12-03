@@ -285,6 +285,13 @@ function findOpenSpot(x, z) {
   return { x, z };
 }
 
+function resetPlayerStride() {
+  person.walkFeet = null;
+  person.gaitSpeed = person.gaitRun = 0;
+  person.armSwing = person.handSwing = 0;
+  player.prevHeading = player.heading;
+}
+
 function teleport(x, z, heading, atGrade = false) {
   stowHarpoon();
   if (player.riding) dismount();
@@ -300,6 +307,7 @@ function teleport(x, z, heading, atGrade = false) {
   player.bikeBlocked = false;
   if (heading !== undefined) player.heading = heading;
   player.climbing = false; player.swimming = false;
+  resetPlayerStride();
 }
 
 function startMinutes() {
@@ -708,7 +716,7 @@ function updatePlayer(dt) {
   player.prevHeading = player.heading;
   animatePerson(person, dt, {
     speed: hs, mode, turnRate, crank: bike.crank, steer: bike.steerA,
-    running: inp.run, travelX: player.x - startX, travelZ: player.z - startZ, heading: player.heading,
+    running: inp.run, stopping: m < 0.001, travelX: player.x - startX, travelZ: player.z - startZ, heading: player.heading,
     verticalSpeed: player.vy, airTime: player.airT, landingSpeed: !wasGrounded && player.onGround ? landingSpeed : 0,
     climbHeight: player.y,
   });
@@ -808,6 +816,7 @@ function enterCorridor(where) {
   else if (where === 'east') { player.x = CORRIDOR_LEN + 1; player.z = 0; player.heading = -Math.PI / 2; }
   else { player.x = -8; player.z = 0; player.heading = Math.PI / 2; }
   player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
+  resetPlayerStride();
   cam.yaw = player.heading + Math.PI; cam.pitch = 0.12;
   toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
 }
