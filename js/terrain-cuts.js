@@ -39,6 +39,18 @@ export function triangulateTerrainCuts(cuts) {
   });
 }
 
+// Paved footways take precedence where two mapped paths meet at the same grade.
+// The upward-facing ribbon triangles are clockwise in the x/z plane.
+export function footwayCuts(positions) {
+  const cuts = [];
+  for (let i = 0; i < positions.length; i += 9) {
+    const points = [[positions[i], positions[i + 2]], [positions[i + 6], positions[i + 8]],
+      [positions[i + 3], positions[i + 5]]];
+    cuts.push({ points, bounds: bounds(points, 1), surfaceY: positions[i + 1] });
+  }
+  return cuts;
+}
+
 function split(polygon, a, b) {
   const inside = [], outside = [];
   let last = polygon.at(-1), d0 = sideOf(a, b, last);
@@ -87,8 +99,14 @@ export function cutGroundGeometry(geometry, cutters) {
   };
   for (let i = 0; i < count; i += 3) {
     const triangle = [corner(i), corner(i + 1), corner(i + 2)];
+    const triangleBounds = bounds(triangle, 2);
     let pieces = [triangle];
-    for (const cut of cutters) pieces = pieces.flatMap((piece) => subtract(piece, cut));
+    for (const cut of cutters) {
+      if (!overlaps(triangleBounds, cut.bounds)) continue;
+      if (cut.surfaceY !== undefined && Math.abs(triangle[0][1] - cut.surfaceY) > 0.00001) continue;
+      pieces = pieces.flatMap((piece) => subtract(piece, cut));
+      if (!pieces.length) break;
+    }
     for (const [a, ...rest] of pieces) for (let j = 1; j < rest.length; j++) {
       const b = rest[j - 1], c = rest[j];
       if (Math.abs(sideOf([a[0], a[2]], [b[0], b[2]], c)) < 0.000001) continue;

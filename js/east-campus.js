@@ -621,7 +621,7 @@ export class EastCampus {
       const groundBias = acc === paint ? -11 : acc === granite ? -2 : [asphalt, paving, grass, mulch, checker].includes(acc) ? -8 : 0;
       const mesh = new THREE.Mesh(acc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true,
         map: textures?.map ?? null, roughness: 0.91, side: acc === planting ? THREE.DoubleSide : THREE.FrontSide,
-        polygonOffset: groundBias !== 0, polygonOffsetFactor: groundBias, polygonOffsetUnits: groundBias }));
+        polygonOffset: groundBias !== 0, polygonOffsetUnits: groundBias }));
       mesh.receiveShadow = true; mesh.castShadow = acc === walls || acc === fixtures;
       group.add(mesh);
     }
@@ -645,7 +645,7 @@ export class EastCampus {
     drawOutfiniteTrenchDrains(group);
     drawHaydenWestRails(world, group);
     drawHaydenNorthFixtures(world, group);
-    buildKendallOpenSpace(group);
+    buildKendallOpenSpace(world, group);
     drawFairchildEntranceFixtures(world, group);
     world.group.add(group);
     const parking = new THREE.Group(); parking.name = 'Orthophoto surface parking';
@@ -653,7 +653,7 @@ export class EastCampus {
       [islands, world.groundTex.grass.map, -9], [parkingCurbs, null, 0]]) {
       if (acc.empty) continue;
       const mesh = new THREE.Mesh(acc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map: map ?? null,
-        roughness: 0.89, polygonOffset: bias !== 0, polygonOffsetFactor: bias, polygonOffsetUnits: bias }));
+        roughness: 0.89, polygonOffset: bias !== 0, polygonOffsetUnits: bias }));
       mesh.receiveShadow = true;
       parking.add(mesh);
     }

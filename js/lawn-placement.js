@@ -26,11 +26,12 @@ function edgesOf(ring) {
   return edges;
 }
 
-// The gameplay grid is deliberately coarse. Only the graphics need exact
-// clearance under the blades, so retain the polygon and mesh edges separately.
+// Grass placement needs polygon edges for blade clearance. Feet use the
+// actual ground triangles instead of the coarser map classification.
 export class LawnPlacement {
   constructor(lawns) {
     this.cells = new Map();
+    this.groundCells = new Map();
     for (const ring of lawns) {
       const bounds = footprintBounds(ring), patch = { ring, bounds };
       const { minX, minZ, maxX, maxZ } = bounds;
@@ -52,17 +53,52 @@ export class LawnPlacement {
   }
 
   addPaving(geometry) {
+    this.addTriangles(geometry, true, false);
+  }
+
+  addGround(geometry, coversGrass = false) {
+    this.addTriangles(geometry, coversGrass, true);
+  }
+
+  addTriangles(geometry, coversGrass, supportsFeet) {
     const vertices = geometry.attributes.position.array;
     for (let i = 0; i < vertices.length; i += 9) {
-      const ring = [vertices[i], vertices[i + 2], vertices[i + 3], vertices[i + 5], vertices[i + 6], vertices[i + 8]];
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = vertices.subarray(i, i + 9);
+      const ring = [ax, az, bx, bz, cx, cz];
       const bounds = footprintBounds(ring);
       const { minX, minZ, maxX, maxZ } = bounds;
-      let triangle;
-      eachCell(minX - SEARCH_PAD, minZ - SEARCH_PAD, maxX + SEARCH_PAD, maxZ + SEARCH_PAD, key => {
+      const y = Math.max(ay, by, cy);
+      let paving;
+      if (coversGrass) eachCell(minX - SEARCH_PAD, minZ - SEARCH_PAD, maxX + SEARCH_PAD, maxZ + SEARCH_PAD, key => {
         const cell = this.cells.get(key);
-        if (cell) cell.paving.push(triangle ??= { ring, bounds, edges: edgesOf(ring), y: Math.max(vertices[i + 1], vertices[i + 4], vertices[i + 7]) });
+        if (cell) cell.paving.push(paving ??= { ring, bounds, edges: edgesOf(ring), y });
+      });
+      if (!supportsFeet) continue;
+      const determinant = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(determinant) < 1e-8) continue;
+      const ground = { ring, bounds, ay, by, cy, y, determinant };
+      eachCell(minX, minZ, maxX, maxZ, key => {
+        let cell = this.groundCells.get(key);
+        if (!cell) this.groundCells.set(key, cell = []);
+        cell.push(ground);
       });
     }
+  }
+
+  groundHeightAt(x, z, floor, ceiling) {
+    const cell = this.groundCells.get(cellKey(x, z));
+    if (!cell) return floor;
+    for (const { ring, bounds, ay, by, cy, y, determinant } of cell) {
+      if (y <= floor || x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) continue;
+      const [ax, az, bx, bz, cx, cz] = ring;
+      const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / determinant;
+      const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / determinant;
+      const w = 1 - u - v;
+      if (Math.min(u, v, w) < -1e-6) continue;
+      const height = ay === y && by === y && cy === y ? y : ay * u + by * v + cy * w;
+      if (height > floor && height <= ceiling) floor = height;
+    }
+    return floor;
   }
 
   supports(x, z, radius, y) {

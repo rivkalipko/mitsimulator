@@ -13,12 +13,16 @@ export const mediaU = [0.9142, -0.4053], mediaV = [-0.4053, -0.9142];
 export const mediaAt = (u, v) => [mediaOrigin[0] + mediaU[0] * u + mediaV[0] * v, mediaOrigin[1] + mediaU[1] * u + mediaV[1] * v];
 export const mediaEntryHeight = 1.10;
 export const upperCourtHeight = 1.38;
+const lowerCourtHeight = 0.093;
 const mediaRectangle = (u0, v0, u1, v1) => [mediaAt(u0, v0), mediaAt(u1, v0), mediaAt(u1, v1), mediaAt(u0, v1)].flat();
 
+// The tops of the granite stairs and the upper plaza meet along this edge.
+const lowerStairUpperEast = [432.84, -172.0];
+const lowerStairUpperWest = [407.34, -174.57];
 const upperCourt = [
   326.2,-197.05, 375.44,-193.02, 378.02,-218.14, 381.0,-220.17, 389.11,-220.58,
   450.96,-213.54, 450.25,-204.06, 449.4,-194.8, 447.45,-176.21, 447.15,-168.15,
-  432.79,-169.6, 432.85,-171.96, 407.37,-174.54, 406.9,-173.75, 406.54,-169.51,
+  432.79,-169.6, ...lowerStairUpperEast, ...lowerStairUpperWest, 406.9,-173.75, 406.54,-169.51,
   406.26,-168.35, 405.32,-166.51, 404.22,-165.29, 402.55,-164.23, 391.0,-159.0,
   387.22,-168.14, 380.86,-165.54, 358.05,-155.58, 348.34,-156.08, 342.39,-169.35,
   346.06,-171.01, 344.74,-173.98, 348.17,-174.82, 347.82,-175.96, 345.96,-178.64,
@@ -33,7 +37,7 @@ const upperLawns = [
     346.8,-177.98, 348.22,-174.82, 352.7,-169.65, 355.1,-169.92, 376.2,-179.9, 377.5,-192.6, 375.3,-192.5],
 ];
 const checker = [406.94,-174.56, 432.82,-172.04, 443.96,-170.93, 444.73,-178.77, 407.93,-182.5];
-const lowerStair = [432.84,-172.0, 432.42,-167.83, 406.92,-170.4, 407.34,-174.57];
+const lowerStair = [...lowerStairUpperEast, 432.42,-167.83, 406.92,-170.4, ...lowerStairUpperWest];
 const amesStair = [348.34,-156.09, 345.4,-154.76, 338.11,-171.0, 344.69,-173.98,
   346.04,-171.01, 342.39,-169.35];
 const e25RearStair = [407.62,-247.89, 406.88,-240.51, 403.54,-240.85, 404.28,-248.23];
@@ -45,12 +49,18 @@ const healthSouthStair = [444.71,-127.95, 442.78,-108.61, 440.87,-110.45, 442.31
 const healthEastStair = [479.81,-214.98, 478.89,-206.0, 477.67,-206.11, 478.38,-214.51,
   478.15,-215.78, 477.30,-216.91, 476.03,-217.54, 476.15,-218.71, 478.23,-217.94, 479.38,-216.71];
 
+// Along the west planting bed, both footprints follow the same surveyed edge.
+const lowerLawnAtPathNorth = [398.073019, -151.611680];
+const lowerLawnNorthCorner = [411.06, -157.34];
+const lowerLawnEastCorner = [423.3, -129.0];
+const lowerLawnAtPathSouth = [417.274505, -126.418296];
 const lowerWalk = [407.02,-170.32, 432.42,-167.75, 425.19,-159.33, 423.01,-149.42,
   430.21,-131.08, 440.61,-106.53, 443.44,-99.64, 437.02,-97.72, 430.99,-101.03,
-  427.91,-102.99, 418.02,-124.81, 411.22,-139.48, 406.40,-151.32, 397.55,-151.63,
-  390.68,-158.95, 402.61,-164.17, 406.80,-168.41];
+  427.91,-102.99, 418.02,-124.81, ...lowerLawnAtPathSouth, ...lowerLawnEastCorner, ...lowerLawnNorthCorner,
+  ...lowerLawnAtPathNorth, 397.55,-151.63, 390.68,-158.95, 402.61,-164.17, 406.80,-168.41];
 const lowerLawns = [
-  [395.53,-150.49, 411.06,-157.34, 423.3,-129.0, 410.09,-123.34, 406.5,-125.22],
+  [395.53,-150.49, ...lowerLawnAtPathNorth, ...lowerLawnNorthCorner, ...lowerLawnEastCorner,
+    ...lowerLawnAtPathSouth, 410.09,-123.34, 406.5,-125.22],
   [425.16,-167.98, 432.8,-167.73, 432.92,-168.48, 447.08,-167.45, 443.03,-130.82,
     440.52,-109.85, 422.65,-150.57],
 ];
@@ -128,10 +138,10 @@ export function addMediaCampusGrades(site) {
   site.add(checker, upperCourtHeight + 0.011, 'checker');
   for (const ring of upperLawns) site.add(ring, upperCourtHeight + 0.035, 'garden');
   site.areas.push({n:'Fleischner Upper Courtyard',p:upperCourt}, {n:'Fleischner Lower Courtyard',p:lowerWalk});
-  site.add(lowerWalk, 0.093, 'plaza');
+  site.add(lowerWalk, lowerCourtHeight, 'plaza');
   site.add(lowerLawns[0], gradeBetween([418,-144],[402,-145],0.08,0.36), 'garden');
   site.add(lowerLawns[1], gradeBetween([425,-155],[442,-150],0.12,0.33), 'garden');
-  site.steps(lowerStair, [419.67,-169.21],[420.08,-173.3],0.093,upperCourtHeight,8,'granite');
+  site.steps(lowerStair, [419.67,-169.21],[420.08,-173.3],lowerCourtHeight,upperCourtHeight,8,'granite');
   site.steps(amesStair,[341.78,-162.88],[344.79,-164.23],0.082,upperCourtHeight,8,'granite');
   const avenueRamp = [325.05,-183.47, 339.03,-181.96, 341.76,-181.41, 343.87,-180.50, 345.96,-178.64,
     347.82,-175.96, 348.17,-174.82, 344.74,-173.98, 344.25,-175.12, 343.39,-176.45, 341.93,-177.51,

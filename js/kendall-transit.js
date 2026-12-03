@@ -254,7 +254,7 @@ function wing(world, group, b) {
 
 function stripedPavers() {
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.87,
-    polygonOffset:true,polygonOffsetFactor:-16,polygonOffsetUnits:-16});
+    polygonOffset:true,polygonOffsetUnits:-16});
   material.onBeforeCompile=(shader)=>{
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 plazaXY;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nplazaXY = position.xz;');
@@ -283,7 +283,9 @@ export function buildKendallTransit(world, group) {
   const b = {masonry:new Acc(),glass:new Acc(),metal:new Acc(),shell:new Acc(),soffit:new Acc(),light:new Acc()};
   const stones=new Acc();
   addFlatPoly(stones,plaza,kendallTransitCuts.map(({ring})=>ring),.113,color('#b1ada2'));
-  const paving = new THREE.Mesh(stones.geometry(),stripedPavers());
+  const geometry = stones.geometry();
+  world.lawnPlacement.addGround(geometry, true);
+  const paving = new THREE.Mesh(geometry,stripedPavers());
   paving.name='Kendall gateway striped paving';
   paving.receiveShadow=true;
   group.add(paving);

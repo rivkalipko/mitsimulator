@@ -121,7 +121,7 @@ export function buildStreet(scene, world) {
     }
   }
   if (!zebra.empty) {
-    const m = new THREE.Mesh(zebra.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -9 }));
+    const m = new THREE.Mesh(zebra.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -9 }));
     m.receiveShadow = true; group.add(m);
   }
   // ---------------- traffic signals at junctions of major streets

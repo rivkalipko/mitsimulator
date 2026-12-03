@@ -580,7 +580,7 @@ function updatePlayer(dt) {
     player.bikeBlocked = backing || !!vehicle || !!inFront;
     player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3);
   } else {
-    let maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? 7.6 : 4.1;
+    let maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? 7.6 : 1.85;
     if (fun.speed && !player.swimming) maxS *= 1.9;
     const acc = player.onGround || player.swimming ? 12 : harpoon.momentum ? .85 : 3.2;
     if (pull) player.climbing = false;
@@ -708,6 +708,7 @@ function updatePlayer(dt) {
   player.prevHeading = player.heading;
   animatePerson(person, dt, {
     speed: hs, mode, turnRate, crank: bike.crank, steer: bike.steerA,
+    running: inp.run, travelX: player.x - startX, travelZ: player.z - startZ, heading: player.heading,
     verticalSpeed: player.vy, airTime: player.airT, landingSpeed: !wasGrounded && player.onGround ? landingSpeed : 0,
     climbHeight: player.y,
   });

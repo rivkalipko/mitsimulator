@@ -281,9 +281,30 @@ function comptonCourt(site) {
   site.add(joining.sort((a,b)=>facing(a)-facing(b)).flat(),2.54,'granite');
   const lower = [[112.82,-151.98,.32],[115.8,-153.45,.61],[120.63,-155.60,.61],
     [121.84,-159.57,.61],[121.42,-162.72,.82],[121.15,-167.08,1.15],[120.70,-172.88,1.48]];
-  for(let i=1;i<lower.length;i++) {
-    const a=lower[i-1], b=lower[i], dx=b[0]-a[0], dz=b[1]-a[1], len=dx*dx+dz*dz;
-    site.add(ribbon(a,b,2.26),(x,z)=>THREE.MathUtils.lerp(a[2],b[2],THREE.MathUtils.clamp(((x-a[0])*dx+(z-a[1])*dz)/len,0,1)),'granite');
+  const normals = lower.slice(1).map(([x, z], i) => {
+    const [prevX, prevZ] = lower[i];
+    return new THREE.Vector2(z - prevZ, prevX - x).normalize();
+  });
+  // Each slope starts at the same cross section where the previous one ends.
+  const sections = lower.map(([x, z, y], i) => {
+    const before = normals[i - 1] ?? normals[i], after = normals[i] ?? before;
+    const miter = before.clone().add(after).multiplyScalar(1.13 / (1 + before.dot(after)));
+    const direction = new THREE.Vector2(-miter.y, miter.x).normalize();
+    return {
+      left: [x + miter.x, z + miter.y],
+      right: [x - miter.x, z - miter.y],
+      height: y,
+      forward: (px, pz) => (px - x) * direction.x + (pz - z) * direction.y,
+    };
+  });
+  for (let i = 1; i < sections.length; i++) {
+    const a = sections[i - 1], b = sections[i];
+    const grade = (x, z) => {
+      const distance = a.forward(x, z);
+      const weight = THREE.MathUtils.clamp(distance / (distance - b.forward(x, z)), 0, 1);
+      return THREE.MathUtils.lerp(a.height, b.height, weight);
+    };
+    site.add([...a.left, ...a.right, ...b.right, ...b.left], grade, 'granite');
   }
 }
 

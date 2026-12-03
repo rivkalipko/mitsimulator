@@ -59,7 +59,7 @@ export function addKendallOpenSpace(site) {
   site.trees.push(...treeWells.flatMap(([x,z]) => [x,z]));
 }
 
-export function buildKendallOpenSpace(group) {
+export function buildKendallOpenSpace(world, group) {
   const paving = new Acc(true, 0.81), timber = new Acc(true, 0.57), boards = new Acc();
   for (const [row, [v0,v1,...indices]] of ribbons.entries()) {
     // Match the interruption across Hayward Street and end at the building walk.
@@ -89,8 +89,10 @@ export function buildKendallOpenSpace(group) {
     return 211 + 20 * hash1(Math.floor(x / 16)) + 17 * hash1(x * 2) + 5 * hash1(x + y * 64);
   });
   for (const [acc,map] of [[paving,pavers], [timber,planks], [boards,null]]) {
-    const mesh = new THREE.Mesh(acc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.93,
-      polygonOffset: acc === paving, polygonOffsetFactor: -16, polygonOffsetUnits: -16 }));
+    const geometry = acc.geometry();
+    if (acc === paving) world.lawnPlacement.addGround(geometry, true);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.93,
+      polygonOffset: acc === paving, polygonOffsetUnits: -16 }));
     mesh.receiveShadow = true;
     mesh.castShadow = acc === boards;
     root.add(mesh);

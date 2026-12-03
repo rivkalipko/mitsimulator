@@ -11,18 +11,25 @@ import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { buildDuPontCourts, DU_PONT_SURFACES } from './du-pont.js';
 import { buildGrandJunction, GRAND_JUNCTION } from './grand-junction.js';
 import { AUDITED_ROOF_COLORS } from './campus-roof-colors.js';
-import { cutGroundGeometry, terrainWaterPlane, triangulateTerrainCuts } from './terrain-cuts.js';
+import { cutGroundGeometry, footwayCuts, terrainWaterPlane, triangulateTerrainCuts } from './terrain-cuts.js';
 import { buildKresgeOval, kresgeOvalHeight, kresgeOvalMatches, STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { fixtureLanes, footprintBounds } from './fixture-clearance.js';
 import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-courtyard.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { LawnPlacement } from './lawn-placement.js';
 import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
+import { addRibbon, joinGroundPaths } from './ground-ribbons.js';
+
+export { addRibbon };
 
 export const WATER_Y = -1.3;
 export const STEP = 0.55;
 export const SMOOT = 1.7018;
 const CELL = 32;
+const LAWN_LEVEL = 0.02;
+const BRIDGE_DECK = { width: 21.5, top: 0.1, endExtension: 2 };
+const BRIDGE_WALK = { distance: 8.6, width: 3.6, top: 0.16 };
+const BRIDGE_CURB = { distance: 6.75, width: 0.25, top: 0.25 };
 const TAU = Math.PI * 2;
 const DOME_COLUMNS = 40;
 const DOME_RINGS = 12;
@@ -339,30 +346,6 @@ export function addBox(acc, cx, cy, cz, sx, sy, sz, ry, col) {
   for (const [a, b, d, e] of faces) { acc.tri(...p[a], ...p[b], ...p[d], col); acc.tri(...p[a], ...p[d], ...p[e], col); }
 }
 
-export function addRibbon(acc, pts, w, y, col, offset = 0) {
-  const n = pts.length / 2; if (n < 2) return;
-  const L = [], R = [];
-  for (let i = 0; i < n; i++) {
-    const x = pts[i * 2], z = pts[i * 2 + 1];
-    let dx0 = 0, dz0 = 0, dx1 = 0, dz1 = 0;
-    if (i > 0) { dx0 = x - pts[i * 2 - 2]; dz0 = z - pts[i * 2 - 1]; const l = Math.hypot(dx0, dz0) || 1; dx0 /= l; dz0 /= l; }
-    if (i < n - 1) { dx1 = pts[i * 2 + 2] - x; dz1 = pts[i * 2 + 3] - z; const l = Math.hypot(dx1, dz1) || 1; dx1 /= l; dz1 /= l; }
-    if (i === 0) { dx0 = dx1; dz0 = dz1; }
-    if (i === n - 1) { dx1 = dx0; dz1 = dz0; }
-    let nx = dz0 + dz1, nz = -(dx0 + dx1); let l = Math.hypot(nx, nz);
-    if (l < 1e-3) { nx = dz1; nz = -dx1; l = 1; }
-    nx /= l; nz /= l;
-    const dot = nx * dz1 - nz * dx1;
-    const k = 1 / Math.max(0.4, dot);
-    const a = (offset + w / 2) * k, b = (offset - w / 2) * k;
-    L.push(x + nx * a, z + nz * a); R.push(x + nx * b, z + nz * b);
-  }
-  for (let i = 0; i < n - 1; i++) {
-    const a = i * 2, b = (i + 1) * 2;
-    acc.ftri(L[a], L[a + 1], R[a], R[a + 1], R[b], R[b + 1], y, col);
-    acc.ftri(L[a], L[a + 1], R[b], R[b + 1], L[b], L[b + 1], y, col);
-  }
-}
 function dashes(pts, dash, gap) {
   const out = []; let cur = []; let t = 0, on = true;
   for (let i = 0; i < pts.length - 2; i += 2) {
@@ -658,10 +641,34 @@ export class World {
     return hit;
   }
 
+  groundSurfaceAt(x, z, ceiling = Infinity) {
+    const water = this.isWater(x, z);
+    const cut = this.terrainCutHeight(x, z);
+    let ground = water ? WATER_Y : cut ?? 0;
+    const grade = cut ?? this.surfaceGradeAt(x, z);
+    if (grade > 0 && grade > ground && grade <= ceiling) ground = grade;
+    if (!water && cut === null && this.lawnPlacement) {
+      ground = this.lawnPlacement.groundHeightAt(x, z, ground, ceiling);
+    }
+    const bridge = this.bridge;
+    if (bridge) {
+      const dx = x - bridge.ax, dz = z - bridge.az;
+      const along = dx * bridge.ux + dz * bridge.uz, across = Math.abs(dx * bridge.px + dz * bridge.pz);
+      if (along >= -BRIDGE_DECK.endExtension && along <= bridge.L + BRIDGE_DECK.endExtension &&
+        across <= BRIDGE_DECK.width / 2 && BRIDGE_DECK.top <= ceiling) {
+        ground = Math.max(ground, BRIDGE_DECK.top);
+        if (along >= 0 && along <= bridge.L) {
+          for (const { distance, width, top } of [BRIDGE_WALK, BRIDGE_CURB]) {
+            if (Math.abs(across - distance) <= width / 2 && top <= ceiling) ground = Math.max(ground, top);
+          }
+        }
+      }
+    }
+    return ground;
+  }
+
   groundAt(x, z, y) {
-    let g = this.typeAt(x, z) === 1 ? WATER_Y : this.terrainCutHeight(x, z) ?? 0; let on = null;
-    const grade = this.gradeAt(x, z);
-    if (grade > 0 && grade > g && grade <= y + STEP) g = grade;
+    let g = this.groundSurfaceAt(x, z, y + STEP), on = null;
     const parkedTop = this.site?.parkedTopAt(x, z) ?? 0;
     if (parkedTop > 0 && parkedTop > g && parkedTop <= y + STEP) g = parkedTop;
     for (const b of this.cands(x, z)) {
@@ -1010,10 +1017,12 @@ export class World {
     const lawn = new Acc(true, GT.grass.size);
     this.lawnPlacement = new LawnPlacement(d.G);
     const grassC = C(seasonGrass);
-    d.G.forEach((g) => { if (!kresgeOvalMatches(g)) addFlatPoly(lawn, g, null, 0.02, grassC, true, (x, z) => macro(x, z, grassC, 0.32)); });
+    d.G.forEach((g) => { if (!kresgeOvalMatches(g)) addFlatPoly(lawn, g, null, LAWN_LEVEL, grassC, true, (x, z) => macro(x, z, grassC, 0.32)); });
     for (const s of d.S) addFlatPoly(lawn, s, null, 0.025, C('#e2d3ad'));
-    const lawnMat = new THREE.MeshStandardMaterial({ map: GT.grass.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-    const lm = new THREE.Mesh(groundMesh(lawn), lawnMat); lm.receiveShadow = true; this.group.add(lm);
+    const lawnMat = new THREE.MeshStandardMaterial({ map: GT.grass.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetUnits: -2 });
+    const lawnGeometry = groundMesh(lawn);
+    this.lawnPlacement.addGround(lawnGeometry);
+    const lm = new THREE.Mesh(lawnGeometry, lawnMat); lm.receiveShadow = true; this.group.add(lm);
     this.lawnMat = lawnMat;
     buildKresgeOval(this, lawnMat, (x, z) => macro(x, z, grassC, 0.32));
     const turf = new Acc(true, GT.turf.size), track = new Acc(true, GT.grass.size);
@@ -1023,28 +1032,29 @@ export class World {
       else if (sp.includes('tennis') || sp.includes('basketball')) addFlatPoly(track, p.p, null, 0.03, C(sp.includes('tennis') ? '#4b7a8e' : '#b88f62'));
       else addFlatPoly(turf, p.p, null, 0.03, C('#ffffff'));
     }
-    const turfMat = new THREE.MeshStandardMaterial({ map: GT.turf.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 });
-    const trackMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 });
+    const turfMat = new THREE.MeshStandardMaterial({ map: GT.turf.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetUnits: -3 });
+    const trackMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetUnits: -3 });
     for (const [a, m] of [[turf, turfMat], [track, trackMat]]) if (!a.empty) {
       const geometry = groundMesh(a);
-      this.lawnPlacement.addPaving(geometry);
+      this.lawnPlacement.addGround(geometry, true);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, 2.4), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
+    const unpavedPaths = new Acc(true, walks.uvs);
     const RC = {
       motorway: C('#eeeeee'), trunk: C('#eeeeee'), primary: C('#f2f2f2'), secondary: C('#f5f5f5'), tertiary: C('#f7f7f7'),
       residential: C('#ffffff'), unclassified: C('#ffffff'), service: C('#ffffff'), busway: C('#e0a090'), living_street: C('#ffffff'),
       motorway_link: C('#eeeeee'), trunk_link: C('#eeeeee'), primary_link: C('#f2f2f2'), track: C('#f0dcb0'),
     };
     const yellow = C('#d9b13b'), white = C('#e9e8e2');
-    for (const r of d.R) {
+    for (const r of joinGroundPaths(d.R)) {
       if (r.vassarCycleTrack) continue;
       const onBridge = r.b && r.n === 'Massachusetts Avenue';
       if (['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k)) {
         const y = onBridge ? 0.14 : 0.06;
         if (r.k === 'pedestrian') addRibbon(bricks, r.p, r.w, y + 0.007, C('#ffffff'));
-        else if (r.k === 'path') addRibbon(walks, r.p, r.w, y, C('#d8c8a8'));
-        else if (r.k === 'cycleway') addRibbon(roads, r.p, r.w, y, C('#c48a7c'));
+        else if (r.k === 'path') addRibbon(unpavedPaths, r.p, r.w, y, C('#d8c8a8'));
+        else if (r.k === 'cycleway') addRibbon(roads, r.p, r.w, y - 0.006, C('#c48a7c'));
         else addRibbon(walks, r.p, r.w, y, C('#ffffff'));
         continue;
       }
@@ -1062,15 +1072,17 @@ export class World {
       }
     }
     if (this.vassarCycleTracks) drawVassarCycleTracks(this, roads, white);
-    const roadMat = new THREE.MeshStandardMaterial({ map: GT.asphalt.map, normalMap: GT.asphalt.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 });
-    const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6 });
-    const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -8 });
-    const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 });
+    // Break equal-depth ties without shifting close-to-ground geometry by screen pixels.
+    const roadMat = new THREE.MeshStandardMaterial({ map: GT.asphalt.map, normalMap: GT.asphalt.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -4 });
+    const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
+    const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -8 });
+    const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -8 });
     const roadCuts = this.site?.roadCuts ?? [];
     const roadCutters = roadCuts.length ? [...cutters, ...triangulateTerrainCuts(roadCuts)] : cutters;
-    for (const [a, m] of [[roads, roadMat], [walks, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
-      const geometry = cutGroundGeometry(a.geometry(), roadCutters);
-      if (a !== marks) this.lawnPlacement.addPaving(geometry);
+    for (const [a, m] of [[roads, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
+      const cuts = a === unpavedPaths ? [...roadCutters, ...footwayCuts(new Float32Array(walks.pos))] : roadCutters;
+      const geometry = cutGroundGeometry(a.geometry(), cuts);
+      if (a !== marks) this.lawnPlacement.addGround(geometry, true);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     this.roadMat = roadMat;
@@ -1145,11 +1157,11 @@ export class World {
     const ang = Math.atan2(ux, uz);
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
     const side = C('#8a857a'), rail = C('#3f464c'), walk = C('#c9c4b9'), stone = C('#a49d8f');
-    addBox(acc, mx, -0.75, mz, 21.5, 1.7, L + 4, ang, side);
+    addBox(acc, mx, BRIDGE_DECK.top - 0.85, mz, BRIDGE_DECK.width, 1.7, L + BRIDGE_DECK.endExtension * 2, ang, side);
     addBox(acc, mx, -1.75, mz, 20.5, 0.4, L + 4, ang, C('#6f6a61'));
     for (const s of [-1, 1]) {
-      addBox(acc, mx + px * s * 8.6, 0.11, mz + pz * s * 8.6, 3.6, 0.1, L, ang, walk);
-      addBox(acc, mx + px * s * 6.75, 0.15, mz + pz * s * 6.75, 0.25, 0.2, L, ang, stone);
+      addBox(acc, mx + px * s * BRIDGE_WALK.distance, BRIDGE_WALK.top - 0.05, mz + pz * s * BRIDGE_WALK.distance, BRIDGE_WALK.width, 0.1, L, ang, walk);
+      addBox(acc, mx + px * s * BRIDGE_CURB.distance, BRIDGE_CURB.top - 0.1, mz + pz * s * BRIDGE_CURB.distance, BRIDGE_CURB.width, 0.2, L, ang, stone);
       addBox(acc, mx + px * s * 10.55, 1.12, mz + pz * s * 10.55, 0.14, 0.1, L, ang, rail);
       addBox(acc, mx + px * s * 10.55, 0.3, mz + pz * s * 10.55, 0.18, 0.14, L, ang, rail);
       for (let t = 1; t < L; t += 1.2) {
