@@ -37,6 +37,10 @@ export function prepareNorthBuildingAudit(data) {
   // one edge on the façade below, where the full-height export doubled the glazing.
   if (nw22Shell && nw22Penthouse && nw22Penthouse.h > nw22Shell.h) nw22Penthouse.m = nw22Shell.h;
 
+  const warehouseRoof = data.B.find(({ ref, p, m }) => ref === 'NW30' && !m && p[0] === -640 && p[1] === 126);
+  const warehousePenthouse = data.B.find(({ ref, p, m }) => ref === 'NW30' && m === 21.5 && p[0] === -632.4 && p[1] === 126.6);
+  if (warehouseRoof && warehousePenthouse) warehousePenthouse.m = warehouseRoof.h;
+
   const random = data.B.find((record) => record.ref === 'NW61' && record.p[0] === -521.3 && record.p[1] === -246.4);
   if (random) random.p = randomHall;
 

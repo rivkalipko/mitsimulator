@@ -58,13 +58,13 @@ function cylAlong(acc, x, y, z, r, len, ax, az, col, seg = 16) {
   }
 }
 // fluted Ionic column with entasis, Attic base, volute capital and abacus
-function ionicColumn(acc, F, t, d, y0, h, r) {
+function ionicColumn(acc, world, F, t, d, y0, h, r) {
   const [x, z] = F.at(t, d);
   const seg = 48;
   const ring = (yy, rad, flute) => { const a = []; for (let i = 0; i < seg; i++) { const q = (i / seg) * TAU; const rr = rad * (flute && i % 2 ? 0.93 : 1); a.push([x + Math.cos(q) * rr, yy, z + Math.sin(q) * rr]); } return a; };
   const band = (y1, r1, y2, r2, col, flute = false) => { const A = ring(y1, r1, flute), B = ring(y2, r2, flute); for (let i = 0; i < seg; i++) { const j = (i + 1) % seg; acc.tri(...A[i], ...B[j], ...A[j], col); acc.tri(...A[i], ...B[i], ...B[j], col); } };
   const baseH = 0.75, capH = 1.05, shaftH = h - baseH - capH;
-  addBox(acc, x, y0 + 0.17, z, r * 2.7, 0.34, r * 2.7, F.ry, STONE_D);
+  solidFacadeBox(acc, world, F, t, d, y0 + 0.17, r * 2.7, 0.34, r * 2.7, STONE_D);
   band(y0 + 0.34, r * 1.28, y0 + 0.5, r * 1.24, STONE); band(y0 + 0.5, r * 1.24, y0 + 0.56, r * 1.12, STONE_D);
   band(y0 + 0.56, r * 1.12, y0 + 0.66, r * 1.16, STONE); band(y0 + 0.66, r * 1.16, y0 + baseH, r * 1.02, STONE);
   const N = 10;
@@ -74,6 +74,12 @@ function ionicColumn(acc, F, t, d, y0, h, r) {
     band(y0 + baseH + shaftH * a, ra, y0 + baseH + shaftH * b, rb, STONE, true);
   }
   const top = y0 + baseH + shaftH, rt = r * 0.87;
+  const solidCylinder = (base, top, radius) => {
+    const footprint = ring(0, radius, false).flatMap(([x, , z]) => [x, z]);
+    synthetic(world, { ring: footprint, base, top });
+  };
+  solidCylinder(y0 + 0.34, y0 + baseH, r * 1.16);
+  solidCylinder(y0 + baseH, top + 0.36, r * 0.94);
   band(top, rt, top + 0.12, rt * 1.06, STONE_L); band(top + 0.12, rt * 1.06, top + 0.36, rt * 1.18, STONE_L);
   // volutes seen from the front as spirals: two horizontal cylinders along the depth axis
   for (const side of [-1, 1]) {
@@ -81,8 +87,8 @@ function ionicColumn(acc, F, t, d, y0, h, r) {
     cylAlong(acc, vx, top + 0.5, vz, 0.34 * (r / 0.8), r * 1.9, -F.ux, -F.uz, STONE_L);
     cylAlong(acc, vx + F.fx * side * 0.02, top + 0.5, vz + F.fz * side * 0.02, 0.16 * (r / 0.8), r * 1.95, -F.ux, -F.uz, STONE_D, 10);
   }
-  fbox(acc, F, t, d, top + 0.72, r * 2.0, 0.22, r * 1.8, STONE);
-  fbox(acc, F, t, d, top + capH - 0.12, r * 2.55, 0.24, r * 2.55, STONE_L);
+  solidFacadeBox(acc, world, F, t, d, top + 0.72, r * 2.0, 0.22, r * 1.8, STONE);
+  solidFacadeBox(acc, world, F, t, d, top + capH - 0.12, r * 2.55, 0.24, r * 2.55, STONE_L);
 }
 // plain Tuscan column: square plinth, torus base, smooth tapering shaft, echinus and square abacus
 function tuscanColumn(acc, F, t, d, y0, h, r, col = STONE, colD = STONE_D, colL = STONE_L) {
@@ -185,6 +191,13 @@ function synthetic(world, rec) {
   return b;
 }
 
+function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color) {
+  fbox(acc, F, t, d, y, width, height, depth, color);
+  const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([side, end]) =>
+    F.at(t + side * width / 2, d + end * depth / 2));
+  synthetic(world, { ring, base: y - height / 2, top: y + height / 2 });
+}
+
 export function buildLandmarks(scene, world) {
   const group = new THREE.Group(); scene.add(group);
   const stone = new Acc(); const colliders = [];
@@ -217,24 +230,25 @@ export function buildLandmarks(scene, world) {
       F = frameAt(cxm, czm, nx, nz);
       world.removeBuildings((b) => b === strip);
     } else { const f = exitPoint(world, '10', gd.cx, gd.cz, ux, uz, 20); F = frameAt(f.x, f.z, ux, uz); W = 43.6; }
+    const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     // three broad steps up to the stylobate
-    for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; fbox(stone, F, 0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D); }
+    for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; solid(0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D); }
     const y0 = 0.9, colD = 3.3, colH = 14.6;
     for (let i = 0; i < 10; i++) {
       const t = -W / 2 + 2.4 + i * (W - 4.8) / 9;
-      ionicColumn(stone, F, t, colD, y0, colH, 0.79);
-      const [x, z] = F.at(t, colD); colliders.push({ x, z, r: 1.0, base: 0, top: 21 });
+      ionicColumn(stone, world, F, t, colD, y0, colH, 0.79);
     }
-    for (const s of [-1, 1]) { fbox(stone, F, s * (W / 2 + 0.5), (colD + 0.9) / 2, y0 + colH / 2, 2.0, colH, colD + 0.9, STONE); const [x, z] = F.at(s * (W / 2 + 0.5), colD / 2); colliders.push({ x, z, r: 1.4, base: 0, top: 21 }); }
+    for (const s of [-1, 1]) solid(s * (W / 2 + 0.5), (colD + 0.9) / 2, y0 + colH / 2, 2.0, colH, colD + 0.9, STONE);
     // entablature: architrave, inscribed frieze, dentil cornice, blocking course
     const ey = y0 + colH, ed = colD + 1.3;
-    fbox(stone, F, 0, ed / 2, ey + 0.32, W + 5.2, 0.64, ed, STONE_D);
-    fbox(stone, F, 0, ed / 2 + 0.05, ey + 1.02, W + 5.3, 0.76, ed + 0.1, STONE);
-    fbox(stone, F, 0, ed / 2 + 0.1, ey + 2.4, W + 5.2, 2.0, ed + 0.2, STONE);
+    solid(0, ed / 2, ey + 0.32, W + 5.2, 0.64, ed, STONE_D);
+    solid(0, ed / 2 + 0.05, ey + 1.02, W + 5.3, 0.76, ed + 0.1, STONE);
+    solid(0, ed / 2 + 0.1, ey + 2.4, W + 5.2, 2.0, ed + 0.2, STONE);
+    solid(0, ed / 2 + 0.11, ey + 3.52, W + 5.2, 0.24, ed + 0.22, STONE_D);
     for (let t = -W / 2 - 2.4; t <= W / 2 + 2.4; t += 0.55) fbox(stone, F, t, ed + 0.32, ey + 3.52, 0.26, 0.26, 0.22, STONE_L);
-    fbox(stone, F, 0, (ed + 0.7) / 2, ey + 3.82, W + 6.2, 0.36, ed + 0.7, STONE_L);
-    fbox(stone, F, 0, (ed + 1.0) / 2, ey + 4.12, W + 6.6, 0.26, ed + 1.0, STONE);
-    fbox(stone, F, 0, (ed - 0.2) / 2, ey + 4.75, W + 4.8, 1.0, ed - 0.2, STONE_D);
+    solid(0, (ed + 0.7) / 2, ey + 3.82, W + 6.2, 0.36, ed + 0.7, STONE_L);
+    solid(0, (ed + 1.0) / 2, ey + 4.12, W + 6.6, 0.26, ed + 1.0, STONE);
+    solid(0, (ed - 0.2) / 2, ey + 4.75, W + 4.8, 1.0, ed - 0.2, STONE_D);
     // coffered soffit between the facade and the colonnade
     const dark = C('#a39b88');
     for (let t = -W / 2 + 1.2; t < W / 2 - 1; t += 2.17) for (const d of [0.95, 2.35]) fbox(stone, F, t, d, ey - 0.03, 1.6, 0.04, 1.05, dark);
@@ -242,13 +256,7 @@ export function buildLandmarks(scene, world) {
     // three red doors at the foot of the colonnade
     for (const t of [-(W - 4.8) / 18 * 2, 0, (W - 4.8) / 18 * 2]) doorLeaves(stone, F, t, y0, 2.6, 4.6, C('#8e2c25'));
     out.portico = { x: F.cx, z: F.cz };
-    world.extraGround = world.extraGround || [];
-    world.extraGround.push((x, z) => {
-      const dx = x - F.cx, dz = z - F.cz; const t = dx * F.fx + dz * F.fz, d = dx * F.ux + dz * F.uz;
-      if (Math.abs(t) > W / 2 + 4.3 || d < 0 || d > 7.4) return null;
-      return d < 5.8 ? 0.9 : d < 6.6 ? 0.6 : 0.3;
-    });
-    out.porticoTop = ey + 5.3;
+    out.porticoTop = ey + 5.25;
     const [lx, lz] = F.at(0, 5.5); out.lobby10 = { x: lx, z: lz, ux: F.ux, uz: F.uz };
     // the drum: plain dressed stone with a cornice, a base moulding and the MCMXVI tablet
     const parts10 = world.byRef.get('10')?.parts || [];
@@ -310,27 +318,29 @@ export function buildLandmarks(scene, world) {
     const span = Math.hypot(fx1 - fx0, fz1 - fz0);
     const ux = (fz0 - fz1) / span, uz = (fx1 - fx0) / span;
     const F = frameAt((ax + bx) / 2, (az + bz) / 2, ux, uz);
+    world.removeBuildings((b) => b === lobbyAttic);
+    const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 10, stD = 0.42, styl = 3.8;
-    fbox(stone, F, 0, styl / 2, stH / 2, 25, stH, styl, STONE_D);
-    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; fbox(stone, F, 0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D); }
-    for (const s of [-1, 1]) { fbox(stone, F, s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE); }
+    solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D);
+    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D); }
+    for (const s of [-1, 1]) solid(s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE);
     const y0 = stH, colH = 12.4;
-    for (const t of [-6.45, -2.15, 2.15, 6.45]) { ionicColumn(stone, F, t, 2.0, y0, colH, 0.72); const [x, z] = F.at(t, 2.0); colliders.push({ x, z, r: 0.95, base: 0, top: 18 }); }
-    for (const s of [-1, 1]) { fbox(stone, F, s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE); const [x, z] = F.at(s * 10.55, 1.65); colliders.push({ x, z, r: 1.8, base: 0, top: 18 }); }
+    for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(stone, world, F, t, 2.0, y0, colH, 0.72);
+    for (const s of [-1, 1]) solid(s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE);
     const ey = y0 + colH, ed = 3.45;
-    fbox(stone, F, 0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
-    fbox(stone, F, 0, ed / 2 + 0.05, ey + 1.95, 25.3, 1.5, ed + 0.1, STONE);
+    solid(0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
+    solid(0, ed / 2 + 0.05, ey + 1.95, 25.3, 1.5, ed + 0.1, STONE);
+    solid(0, ed / 2 + 0.065, ey + 2.82, 25.3, 0.24, ed + 0.13, STONE_D);
     for (let t = -12.1; t <= 12.1; t += 0.55) fbox(stone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
-    fbox(stone, F, 0, (ed + 0.6) / 2, ey + 3.12, 26.1, 0.36, ed + 0.6, STONE_L);
+    solid(0, (ed + 0.6) / 2, ey + 3.12, 26.1, 0.36, ed + 0.6, STONE_L);
     const founder = inscription(group, 'WILLIAM BARTON ROGERS FOVNDER', F, 0, ed + 0.12, ey + 1.95, 21.4, 0.96);
     founder.name = 'Lobby 7 founder inscription';
 
     const atticBase = ey + 3.29, atticTop = lobbyAttic.top;
     const backing = -0.3, atticDepth = front - backing;
-    fbox(stone, F, 0, (front + backing) / 2, (atticBase + atticTop) / 2,
-      span, atticTop - atticBase, atticDepth, STONE);
-    fbox(stone, F, 0, (front + backing) / 2, atticTop - 0.08, span + 0.16, 0.17, atticDepth + 0.15, STONE_L);
+    solid(0, (front + backing) / 2, (atticBase + atticTop) / 2, span, atticTop - atticBase, atticDepth, STONE);
+    solid(0, (front + backing) / 2, atticTop - 0.08, span + 0.16, 0.17, atticDepth + 0.15, STONE_L);
 
     const plaqueWidth = span - 2.15, plaqueY = atticTop - 1.72;
     for (const side of [-1, 1]) {
@@ -393,14 +403,6 @@ export function buildLandmarks(scene, world) {
     }
     const [lx, lz] = F.at(0, styl + nSteps * stD + 1.5);
     out.lobby7 = { x: lx, z: lz, ux, uz };
-    // walkable stylobate and steps
-    world.extraGround = world.extraGround || [];
-    world.extraGround.push((x, z) => {
-      const dx = x - F.cx, dz = z - F.cz; const t = dx * F.fx + dz * F.fz, d = dx * F.ux + dz * F.uz;
-      if (Math.abs(t) > 12.4 || d < 0) return null;
-      if (d <= styl) return stH;
-      const k = Math.floor((d - styl) / stD); return k < nSteps ? stH - (k + 1) * stH / nSteps + stH / nSteps : null;
-    });
   }
 
   // ---------------- Kresge Auditorium: one eighth of a sphere resting on three points
@@ -423,25 +425,58 @@ export function buildLandmarks(scene, world) {
     const h0 = (rc * rc - H * H) / (2 * H), R = H + h0;
     const shellY = (x, z) => Math.max(0, Math.sqrt(Math.max(0, R * R - (x - ox) ** 2 - (z - oz) ** 2)) - h0);
     const shell = new Acc(true, 6), glass = new Acc(true);
-    const N = 30; const shellC = C('#d9d6cf');
-    const pt = (i, j) => { const a = i / N, b = j / N, c = 1 - a - b; const x = ax * c + bx * a + cx * b, z = az * c + bz * a + cz * b; return [x, shellY(x, z) + 0.05, z]; };
+    const N = 30, thickness = 0.18, determinant = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    const shellC = C('#d9d6cf'), soffitC = shellC.clone().multiplyScalar(0.75);
+    const points = Array.from({ length: N + 1 }, (_, i) => Array.from({ length: N + 1 - i }, (_, j) => {
+      const a = i / N, b = j / N;
+      const x = ax + (bx - ax) * a + (cx - ax) * b, z = az + (bz - az) * a + (cz - az) * b;
+      return [x, shellY(x, z) + 0.05, z];
+    }));
+    const pt = (i, j) => points[i][j];
+    const underside = ([x, y, z]) => [x, y - thickness, z];
+    const front = determinant < 0;
+    const shellTriangle = (p, q, r) => {
+      const [b, c] = front ? [q, r] : [r, q];
+      shell.tri(...p, ...b, ...c, shellC);
+      shell.tri(...underside(p), ...underside(c), ...underside(b), soffitC);
+    };
     for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) {
-      const A = pt(i, j), B = pt(i + 1, j), Cc = pt(i, j + 1);
-      shell.tri(...A, ...B, ...Cc, shellC); shell.tri(...A, ...Cc, ...B, shellC.clone().multiplyScalar(0.75));
-      if (i + j < N - 1) { const D = pt(i + 1, j + 1); shell.tri(...B, ...D, ...Cc, shellC); shell.tri(...B, ...Cc, ...D, shellC.clone().multiplyScalar(0.75)); }
+      const B = pt(i + 1, j), Cc = pt(i, j + 1);
+      shellTriangle(pt(i, j), B, Cc);
+      if (i + j < N - 1) shellTriangle(B, pt(i + 1, j + 1), Cc);
     }
     // smooth the shell normals: recompute as radial from the sphere center
     for (let k = 0; k < shell.pos.length; k += 3) {
       const x = shell.pos[k], y = shell.pos[k + 1], z = shell.pos[k + 2];
-      const nx = x - ox, ny = y + h0, nz = z - oz; const l = Math.hypot(nx, ny, nz);
       const sgn = shell.nor[k + 1] >= 0 ? 1 : -1;
+      const nx = x - ox, ny = y + h0 + (sgn < 0 ? thickness : 0), nz = z - oz;
+      const l = Math.hypot(nx, ny, nz);
       shell.nor[k] = sgn * nx / l; shell.nor[k + 1] = sgn * ny / l; shell.nor[k + 2] = sgn * nz / l;
     }
+    const edge = (a, b) => {
+      if (front) shell.quad(b, a, underside(a), underside(b), soffitC);
+      else shell.quad(a, b, underside(b), underside(a), soffitC);
+    };
+    for (let i = 0; i < N; i++) {
+      edge(pt(i, 0), pt(i + 1, 0));
+      edge(pt(N - i, i), pt(N - i - 1, i + 1));
+      edge(pt(0, N - i), pt(0, N - i - 1));
+    }
+    // Interpolate on the same triangular grid used to draw the slab.
+    const roofHeight = (x, z) => {
+      const dx = x - ax, dz = z - az;
+      const a = THREE.MathUtils.clamp(N * (dx * (cz - az) - dz * (cx - ax)) / determinant, 0, N);
+      const b = THREE.MathUtils.clamp(N * ((bx - ax) * dz - (bz - az) * dx) / determinant, 0, N - a);
+      const i = Math.min(N - 1, Math.floor(a)), j = Math.min(N - i - 1, Math.floor(b));
+      const u = a - i, v = b - j;
+      if (u + v <= 1 || i + j === N - 1) return (1 - u - v) * pt(i, j)[1] + u * pt(i + 1, j)[1] + v * pt(i, j + 1)[1];
+      return (1 - v) * pt(i + 1, j)[1] + (u + v - 1) * pt(i + 1, j + 1)[1] + (1 - u) * pt(i, j + 1)[1];
+    };
     // glass walls under each arch, set back from the edge
-    const tri = [P[0], P[1], P[2]];
     const gx = (ax + bx + cx) / 3, gz = (az + bz + cz) / 3;
+    const glassRing = [];
     for (let e = 0; e < 3; e++) {
-      const [x1, z1] = tri[e], [x2, z2] = tri[(e + 1) % 3];
+      const [x1, z1] = P[e], [x2, z2] = P[(e + 1) % 3];
       const segs = 24; let dist = 0;
       for (let s = 0; s < segs; s++) {
         const t1 = s / segs, t2 = (s + 1) / segs;
@@ -449,7 +484,8 @@ export function buildLandmarks(scene, world) {
         const p1 = [x1 + (x2 - x1) * t1, z1 + (z2 - z1) * t1], p2 = [x1 + (x2 - x1) * t2, z1 + (z2 - z1) * t2];
         const q = (p) => { const dx = gx - p[0], dz = gz - p[1]; const l = Math.hypot(dx, dz); return [p[0] + dx / l * inset, p[1] + dz / l * inset]; };
         const a1 = q(p1), a2 = q(p2);
-        const h1 = shellY(...a1), h2 = shellY(...a2);
+        glassRing.push(...a1);
+        const h1 = roofHeight(...a1) - thickness * 0.55, h2 = roofHeight(...a2) - thickness * 0.55;
         if (h1 < 0.3 && h2 < 0.3) continue;
         const len = Math.hypot(a2[0] - a1[0], a2[1] - a1[1]);
         const nx = -(a2[1] - a1[1]) / len, nz = (a2[0] - a1[0]) / len;
@@ -462,13 +498,14 @@ export function buildLandmarks(scene, world) {
         for (const k of order) { const v = V[k]; glass.v(v[0], v[1], v[2], nx * sgn, 0, nz * sgn, col, v[3], v[4]); }
       }
     }
-    const shellMat = new THREE.MeshStandardMaterial({ map: world.groundTex.concrete.map, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
-    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.castShadow = sm.receiveShadow = true; group.add(sm);
-    const gm = new THREE.Mesh(glass.geometry(), world.facadeMats.glass); gm.castShadow = gm.receiveShadow = true; group.add(gm);
-    // physics: replace OSM parts with the shell
+    const shellMat = new THREE.MeshStandardMaterial({ map: world.groundTex.concrete.map, vertexColors: true, roughness: 0.75 });
+    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge concrete shell'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
+    const gm = new THREE.Mesh(glass.geometry(), world.facadeMats.glass); gm.name = 'Kresge inset glass walls'; gm.castShadow = gm.receiveShadow = true; group.add(gm);
+    // The slab and enclosed volume leave the apron clear below the overhang.
     world.removeBuildings((b) => b.ref === 'W16');
-    const ringPts = []; for (const [x, z] of tri) ringPts.push(x, z);
-    synthetic(world, { ring: ringPts, top: H, wallTop: 1, roof: 'shell', shell: { ox, oz, R, h0 }, name: 'W16 Kresge Auditorium', ref: 'W16' });
+    const identity = { name: 'W16 Kresge Auditorium', ref: 'W16', top: H + 0.05, roofHeight };
+    synthetic(world, { ...identity, ring: P.flat(), base: 0.05 - thickness, roof: 'shell', baseHeight: (x, z) => roofHeight(x, z) - thickness });
+    synthetic(world, { ...identity, ring: glassRing });
   }
 
   // ---------------- Green Building radome

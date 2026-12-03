@@ -24,6 +24,8 @@ const point = (f,u,v,y) => [f.x+f.tx*u+f.nx*v,y,f.z+f.tz*u+f.nz*v];
 const xz = (f,u,v) => { const [x,,z]=point(f,u,v,0); return [x,z]; };
 const rect = (f,u0,u1,v0,v1) => [...xz(f,u0,v0),...xz(f,u1,v0),...xz(f,u1,v1),...xz(f,u0,v1)];
 const studTerrace = rect(stud,29.2,53.2,-4.65,4.65);
+const studBalconyBase=5.92, studBalconyTop=6.56;
+const studBalconies=[[7.2,28.4],[53.9,74.8]].map(([a,b])=>({ a,b,ring:rect(stud,a,b,-4.48,0.78) }));
 const porterDoor = { left:27.80,right:34.65, recess:6.85 };
 const porterBase = [[4.15,2.6],[porterDoor.left,2.6],[porterDoor.left,porterDoor.recess],
   [porterDoor.right,porterDoor.recess],[porterDoor.right,2.6],[37.5,2.6],[37.5,14.4],[4.15,14.4]]
@@ -34,6 +36,8 @@ export function prepareWestSiteDetails(data) {
   if(terrace) {
     Object.assign(terrace,{p:studTerrace,m:3.20,h:4.06,westSiteStructure:true});
     data.B.push({p:rect(stud,29.78,52.62,-4.57,3.12),h:3.20,part:1,ref:terrace.ref,n:terrace.n});
+    for(const {ring} of studBalconies) data.B.push({p:ring,m:studBalconyBase,h:studBalconyTop,
+      part:1,ref:terrace.ref,n:terrace.n,westSiteStructure:true});
   }
   const w51=data.B.find(b=>b.ref==='W51' && b.m===3 && !b.westSiteStructure);
   if(w51 && !data.B.some(b=>b.ref==='W51' && b.westSiteStructure)) {
@@ -179,13 +183,11 @@ function studFront(world,m) {
       }
     }
   }
-  for(const [a,b] of [[7.2,28.4],[53.9,74.8]]) {
-    const ring=rect(stud,a,b,-4.48,0.78);
-    slab(m.stone,ring,5.92,6.56,paleConcrete);
-    walkable(world,ring,6.56);
-    rail(world,m.trim,stud,a,b,0.76,0.76,6.56);
-    rail(world,m.trim,stud,a,a,-4.44,0.76,6.56,true);
-    rail(world,m.trim,stud,b,b,-4.44,0.76,6.56,true);
+  for(const {a,b,ring} of studBalconies) {
+    slab(m.stone,ring,studBalconyBase,studBalconyTop,paleConcrete);
+    rail(world,m.trim,stud,a,b,0.76,0.76,studBalconyTop);
+    rail(world,m.trim,stud,a,a,-4.44,0.76,studBalconyTop,true);
+    rail(world,m.trim,stud,b,b,-4.44,0.76,studBalconyTop,true);
   }
 }
 
@@ -197,19 +199,23 @@ function stratton(world,m,group) {
   const spine=parts.find(p=>p.base<1&&p.area<80&&p.top>8);
   const lobbyGlass=color('#404b51');
   const ribbonGlass=color('#3c4a55');
+  const fasciaTop=3.41, upperRecess=-0.20;
   for(const f of exposedFaces(world,parts,'W20')) {
     const {part:p,lo,hi,low,high}=f;
     if(p===body) {
-      if(low<3.19&&high>0.99) {
+      if(low<fasciaTop) {
         panel(m.stone,f,lo,hi,low,Math.min(high,1.44),concrete);
         const a=lo+0.12,b=hi-0.12,y0=Math.max(low,1.44),y1=Math.min(high,2.79);
         panel(m.stone,f,lo,hi,y0,y1,concreteJoint,-0.064);
         glazing(m.glass,m.trim,f,a,b,y0,y1,Math.max(1,Math.round((b-a)/2.6)),0.003,0,lobbyGlass);
-        panel(m.stone,f,lo,hi,Math.max(low,2.79),Math.min(high,3.41),paleConcrete);
+        // The terrace cuts this face at 3.20 m, within the fascia rather than at its top.
+        panel(m.stone,f,lo,hi,Math.max(low,2.79),Math.min(high,fasciaTop),paleConcrete);
+        if(high>=fasciaTop) m.stone.quad(point(f,lo,0,fasciaTop),point(f,hi,0,fasciaTop),
+          point(f,hi,upperRecess,fasciaTop),point(f,lo,upperRecess,fasciaTop),paleConcrete);
       }
-      if(high>3.39) {
-        const b0=Math.max(low,3.41),b1=Math.min(high,10.50);
-        panel(m.stone,f,lo,hi,b0,b1,concreteJoint,-0.20);
+      if(high>fasciaTop) {
+        const b0=Math.max(low,fasciaTop),b1=Math.min(high,10.50);
+        panel(m.stone,f,lo,hi,b0,b1,concreteJoint,upperRecess);
         const count=Math.max(1,Math.round((hi-lo)/7.02)),spacing=(hi-lo)/count;
         for(let i=0;i<count;i++) {
           const a=lo+i*spacing,b=a+spacing;

@@ -1,4 +1,5 @@
 import { pip } from './world.js';
+import { footprintBounds, footprintOverlaps } from './fixture-clearance.js';
 import { SURVEYED_ROOF_LEVELS } from './campus-survey-levels.js';
 
 const officialRefs = [
@@ -47,6 +48,9 @@ export function prepareCampusAuditGeometry(data) {
       above.m = height;
     }
   }
+  const nextHouseDeck = buildings.find(({ ref, p }) => ref === 'W71' && p[0] === -836 && p[1] === 547.4);
+  const nextHouseRoofBlock = buildings.find(({ ref, p, m }) => ref === 'W71' && m === 7 && p[0] === -829.4 && p[1] === 543.1);
+  if (nextHouseDeck && nextHouseRoofBlock) nextHouseRoofBlock.m = nextHouseDeck.h;
   for (const [index, ref, x, z] of officialRefs) {
     const b = buildings[index];
     if (!b || b.ref || b.p[0] !== x || b.p[1] !== z) continue;
@@ -55,5 +59,21 @@ export function prepareCampusAuditGeometry(data) {
   }
   for (const b of serviceBuildings) {
     if (!buildings.some((actual) => actual.ref === b.ref)) buildings.push({ ...b });
+  }
+}
+
+export function omitDetachedCanopies({ B: buildings }) {
+  // A standalone map roof has no columns in the generic building renderer.
+  // Keep curated shelters and roofs that actually attach to a building mass.
+  const masses = buildings.filter((part) => part.k !== 'roof' && !part.duplicate)
+    .map((part) => [part, footprintBounds(part.p)]);
+  for (const roof of buildings) {
+    if (roof.k !== 'roof' || !roof.m || roof.ref || roof.n || roof.part || roof.duplicate) continue;
+    const limits = footprintBounds(roof.p);
+    const connected = masses.some(([part, bounds]) => part.h >= roof.m - 0.03 && (part.m || 0) <= roof.h + 0.03 &&
+      footprintOverlaps(roof.p, part.p, limits, bounds) &&
+      !part.o?.some((court) => roof.p.every((x, i) => i % 2 || pip(x, roof.p[i + 1], court))));
+    // Preserve source indices used by the surveyed building overrides.
+    if (!connected) roof.duplicate = true;
   }
 }

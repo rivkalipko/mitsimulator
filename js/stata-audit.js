@@ -20,8 +20,8 @@ export function prepareStataBuilding(data) {
   keepDertouzosStageClear(data);
   const original = data.B[i], next = data.B.filter((b) => b.ref !== REF && b.n !== 'Dertouzos Amphitheater');
   const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(STATA_SECTIONS)), ...stataDreyfoosSections];
-  next.splice(i, 0, ...sections.map(([base, top, ring, holes]) => ({
-    n: original.n, ref: REF, p: ring, o: holes, m: base, h: top, k: 'university', part: 1, surveyedStata: true,
+  next.splice(i, 0, ...sections.map(([base, top, ring, holes, roofHeight]) => ({
+    n: original.n, ref: REF, p: ring, o: holes, m: base, h: top, k: 'university', part: 1, surveyedStata: true, roofHeight,
   })));
   data.B = next;
 }
@@ -161,7 +161,12 @@ function windowBays(ids, n, surface, trim) {
 }
 
 export function buildStataBuilding(world) {
-  if (!world.byRef.has(REF)) return;
+  const parts = world.byRef.get(REF)?.parts;
+  if (!parts) return;
+  for (const part of parts) {
+    const roofHeight = world.data.B[part.i]?.roofHeight;
+    if (roofHeight) part.roofHeight = roofHeight;
+  }
   const group = new THREE.Group();
   group.name = 'Stata Center surveyed exterior';
   const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc();

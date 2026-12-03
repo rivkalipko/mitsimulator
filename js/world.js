@@ -24,10 +24,37 @@ export const STEP = 0.55;
 export const SMOOT = 1.7018;
 const CELL = 32;
 const TAU = Math.PI * 2;
+const DOME_COLUMNS = 40;
+const DOME_RINGS = 12;
+const DOME_AZIMUTH_STEP = TAU / DOME_COLUMNS;
+const DOME_ELEVATION_STEP = Math.PI / 2 / DOME_RINGS;
+const DOME_RIM_APOTHEM = Math.cos(DOME_AZIMUTH_STEP / 2);
+const BUILDING_10_LEDGE = 27;
+const BUILDING_10_LEDGE_OVERHANG = 0.45;
+// Closed 4 m inset of Building 10's measured plan. Mitering its short bays
+// vertex by vertex folds the upper footprint over itself at several corners.
+const BUILDING_10_SETBACK = [
+  -10.425, -22.815, 4.466, 10.365, -1.098, 12.949, 1.752, 19.167,
+  41.070, 1.724, 38.066, -4.961, 36.748, -4.366, 32.230, -2.860,
+  17.745, -35.202, 10.975, -32.223, -4.534, -25.761,
+];
 const SHORE_REACH = 18;
 const WATER_NIGHT_COLOR = new THREE.Color('#0a1218');
 
 export const hash1 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+function builtDomeHeight(part, x, z) {
+  const dx = x - part.cx, dz = z - part.cz;
+  const angle = Math.atan2(dz, dx);
+  const middle = (Math.floor(angle / DOME_AZIMUTH_STEP) + 0.5) * DOME_AZIMUTH_STEP;
+  // Measure perpendicular to the polygonal rim, then interpolate between the actual mesh rings.
+  const radius = Math.hypot(dx, dz) * Math.cos(angle - middle) / (part.R * DOME_RIM_APOTHEM);
+  if (radius >= 1) return part.wallTop;
+  const near = Math.floor(Math.asin(radius) / DOME_ELEVATION_STEP) * DOME_ELEVATION_STEP;
+  const far = near + DOME_ELEVATION_STEP;
+  const t = (radius - Math.sin(near)) / (Math.sin(far) - Math.sin(near));
+  return part.wallTop + part.rh * THREE.MathUtils.lerp(Math.cos(near), Math.cos(far), t);
+}
 
 export function ringArea(r) {
   let s = 0; const n = r.length;
@@ -268,6 +295,33 @@ export function offsetRing(ring, d) {
   }
   return out;
 }
+
+function crossesRing(ring) {
+  const side = (a, b, c) => (ring[b] - ring[a]) * (ring[c + 1] - ring[a + 1]) -
+    (ring[b + 1] - ring[a + 1]) * (ring[c] - ring[a]);
+  for (let a = 0; a < ring.length; a += 2) {
+    const b = (a + 2) % ring.length;
+    for (let c = a + 4; c < ring.length; c += 2) {
+      const d = (c + 2) % ring.length;
+      if (d === a) continue;
+      if (side(a, b, c) * side(a, b, d) < -1e-9 && side(c, d, a) * side(c, d, b) < -1e-9) return true;
+    }
+  }
+  return false;
+}
+
+export function fitBuildingOffset(ring, distance) {
+  const area = ringArea(ring);
+  // A normal offset can fold back at narrow recesses or short corners.
+  // Shrink the trim until it can form one continuous roof edge.
+  for (; Math.abs(distance) >= 0.05; distance /= 2) {
+    const candidate = offsetRing(ring, distance);
+    const ratio = ringArea(candidate) / area;
+    if (ratio > 0 && (ratio - 1) * distance > 0 && !crossesRing(candidate)) return { ring: candidate, distance };
+  }
+  return null;
+}
+
 export function addBand(acc, inner, outer, y, col, down = false) {
   const n = inner.length;
   for (let i = 0; i < n; i += 2) {
@@ -409,16 +463,26 @@ export class World {
     list.forEach((b, i) => {
       // MIT buildings mapped without a ref tag still carry their number in the name ("E15 Wiesner Building", "12 Su Building")
       if (!b.ref && b.n) { const m = /^((?:NE|NW|N|E|W)?\d{1,2}[A-C]?)(?:\s|$)/.exec(b.n); if (m) b.ref = m[1]; }
-      const ring = Float64Array.from(b.p);
+      const mappedRing = Float64Array.from(b.p);
       const holes = (b.o || []).map((h) => Float64Array.from(h));
-      let minx = Infinity, minz = Infinity, maxx = -Infinity, maxz = -Infinity;
-      for (let k = 0; k < ring.length; k += 2) { minx = Math.min(minx, ring[k]); maxx = Math.max(maxx, ring[k]); minz = Math.min(minz, ring[k + 1]); maxz = Math.max(maxz, ring[k + 1]); }
-      const [cx, cz] = centroid(ring);
+      const [cx, cz] = centroid(mappedRing);
       const base = b.m || 0, top = Math.max(b.h, base + 0.5);
       const rh = b.r ? Math.min(b.rh || 3, top - base) : 0;
-      let R = 0; for (let k = 0; k < ring.length; k += 2) R += Math.hypot(ring[k] - cx, ring[k + 1] - cz); R /= (ring.length / 2);
+      let R = 0; for (let k = 0; k < mappedRing.length; k += 2) R += Math.hypot(mappedRing[k] - cx, mappedRing[k + 1] - cz); R /= (mappedRing.length / 2);
+      const fittedDome = b.r === 'dome' && (b.ref === '7' || b.ref === '10');
+      let ring = mappedRing;
+      if (fittedDome) {
+        ring = new Float64Array(2 * DOME_COLUMNS);
+        for (let j = 0; j < DOME_COLUMNS; j++) {
+          const angle = j * DOME_AZIMUTH_STEP;
+          ring[j * 2] = cx + R * Math.cos(angle);
+          ring[j * 2 + 1] = cz + R * Math.sin(angle);
+        }
+      }
+      const { minX: minx, maxX: maxx, minZ: minz, maxZ: maxz } = footprintBounds(ring);
       let Rmax = 0; for (let k = 0; k < ring.length; k += 2) Rmax = Math.max(Rmax, Math.hypot(ring[k] - cx, ring[k + 1] - cz));
       const rec = { i, ring, holes, minx, minz, maxx, maxz, cx, cz, base, top, wallTop: top - rh, roof: b.r || 'flat', rh, R, Rmax, name: b.n || '', ref: b.ref || '', kind: b.k || '', area: Math.abs(ringArea(ring)), part: !!b.part };
+      if (fittedDome) rec.roofHeight = (x, z) => builtDomeHeight(rec, x, z);
       this.buildings.push(rec);
       // Curated replacements keep their original index for survey and collision lookups.
       if (b.duplicate) { rec.duplicate = true; return; }
@@ -471,8 +535,7 @@ export class World {
     }
     // OpenStreetMap draws Building 10's portico as a solid 21 m slab; it is replaced by a modelled colonnade
     for (const b of this.buildings) if (b.ref === '10' && b.ring.length === 8 && Math.abs(b.top - 21) < 1.6 && b.base < 1) { b.hidden = true; this.portico10 = b; }
-    // Keep the mapped Lobby 7 attic solid for climbing. Landmarks renders its
-    // street-facing limestone and inscription instead of the generic slab.
+    // Landmarks supplies the Lobby 7 attic mesh and its matching collision volume.
     this.lobby7Attic = this.byRef.get('7')?.parts.find((b) => b.base === 18.7 && b.top === 22.7 && b.ring.length === 12);
     if (this.lobby7Attic) this.lobby7Attic.hidden = true;
     // Baker House: the thin full-height strips on the north side are Aalto's cascading stair runs, modelled in landmarks
@@ -628,10 +691,12 @@ export class World {
             if (d2 < best) { best = d2; bx = q[0]; bz = q[1]; }
           }
         }
-        const tapered = b.roofHeight || b.roof === 'shell';
-        const blockTop = inside ? this.roofAt(b, p.x, p.z) : tapered ? this.roofAt(b, bx, bz) : b.wallTop;
-        if (y >= blockTop - STEP) continue;
         if (!inside && best >= r * r) continue;
+        const tapered = b.roofHeight || b.roof === 'shell';
+        const x = inside ? p.x : bx, z = inside ? p.z : bz;
+        if (b.baseHeight && y + height <= b.baseHeight(x, z) + 0.05) continue;
+        const blockTop = inside || tapered ? this.roofAt(b, x, z) : b.wallTop;
+        if (y >= blockTop - STEP) continue;
         const d = Math.sqrt(best) || 1e-4;
         let nx, nz;
         if (inside) { nx = (bx - p.x) / d; nz = (bz - p.z) / d; }
@@ -657,7 +722,7 @@ export class World {
   solidAt(x, y, z) {
     for (const b of this.cands(x, z)) {
       if (y < b.base || y > b.top) continue;
-      if (this.inside(b, x, z) && y < this.roofAt(b, x, z)) return b;
+      if (this.inside(b, x, z) && y >= (b.baseHeight?.(x, z) ?? b.base) && y < this.roofAt(b, x, z)) return b;
     }
     for (const rail of this.rails.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL)) || []) {
       if (y >= rail.base && y < rail.top && segDist2(x, z, rail.ax, rail.az, rail.bx, rail.bz) < rail.half ** 2) return rail;
@@ -705,11 +770,12 @@ export class World {
     this.trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
     this.roofMat = new THREE.MeshStandardMaterial({ map: this.groundTex.roof.map, vertexColors: true, roughness: 0.95 });
     const tiles = new Map(); const TS = 420;
-    const sph = new THREE.SphereGeometry(1, 40, 12, 0, TAU, 0, Math.PI / 2).toNonIndexed();
+    const sph = new THREE.SphereGeometry(1, DOME_COLUMNS, DOME_RINGS, 0, TAU, 0, Math.PI / 2).toNonIndexed();
     const sp = sph.attributes.position.array, sn = sph.attributes.normal.array;
     const roofGrey = [C('#ffffff'), C('#efefec'), C('#e2e2df'), C('#d6d5d0'), C('#c9c6bd')];
     const unitC = [C('#c9cbcd'), C('#b4b7ba'), C('#9fa3a7'), C('#d6d6d2')];
     const gd = this.greatDome;
+    let setback10;
     this.buildings.forEach((b, i) => {
       const src = this.data.B[i];
       if (this.hideRefs.has(b.ref) || b.hidden || b.duplicate) return;
@@ -721,8 +787,9 @@ export class World {
       let s = specFor(src, b, i, { boston, domeDist });
       // drums, steps and lanterns of the domes are plain dressed stone
       if ((b.ref === '10' || b.ref === '7') && b.base >= 20) s = { ...s, type: FT.PLAIN, mat: FMAT.SMOOTH, wall: C(b.top - b.base > 5 ? '#d3cbb9' : '#e2dccd'), plinth: 0, attic: 0, ground: 0 };
-      // a slight overhanging lip at the top of each step ring of the domes casts a crisp shadow line
-      if ((b.ref === '10' || b.ref === '7') && b.base >= 20 && b.roof === 'flat' && b.ring.length / 2 > 20) {
+      const roundDomeTier = (b.ref === '10' || b.ref === '7') && b.base >= 20 && b.roof === 'flat' && b.ring.length > 40;
+      // The tall drum has a rim. The courses above it are solid stepped stone rings.
+      if (roundDomeTier && b.top - b.base >= 4) {
         const lip = offsetRing(b.ring, 0.22);
         addWalls(t.trim, lip, b.wallTop - 0.16, b.wallTop, C('#e2dccd'), 1);
         addBand(t.trim, b.ring, lip, b.wallTop - 0.16, C('#9c9586'), true);
@@ -732,12 +799,14 @@ export class World {
       const height = b.top - b.base;
       const flat = b.roof === 'flat';
       const big = b.ring.length / 2 < 400;
-      const corniceClearance = flat && !b.covered && big && height > 7 && s.cornice > 0.05 ? (s.cornice > 0.4 ? 0.85 : 0.55) : 0;
+      const hasRoofTrim = flat && !b.covered && big && height > 4.5;
+      const cornice = hasRoofTrim && height > 7 && s.cornice > 0.05 ? fitBuildingOffset(b.ring, s.cornice) : null;
+      const corniceClearance = cornice ? (cornice.distance > 0.4 ? 0.85 : 0.55) : 0;
       const fitSpec = corniceClearance && s.type !== FT.GIANT && s.type !== FT.PIERS ? { ...s, top: s.top - corniceClearance } : s;
       const main10 = b.ref === '10' && b.base < 1 && Math.abs(b.top - 30.6) < 0.8 && b.area > 1000;
       if (main10) {
         // Building 10: a ~6 m attic over the colonnade, then the upper storey steps back toward the drum
-        const inset = offsetRing(b.ring, -4.0), split = 27.0;
+        const inset = BUILDING_10_SETBACK, split = BUILDING_10_LEDGE;
         const originalFacade = { ...s, top: split, attic: 6.0, plainAttic: true };
         let courtyard = false;
         t.fac.walls(b.ring, 0, split, originalFacade, 1, 0, (i, standard) => {
@@ -747,8 +816,9 @@ export class World {
         });
         if (courtyard) buildMaclaurinCourtFace(t.trim, split);
         t.fac.walls(inset, split, b.wallTop, { ...s, type: FT.PLAIN, top: b.wallTop }, 1);
-        addBand(t.trim, inset, b.ring, split, C('#cfc8b8'));
-        const lip = offsetRing(b.ring, 0.45);
+        addFlatPoly(t.trim, b.ring, [inset], split, C('#cfc8b8'));
+        const lip = offsetRing(b.ring, BUILDING_10_LEDGE_OVERHANG);
+        setback10 = { b, lip };
         addWalls(t.trim, lip, split - 0.5, split, C('#e0dacb'), 1); addBand(t.trim, b.ring, lip, split - 0.5, C('#a8a090'), true); addBand(t.trim, lip, b.ring, split, C('#e0dacb'));
       } else if (b.ref === '14' && b.base < 1) {
         const sign = Math.sign(ringArea(b.ring));
@@ -772,17 +842,19 @@ export class World {
       const roofColor = AUDITED_ROOF_COLORS[b.ref];
       const roofC = roofColor ? C(roofColor) : pick(roofGrey, hash1(i * 5.5)).clone();
       if (flat) {
-        if (main10) addFlatPoly(t.roofs, offsetRing(b.ring, -4.0), holes, b.top, C('#cfc8b8'));
-        else if (!b.covered && height > 4.5 && big) {
-          const cd = s.cornice, pH = s.parapet;
-          const inner = offsetRing(b.ring, -0.28);
-          if (cd > 0.05 && height > 7) {
-            const out = offsetRing(b.ring, cd);
+        if (main10) addFlatPoly(t.roofs, BUILDING_10_SETBACK, holes, b.top, C('#cfc8b8'));
+        else if (roundDomeTier && height < 4) addFlatPoly(t.trim, b.ring, holes, b.top, s.wall);
+        else if (hasRoofTrim) {
+          const inner = s.parapet > 0.15 ? fitBuildingOffset(b.ring, -0.28)?.ring : null;
+          const pH = inner ? s.parapet : 0;
+          if (cornice) {
+            const { ring: out, distance: cd } = cornice;
             addWalls(t.trim, out, b.wallTop - 0.55, b.wallTop + 0.12, trimC, 1);
             addBand(t.trim, b.ring, out, b.wallTop - 0.55, trimC.clone().multiplyScalar(0.7), true);
             addBand(t.trim, b.ring, out, b.wallTop + 0.12, trimC);
-            if (cd > 0.4) {
-              const out2 = offsetRing(b.ring, cd * 0.45);
+            const lowerCornice = cd > 0.4 ? fitBuildingOffset(b.ring, cd * 0.45) : null;
+            if (lowerCornice) {
+              const out2 = lowerCornice.ring;
               addWalls(t.trim, out2, b.wallTop - 0.85, b.wallTop - 0.55, trimC.clone().multiplyScalar(0.92), 1);
               addBand(t.trim, b.ring, out2, b.wallTop - 0.85, trimC.clone().multiplyScalar(0.65), true);
             }
@@ -896,6 +968,16 @@ export class World {
       } else addFlatPoly(t.roofs, b.ring, holes, b.top, roofC);
       if (b.base > 0.3) addFlatPoly(t.trim, b.ring, holes, b.base, trimC.clone().multiplyScalar(0.6), false);
     });
+    if (setback10) {
+      const { b, lip } = setback10;
+      const level = (ring, base, top, climbOverhang = 0) => {
+        const { minX: minx, maxX: maxx, minZ: minz, maxZ: maxz } = footprintBounds(ring);
+        this.addBuilding({ ...b, i: -1, ring, minx, maxx, minz, maxz, base, top, wallTop: top, climbOverhang, area: Math.abs(ringArea(ring)) });
+      };
+      level(BUILDING_10_SETBACK, BUILDING_10_LEDGE, b.top);
+      level(lip, BUILDING_10_LEDGE - 0.5, BUILDING_10_LEDGE, BUILDING_10_LEDGE_OVERHANG);
+      b.top = b.wallTop = BUILDING_10_LEDGE;
+    }
     for (const r of bays) this.addBuilding(r);
     for (const t of tiles.values()) {
       if (!t.fac.empty) { const m = new THREE.Mesh(t.fac.geometry(), this.facadeMat); m.castShadow = m.receiveShadow = true; this.group.add(m); }
@@ -1132,8 +1214,13 @@ export class World {
     // Filter after placement so the count-based lamp spacing elsewhere stays stable.
     let clear = 0;
     for (let i = 0; i < pts.length; i += 2) {
-      if (haydenEntranceBlocksFixture(pts[i], pts[i + 1])) continue;
-      pts[clear++] = pts[i]; pts[clear++] = pts[i + 1];
+      const x = pts[i], z = pts[i + 1];
+      if (haydenEntranceBlocksFixture(x, z)) continue;
+      const grade = this.gradeAt(x, z);
+      // Check the space between the base and globe for thin canopy roofs.
+      if (this.cands(x, z).some((part) => part.base > grade + 1 && part.base < grade + 4.86 &&
+        this.inside(part, x, z) && this.roofAt(part, x, z) > part.base)) continue;
+      pts[clear++] = x; pts[clear++] = z;
     }
     pts.length = clear;
     pts.length = Math.min(pts.length, (maxLamps - bridgePoints.length) * 2);

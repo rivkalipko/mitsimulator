@@ -15,9 +15,25 @@ const C = (hex) => new THREE.Color(hex);
 const red = C('#8f5448'), metRed = C('#8e5041');
 const graphite = C('#424b4e'), silver = C('#bfc3bd'), pavingTone = C('#adaba0');
 const graduateU = [0.834, -0.552];
+const theaterRaisedRoof = theaterArts.find(({ y }) => y === 10);
 
 function part(p, h, m, model, o) {
   return { p, h, m, part: 1, ref: model.ref, n: model.n, k: model.k, o };
+}
+
+function fitTheaterRoofJoint(ring) {
+  const [ax, az, bx, bz] = theaterRaisedRoof.p.slice(4);
+  const length = Math.hypot(bx - ax, bz - az);
+  const nx = (bz - az) / length, nz = (ax - bx) / length;
+  const joined = ring.slice();
+  for (let i = 0; i < joined.length; i += 2) {
+    const offset = (joined[i] - ax) * nx + (joined[i + 1] - az) * nz;
+    if (Math.abs(offset) >= 0.02) continue;
+    // Overlap the closed joint by 1 cm to absorb separate survey rounding.
+    joined[i] += (0.01 - offset) * nx;
+    joined[i + 1] += (0.01 - offset) * nz;
+  }
+  return joined;
 }
 
 export function prepareWestBuildingAudit(data) {
@@ -45,11 +61,25 @@ export function prepareWestBuildingAudit(data) {
     for (const t of source) {
       if (t.a < 16) continue;
       const aboveRoof = t.a < (ref === 'NW86' ? 200 : 120);
+      let supportX = t.p[0], supportZ = t.p[1];
+      if (aboveRoof && ref === 'W97') {
+        // The rectangular roof blocks start at a corner on the higher roof seam.
+        // Use their centers to select the roof that actually supports each block.
+        supportX = supportZ = 0;
+        for (let i = 0; i < t.p.length; i += 2) {
+          supportX += t.p[i];
+          supportZ += t.p[i + 1];
+        }
+        const corners = t.p.length / 2;
+        supportX /= corners;
+        supportZ /= corners;
+      }
       const maxBelow = Math.max(0,...source.filter((roof) => roof.a >= (ref === 'NW86' ? 200 : 120) && roof.y < t.y - 0.5
-        && pip(t.p[0], t.p[1], roof.p)).map((roof) => roof.y));
+        && pip(supportX, supportZ, roof.p)).map((roof) => roof.y));
       const base = aboveRoof ? (maxBelow || (ref === 'NW86' && t.y > 30 ? 27.6 : annexBase)) : 0;
       if (t.y < base + 0.51) continue;
-      const b = part(t.p, t.y, base, old, t.o);
+      const ring = ref === 'W97' && aboveRoof && base < theaterRaisedRoof.y ? fitTheaterRoofJoint(t.p) : t.p;
+      const b = part(ring, t.y, base, old, t.o);
       if (first) rows[i] = b;
       else additions.push(b);
       first = false;

@@ -216,7 +216,7 @@ export function prepareCentralCampusAudit(data) {
       if (p.p[0] === -104.7) {
         added.push(
           record(glassTunnel, 8.24, 0, '17', tunnelName, 'tunnel-hip'),
-          record(equipmentRing, 11.79, 6.94, '17', tunnelName, 'tunnel-penthouse'),
+          record(equipmentRing, 11.79, tunnelRearHeight, '17', tunnelName, 'tunnel-penthouse'),
         );
         return { ...p, p: tunnelRear, h: tunnelRearHeight, audit: 'tunnel-body' };
       }

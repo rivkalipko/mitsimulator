@@ -24,7 +24,7 @@ import { buildLindeMusic, lindeGarageCuts, prepareLindeMusic, registerLindeGarag
 import { buildComputingBuilding, prepareComputingBuilding } from './computing-building.js';
 import { buildVassarBuildingSite } from './vassar-building-site.js';
 import { buildNewHouse, prepareNewHouse } from './new-house.js';
-import { prepareCampusAuditGeometry } from './campus-audit-geometry.js';
+import { omitDetachedCanopies, prepareCampusAuditGeometry } from './campus-audit-geometry.js';
 import { WEST_BUILDING_AUDIT_REFS, buildWestBuildingAudit, prepareWestBuildingAudit } from './west-building-audit.js';
 import { CENTRAL_AUDIT_REFS, buildCentralCampusAudit, prepareCentralCampusAudit } from './central-campus-audit.js';
 import { EAST_BUILDING_AUDIT_REFS, buildEastBuildingAudit, prepareEastBuildingAudit } from './east-building-audit.js';
@@ -172,6 +172,7 @@ async function boot(hot) {
   prepareCampusRiverDetails(data);
   preparePrudentialEntrance(data);
   prepareComptonCourt(data);
+  omitDetachedCanopies(data);
   const site = new EastCampus();
   registerComptonCourtPaving(site);
   registerLindeGaragePaving(site);
@@ -634,12 +635,30 @@ function updatePlayer(dt) {
     if (player.onGround) { player.vy = player.riding ? 5.5 : 7.4; player.onGround = false; player.jumps = 1; }
     else if (fun.doubleJump && player.jumps < 2 && !player.riding) { player.vy = 7.8; player.jumps = 2; }
   }
-  const rise = player.vy * dt;
-  if (pull && rise > 0 && !world.solidAt(player.x, player.y + 1.72, player.z) &&
-      [0.5, 1].some(f => world.solidAt(player.x, player.y + 1.72 + rise * f, player.z))) {
-    player.vy = 0;
-    pullObstructed = true;
-  } else player.y += rise;
+  let rise = player.vy * dt;
+  if (!inside && rise > 0 && !world.solidAt(player.x, player.y + 1.72, player.z)) {
+    // Check the full head movement so a jump can't cross a thin overhead ledge.
+    const samples = Math.max(2, Math.ceil(rise / 0.16));
+    for (let i = 1; i <= samples; i++) {
+      const ceiling = world.solidAt(player.x, player.y + 1.72 + rise * i / samples, player.z);
+      if (!ceiling) continue;
+      if (player.climbing && player.wall && ceiling.climbOverhang) {
+        // Move the climber around the shallow cornice before continuing upward.
+        const { nx, nz } = player.wall;
+        const offset = ceiling.climbOverhang + 0.05;
+        const p = { x: player.x + nx * offset, z: player.z + nz * offset };
+        world.collide(p, player.y + rise, 0.34);
+        if (!world.solidAt(p.x, player.y + 1.72 + rise, p.z)) {
+          player.x = p.x; player.z = p.z;
+          break;
+        }
+      }
+      player.vy = rise = 0;
+      pullObstructed ||= Boolean(pull);
+      break;
+    }
+  }
+  player.y += rise;
   const gy = env().groundAt(player.x, player.z, player.y);
   if (player.y <= gy) {
     if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);

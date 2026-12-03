@@ -30,8 +30,9 @@ function recess(x, z) {
 }
 
 export function fitStataVassarCanopyCollision(sections) {
-  return sections.map(([base, top, ring, holes]) => {
-    if (base > 0 || ring.length < 100) return [base, top, ring, holes];
+  return sections.map((section) => {
+    const [base, top, ring, holes] = section;
+    if (base > 0 || ring.length < 100) return section;
     const back = [];
     for (let i = 0; i < ring.length; i += 2) back.push(...recess(ring[i], ring[i + 1]));
     return [base, top, back, holes];

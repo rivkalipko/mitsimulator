@@ -377,10 +377,22 @@ function buildSimmons(scene, world) {
   for (const [x, z, w, d, h] of [[-805.65, 300.24, 4.6, 3.3, 2.33], [-767.57, 278.22, 5.1, 3.8, 2.33], [-737.81, 258.39, 3.1, 3.5, 1.42]]) {
     const deck = parts.find((p) => p.wallTop > 31 && world.inside(p, x, z));
     if (!deck) continue;
-    addBox(trim, x, deck.wallTop + h / 2, z, w, h, d, 0.58, roofShade);
-    addBox(trim, x, deck.wallTop + h + 0.1, z, w + 0.08, 0.20, d + 0.08, 0.58, roofing);
-    const corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b]) => [x + a * w * 0.419 + b * d * 0.274, z - a * w * 0.274 + b * d * 0.419]);
-    for (let i = 0; i < corners.length; i++) world.addRail(...corners[i], ...corners[(i + 1) % corners.length], deck.wallTop, deck.wallTop + h, 0.14);
+    const yaw = 0.58, c = Math.cos(yaw), s = Math.sin(yaw);
+    for (const [width, depth, base, height, color] of [
+      [w, d, deck.wallTop, h, roofShade], [w + 0.08, d + 0.08, deck.wallTop + h, 0.20, roofing],
+    ]) {
+      addBox(trim, x, base + height / 2, z, width, height, depth, yaw, color);
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [
+        x + (a * width * c + b * depth * s) / 2, z + (-a * width * s + b * depth * c) / 2,
+      ]);
+      const top = base + height;
+      world.addBuilding({
+        i: -1, ref, name: 'Simmons rooftop equipment', ring: corners.flat(), holes: [], cx: x, cz: z,
+        base, top, wallTop: top, roof: 'flat', area: width * depth,
+        minx: Math.min(...corners.map(p => p[0])), maxx: Math.max(...corners.map(p => p[0])),
+        minz: Math.min(...corners.map(p => p[1])), maxz: Math.max(...corners.map(p => p[1])),
+      });
+    }
   }
   sceneMesh(group, wall, 'Deep anodized-aluminum window grid', { roughness: 0.59, metalness: 0.30 }, null, false);
   sceneMesh(group, glass, 'Dormitory windows and tall recessed atria', { roughness: 0.28, metalness: 0.38 }, null, false);

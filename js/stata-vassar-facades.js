@@ -27,6 +27,7 @@ const frame = C('#ccd0c9');
 const seal = C('#363d3a');
 const roof = C('#a2a7a5');
 const glass = ['#4b646c', '#536b71', '#455759', '#586a69'].map(C);
+const twinSegments = 64;
 const twinCladding = [
   {
     x: 114.55, z: -251.5, tilt: [-0.23, -0.17],
@@ -80,25 +81,32 @@ function shellPoint(twin, [height, rx, rz, dx, dz], angle) {
 }
 
 export function fitStataTwinCollision(surveySections) {
-  const shortTwin = twinCladding[1];
-  // The original short Twin is an isolated volume with a void in its extracted sections.
-  const sections = surveySections.filter(([, , ring]) => !ring.every((value, i) => (
-    i % 2 === 0 ? value > 92 && value < 106 : value > -255 && value < -241
-  )));
-  for (let i = 1; i < shortTwin.profile.length; i++) {
-    const low = Math.max(0, shortTwin.profile[i - 1][0]), high = shortTwin.profile[i][0];
-    const section = sectionAt(shortTwin.profile, (low + high) / 2);
-    const ring = Array.from({ length: 28 }, (_, point) => {
-      const { x, z } = shellPoint(shortTwin, section, point * Math.PI / 14);
-      return [x, z];
-    }).flat();
-    sections.push([low, high, ring, []]);
+  // Preserve the joined base of the taller Twin and replace the separate surveyed volumes.
+  const exposedTallBase = 17.05;
+  const sections = surveySections.filter(([base, , ring]) => {
+    const short = ring.every((v, i) => i % 2 === 0 ? v > 92 && v < 106 : v > -255 && v < -241);
+    const tall = base >= exposedTallBase && ring.every((v, i) => i % 2 === 0 ? v > 108 && v < 121.5 : v > -258 && v < -245);
+    return !short && !tall;
+  });
+  for (const [index, twin] of twinCladding.entries()) {
+    const crown = twin.profile.at(-1), first = index === 0 ? exposedTallBase : 0;
+    const levels = [first, ...twin.profile.map(row => row[0]).filter(y => y > first)];
+    for (let i = 1; i < levels.length; i++) {
+      const base = levels[i - 1], high = levels[i], roof = i === levels.length - 1;
+      const section = roof ? crown : sectionAt(twin.profile, (base + high) / 2);
+      const segments = roof ? twinSegments : 32;
+      const points = Array.from({ length: segments }, (_, p) => shellPoint(twin, section, p * 2 * Math.PI / segments));
+      const ring = points.flatMap(({ x, z }) => [x, z]);
+      // The entire cap lies on the same inclined plane as the visible triangle fan.
+      const roofHeight = roof ? (x, z) => high + twin.tilt[0] * (x - twin.x) + twin.tilt[1] * (z - twin.z) : undefined;
+      sections.push([base, roof ? Math.max(...points.map(p => p.y)) : high, ring, [], roofHeight]);
+    }
   }
   return sections;
 }
 
 function buildTwins(clad, caps, trim) {
-  const segments = 64;
+  const segments = twinSegments;
   for (const twin of twinCladding) {
     const { profile } = twin;
     const crown = profile.at(-1);

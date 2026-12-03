@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly, addRibbon, addWalls, hash1, ringArea, STEP } from './world.js';
+import { Acc, addBox, addFlatPoly, addRibbon, addWalls, hash1, ringArea } from './world.js';
 import { textTexture } from './textures.js';
 
 const color = (s) => new THREE.Color(s);
@@ -41,12 +41,14 @@ function mesh(root, acc, options = {}, castShadow = false) {
 
 function addSolid(world, ring, base, top, ref, name) {
   const xs = ring.filter((_, i) => i % 2 === 0), zs = ring.filter((_, i) => i % 2 === 1);
-  world.addBuilding({
+  const part = {
     ring, base, top, ref, name, wallTop: top, roof: 'flat', holes: [], i: -1, part: true,
     cx: xs.reduce((a, b) => a + b, 0) / xs.length, cz: zs.reduce((a, b) => a + b, 0) / zs.length,
     minx: Math.min(...xs), maxx: Math.max(...xs), minz: Math.min(...zs), maxz: Math.max(...zs),
     area: Math.abs(ringArea(ring)), rh: 0, R: 1, Rmax: 1,
-  });
+  };
+  world.addBuilding(part);
+  return part;
 }
 
 function plate(acc, ring, y, depth, shade) {
@@ -93,8 +95,14 @@ function buildAlbanyGarage(world, group) {
   const stone = color('#b1ada2'), deck = color('#a4a094'), curb = color('#a7a297'), dark = color('#565755');
   const paintColor = color('#f1eee2'), asphalt = color('#676a68'), roofPaint = new Acc(), parts = new Acc();
   const trim = new Acc(), asphaltAcc = new Acc(), lamps = new Acc(), lens = new Acc();
-  const groundFans = [];
   const solid = (ring, base, height) => addSolid(world, ring, base, height, 'N4', 'N4 Albany Garage');
+  const along = (x, z) => (x + 91.2) * f.nz - (z + 260.4) * f.nx;
+  const across = (x, z) => (x + 91.2) * f.nx + (z + 260.4) * f.nz;
+  const rampSolid = (ring, from, to, thickness, fractionAt) => {
+    const slab = solid(ring, Math.min(from, to) - thickness, Math.max(from, to));
+    slab.roofHeight = (x, z) => THREE.MathUtils.lerp(from, to, fractionAt(x, z));
+    slab.baseHeight = (x, z) => slab.roofHeight(x, z) - thickness;
+  };
 
   const floor = (u0, u1, v0, v1, y, shade) => {
     const ring = rectangle(f, u0, u1, v0, v1);
@@ -110,28 +118,50 @@ function buildAlbanyGarage(world, group) {
   floor(0, west, westNorth, middle, north.at(-1), deck);
   floor(0, west, middle, westSouth, south[0], deck);
 
+  const westRing = rectangle(f, 0, west, westNorth, westSouth), westThickness = 0.22;
+  const westFraction = (x, z) => THREE.MathUtils.clamp((across(x, z) - westNorth) / (westSouth - westNorth), 0, 1);
   const westRamp = (from, to) => {
     const point = (u, v, offset = 0) => f.at(u, v, THREE.MathUtils.lerp(from, to, (v - westNorth) / (westSouth - westNorth)) + offset);
     parts.quad(point(0, westNorth), point(0, westSouth), point(west, westSouth), point(west, westNorth), deck);
-    parts.quad(point(west, westNorth, -0.22), point(west, westSouth, -0.22), point(0, westSouth, -0.22), point(0, westNorth, -0.22), stone);
+    parts.quad(point(0, westNorth, -westThickness), point(west, westNorth, -westThickness),
+      point(west, westSouth, -westThickness), point(0, westSouth, -westThickness), stone);
     parts.quad(point(0, westNorth, -0.23), point(0, westSouth, -0.23), point(0, westSouth, 0.68), point(0, westNorth, 0.68), curb);
     const a = point(0, westNorth), b = point(0, westSouth);
     barrier(world, a, b, Math.min(from, to) - 0.12, Math.max(from, to) + 0.68, 0.17);
-    groundFans.push([from, to]);
+    rampSolid(westRing, from, to, westThickness, westFraction);
   };
   for (let k = 0; k < north.length - 1; k++) westRamp(north[k], south[k + 1]);
-  const ringOuter = 11.42, ringInner = 6.65, arcParts = 34;
+  const ringOuter = 11.42, ringInner = 6.65, arcParts = 34, arcThickness = 0.28;
   const pointOn = (a, r, low, high, offset = 0) => f.at(length + Math.sin(a) * r, middle + Math.cos(a) * r,
     THREE.MathUtils.lerp(low, high, a / Math.PI) + offset);
-  const arcs = [];
+  const arcRows = Array.from({ length: arcParts + 1 }, (_, i) => {
+    const a = Math.PI * i / arcParts;
+    return [ringInner, ringOuter].map(r => pointOn(a, r, 0, 1));
+  });
+  const arcRing = [...arcRows.map(r => r[1]), ...arcRows.map(r => r[0]).reverse()].flatMap(([x, , z]) => [x, z]);
+  const arcFraction = (x, z) => {
+    const angle = Math.atan2(Math.max(0, along(x, z) - length), across(x, z) - middle);
+    const t = THREE.MathUtils.clamp(angle / Math.PI, 0, 1);
+    const i = Math.min(arcParts - 1, Math.floor(t * arcParts));
+    const [a, d] = arcRows[i], [b, c] = arcRows[i + 1];
+    // Use the same diagonal as the top and underside meshes between these sections.
+    for (const [p, q] of [[b, c], [c, d]]) {
+      const den = (p[0] - a[0]) * (q[2] - a[2]) - (q[0] - a[0]) * (p[2] - a[2]);
+      const u = ((x - a[0]) * (q[2] - a[2]) - (q[0] - a[0]) * (z - a[2])) / den;
+      const v = ((p[0] - a[0]) * (z - a[2]) - (x - a[0]) * (p[2] - a[2])) / den;
+      if (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001) return a[1] + u * (p[1] - a[1]) + v * (q[1] - a[1]);
+    }
+    return t;
+  };
   for (let k = 0; k < north.length; k++) {
     const low = south[k], high = north[k];
-    arcs.push([low, high]);
+    rampSolid(arcRing, low, high, arcThickness, arcFraction);
     for (let i = 0; i < arcParts; i++) {
       const a = Math.PI * i / arcParts, b = Math.PI * (i + 1) / arcParts;
       const at = (t, r, offset = 0) => pointOn(t, r, low, high, offset);
       parts.quad(at(a, ringInner), at(b, ringInner), at(b, ringOuter), at(a, ringOuter), deck);
-      parts.quad(at(a, ringOuter, -0.28), at(b, ringOuter, -0.28), at(b, ringInner, -0.28), at(a, ringInner, -0.28), stone);
+      parts.quad(at(a, ringInner, -arcThickness), at(a, ringOuter, -arcThickness),
+        at(b, ringOuter, -arcThickness), at(b, ringInner, -arcThickness), stone);
       const from = at(a, ringOuter), to = at(b, ringOuter);
       for (const [r, inward] of [[ringOuter, -1], [ringInner, 1]]) {
         const a0 = at(a, r, -0.29), b0 = at(b, r, -0.29), a1 = at(a, r, 0.73), b1 = at(b, r, 0.73);
@@ -142,29 +172,6 @@ function buildAlbanyGarage(world, group) {
       }
     }
   }
-
-  const local = (x, z) => [(x + 91.2) * f.nz - (z + 260.4) * f.nx, (x + 91.2) * f.nx + (z + 260.4) * f.nz];
-  (world.extraGround ??= []).push((x, z, y) => {
-    if (x < -94 || x > -6 || z < -307 || z > -226) return null;
-    const [u, v] = local(x, z);
-    if (u >= length && u <= length + ringOuter && v >= middle - ringOuter && v <= middle + ringOuter) {
-      const radial = Math.hypot(u - length, v - middle);
-      if (radial < ringInner || radial > ringOuter) return null;
-      const a = Math.atan2(u - length, v - middle) / Math.PI;
-      for (let k = arcs.length - 1; k >= 0; k--) {
-        const [low, high] = arcs[k], height = THREE.MathUtils.lerp(low, high, a);
-        if (height <= y + STEP) return height;
-      }
-    }
-    if (u >= 0 && u <= west && v >= westNorth && v <= westSouth) {
-      const a = (v - westNorth) / (westSouth - westNorth);
-      for (let k = groundFans.length - 1; k >= 0; k--) {
-        const [low, high] = groundFans[k], height = THREE.MathUtils.lerp(low, high, a);
-        if (height <= y + STEP) return height;
-      }
-    }
-    return null;
-  });
 
   const railBox = (u0, u1, v0, v1, base, height, shade = curb) => {
     box(parts, f, (u0 + u1) / 2, (v0 + v1) / 2, base + height / 2, u1 - u0, v1 - v0, height, shade);
@@ -492,11 +499,13 @@ function atriumSkylight(world, roof, trim, glass) {
   };
   const steel = color('#afb7b6'), joist = color('#718382');
   const glazing = color('#789099');
+  const panels = [];
   plate(roof, atriumRoof, 35.70, 0.2, color('#b5b0a5'));
   for (let u = 0; u < 15; u++) for (let v = 0; v < 10; v++) {
     const a = u / 15, b = (u + 1) / 15, c = v / 10, d = (v + 1) / 10;
-    glass.quad(bilinear(a, c, 0.08), bilinear(a, d, 0.08), bilinear(b, d, 0.08), bilinear(b, c, 0.08),
-      glazing.clone().multiplyScalar(0.82 + hash1(u * 4.68 + v * 0.39) * 0.22));
+    const corners = [bilinear(a, c, 0.08), bilinear(a, d, 0.08), bilinear(b, d, 0.08), bilinear(b, c, 0.08)];
+    glass.quad(...corners, glazing.clone().multiplyScalar(0.82 + hash1(u * 4.68 + v * 0.39) * 0.22));
+    panels.push([corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]);
   }
   function bar(a, b, thick, shade) {
     const dx = b[0] - a[0], dz = b[2] - a[2], len = Math.hypot(dx, dz);
@@ -507,7 +516,16 @@ function atriumSkylight(world, roof, trim, glass) {
     bar(bilinear(u / 15, v / 10, 0.17), bilinear(u / 15, (v + 1) / 10, 0.17), u % 5 ? 0.12 : 0.24, steel);
   }
   for (let v = 0; v <= 10; v++) bar(bilinear(0, v / 10, 0.20), bilinear(1, v / 10, 0.20), v % 5 ? 0.14 : 0.24, joist);
-  addSolid(world, atriumRoof, 35.46, 36.08, '', 'Building 46 atrium skylight');
+  const atrium = addSolid(world, atriumRoof, 35.46, 36.70, '', 'Building 46 atrium skylight');
+  atrium.roofHeight = (x, z) => {
+    for (const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] of panels) {
+      const denom = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+      const u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / denom;
+      const v = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / denom;
+      if (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001) return ay + u * (by - ay) + v * (cy - ay);
+    }
+    return 35.79;
+  };
 }
 
 function drawTrack(world, root) {
@@ -684,13 +702,14 @@ function buildBrainAndCognitiveSciences(world, group) {
       continue;
     }
     if (b.base === 35.5 && b.top === 40 && b.area > 400) {
-      const base = 6.09;
+      const base = 5.98;
       const mass = [...b.ring];
       addSolid(world, mass, base, b.base, '', 'Building 46 upper laboratory block');
       addFlatPoly(roof, mass, null, base, color('#817f75'), false);
       plate(roof, mass, b.top, 0.18, color('#8c8d87'));
       exposedFaces(mass, (f) => {
-        if (b.area > 1000 && f.nz < -0.30) return;
+        // Main and Albany have authored outer faces. Close the diagonal returns along the rail opening.
+        if (b.area > 1000 && f.nz < -0.30 && Math.abs(f.nx) < 0.70) return;
         slottedWing(stone, glass, trim, f, base, b.top - 0.05);
       });
       continue;

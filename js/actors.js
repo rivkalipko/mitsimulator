@@ -340,8 +340,16 @@ export function buildBeaver() {
     { geo: GEO.sphere, m: M(-0.43, 1.05, 0.08, 0.1, 0.25, 0.1, 0, 0, -0.4), color: fur },
   ]);
   const mesh = new THREE.Mesh(body, personMat); mesh.castShadow = true; rig.add(mesh);
-  const tailG = mergeColored([{ geo: GEO.box, m: M(0, 0, -0.32, 0.42, 0.07, 0.64), color: '#2f241c' }]);
-  const tail = new THREE.Group(); tail.position.set(0, 0.42, -0.3); const tm = new THREE.Mesh(tailG, personMat); tm.castShadow = true; tail.add(tm); rig.add(tail);
+  const tailG = mergeColored([
+    { geo: GEO.sphere, m: M(0, -0.045, -0.11, 0.108, 0.071, 0.18), color: '#422d21' },
+    { geo: GEO.sphere, m: M(0, -0.10, -0.37, 0.21, 0.055, 0.25), color: '#34271e' },
+  ]);
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.64, -0.23);
+  const tailMesh = new THREE.Mesh(tailG, personMat);
+  tailMesh.castShadow = true;
+  tail.add(tailMesh);
+  rig.add(tail);
   return { root, rig, tail, phase: 0 };
 }
 
