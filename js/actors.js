@@ -217,7 +217,7 @@ function recoveryStep(previous, braking, speed, travel, dt) {
   return step;
 }
 
-function strideFoot(phase, stance, reach, activity, run, side, travel, previous, braking, step) {
+function strideFoot(phase, stance, reach, activity, run, effort, side, travel, previous, braking, step) {
   const stancePhase = phase < stance;
   const t = stancePhase ? phase / stance : (phase - stance) / (1 - stance);
   // During braking a shoe that has already settled stays where it landed.
@@ -230,15 +230,24 @@ function strideFoot(phase, stance, reach, activity, run, side, travel, previous,
   const recover = sstep(peakPhase, stance + 0.82 * (1 - stance), phase);
   const walkPitch = -0.17 * (1 - sstep(0, 0.22 * stance, phase))
     + 1.10 * sstep(stance * 0.77, peakPhase, phase) * (1 - recover) - 0.17 * recover;
-  const runPitch = stancePhase ? -0.17 * (1 - sstep(0, 0.22, t)) + 0.51 * sstep(0.67, 1, t)
-    : mix(0.51, -0.17, sstep(0.02, 0.82, t));
+  const runPeak = stance + mix(0.10, 0.065, effort) * (1 - stance);
+  const ankleRecovery = sstep(runPeak, stance + 0.76 * (1 - stance), phase);
+  const runPitch = mix(0.82, 1.23, effort) * sstep(stance * 0.38, runPeak, phase) * (1 - ankleRecovery)
+    - 0.075 * (1 - sstep(0, 0.26 * stance, phase) + ankleRecovery);
   const pitch = recovering ? step.pitch * (1 - sstep(0, 0.65, step.progress)) : activity * mix(walkPitch, runPitch, run);
-  const ease = t * t * (3 - 2 * t);
-  const tangent = 2 * reach * (1 - stance) / stance;
-  const stride = (stancePhase ? reach * (1 - 2 * t) : mix(-reach, reach, ease) - tangent * (t * (1 - t) ** 6 - (1 - t) * t ** 6))
-    - 0.032 * activity * (1 - run);
-  // Walking feet track closer to the midline than the standing stance.
-  const width = side * (0.108 - 0.039 * activity * (1 - run)), toeOut = side * 0.055;
+  let stride = reach * (1 - 2 * t);
+  if (!stancePhase) {
+    // The heel folds behind the hip, then the thigh drives forward. By
+    // touchdown the shoe is sweeping back at the speed of the ground.
+    const ease = t * t * (3 - 2 * t);
+    const tangent = 2 * reach * (1 - stance) / stance;
+    const walkSweep = t * (1 - t) ** 6 - (1 - t) * t ** 6;
+    const runSweep = t * (1 - t) ** Math.max(12, tangent * 5) - (1 - t) * t ** Math.max(22, tangent * 6);
+    const forwardDrive = sstep(0.08, 0.83, t) + 0.155 * sstep(0.25, 0.61, t) * (1 - sstep(0.61, 0.94, t));
+    stride = mix(-reach, reach, mix(ease, forwardDrive, run)) - tangent * mix(walkSweep, runSweep, run);
+  }
+  stride -= activity * mix(0.032, 0.060, run);
+  const width = side * (0.108 - activity * mix(0.039, 0.045, run)), toeOut = side * 0.055;
   let offsetX = 0, offsetZ = 0, offsetYaw = 0;
   if (travel && previous) {
     if (planted && (previous.planted || settling)) {
@@ -249,10 +258,9 @@ function strideFoot(phase, stance, reach, activity, run, side, travel, previous,
       offsetYaw = previous.yaw + travel.turn - toeOut;
       const slack = braking ? 0.52 : mix(0.52, 0.15, activity);
       const limit = Math.max(1, Math.hypot(offsetX, offsetZ) / slack);
-      const hold = 1 - run;
-      offsetX = (side * clamp(side * (width + offsetX / limit), 0.042, 0.25) - width) * hold;
-      offsetZ = (clamp(stride + offsetZ / limit, -0.49, 0.49) - stride) * hold;
-      offsetYaw = clamp(offsetYaw, -0.42, 0.42) * hold;
+      offsetX = side * clamp(side * (width + offsetX / limit), 0.042, 0.25) - width;
+      offsetZ = clamp(stride + offsetZ / limit, -0.49 - 0.045 * run, 0.49) - stride;
+      offsetYaw = clamp(offsetYaw, -0.42, 0.42);
     } else if (!planted) {
       // Release the last support correction over the swing instead of snapping to the new stride.
       ({ offsetX, offsetZ, offsetYaw } = previous);
@@ -270,27 +278,40 @@ function strideFoot(phase, stance, reach, activity, run, side, travel, previous,
     offsetX = x - width;
     offsetZ = z - stride;
   }
-  let y = 0, rollZ = 0;
+  let y = 0, rollZ = 0, previousRoll = 0, soleContact;
   const sin = Math.sin(pitch), cos = Math.cos(pitch);
   // The toe stays loaded as the heel lifts, then uncurls after leaving the ground.
-  const toeBend = recovering ? step.toeBend * (1 - sstep(0, 0.65, step.progress)) : -Math.max(0, pitch) * 0.83 * (1 - run) * (stancePhase ? 1 : 1 - sstep(0, 0.39, t));
+  const toeBend = recovering ? step.toeBend * (1 - sstep(0, 0.65, step.progress)) : -Math.max(0, pitch) * mix(0.83, 0.72, run) * (stancePhase ? 1 : 1 - sstep(0, 0.39, t));
   const sinToe = Math.sin(toeBend), cosToe = Math.cos(toeBend);
-  for (const [at, depth, weight] of shoeContactEdge) {
+  for (const station of shoeContactEdge) {
+    const [at, depth, weight] = station;
     const dz = at - FOREFOOT_Z, dy = FOREFOOT_DEPTH - depth;
     const bentZ = at + weight * (dy * sinToe + dz * (cosToe - 1));
     const bentDepth = depth + weight * (dy * (1 - cosToe) + dz * sinToe);
     const support = bentDepth * cos + bentZ * sin;
-    if (support > y) { y = support; rollZ = at - bentZ * cos + bentDepth * sin; }
+    const shift = at - bentZ * cos + bentDepth * sin;
+    if (station === previous?.soleContact) previousRoll = shift;
+    if (support > y) { y = support; rollZ = shift; soleContact = station; }
+  }
+  if (run > 0 && travel && planted && previous.planted && soleContact !== previous.soleContact) {
+    // Carry the contact point across the change from ball to toe during push-off.
+    const shift = run * (previousRoll - rollZ);
+    const dx = shift * Math.sin(yaw), dz = shift * Math.cos(yaw);
+    x += dx; z += dz;
+    offsetX += dx; offsetZ += dz;
   }
   const swingTime = t + 0.68 * t * (1 - t);
-  const clearance = recovering ? step.lift * Math.sin(Math.PI * step.progress) ** 2 : planted ? 0 : activity * mix(0.05 * Math.sin(Math.PI * swingTime) ** 2, 0.25 * swingArc, run);
+  const swingHeight = Math.sin(Math.PI * swingTime);
+  const runArc = Math.sin(Math.PI * (t + 0.5 * t * (1 - t))) ** 1.65;
+  const clearance = recovering ? step.lift * Math.sin(Math.PI * step.progress) ** 2 : planted ? 0
+    : activity * mix(0.05 * swingHeight ** 2, mix(0.20, 0.35, effort) * runArc, run);
   y += clearance;
-  return { x, z, yaw, planted, clearance, offsetX, offsetZ, offsetYaw, pitch, toeBend, y,
+  return { x, z, yaw, planted, soleContact, clearance, offsetX, offsetZ, offsetYaw, pitch, toeBend, y,
     ankleX: x + rollZ * Math.sin(yaw), ankleZ: z + rollZ * Math.cos(yaw) };
 }
 
-function walkLeg(P, foot, side, flight) {
-  walkLocal.set(foot.ankleX - P.pelvisX, foot.y + flight - P.pelvisY, foot.ankleZ - P.pelvisZ).applyQuaternion(walkPelvis);
+function walkLeg(P, foot, side) {
+  walkLocal.set(foot.ankleX - P.pelvisX, foot.y - P.pelvisY, foot.ankleZ - P.pelvisZ).applyQuaternion(walkPelvis);
   const [hip, knee, splay] = limbContact(walkLocal.x - side * 0.097, walkLocal.y + 0.03, walkLocal.z, THIGH, SHIN, -1);
   walkThigh.setFromEuler(walkAngles.set(-hip, 0, splay, 'XYZ'));
   walkShin.setFromEuler(walkAngles.set(knee, 0, 0, 'XYZ'));
@@ -312,12 +333,17 @@ function groundPose(p, P, dt, speed, run, readingPhone, state) {
   const activity = sstep(0.025, 0.68, speed);
   const turning = sstep(0.65, 3.6, Math.abs(p.turn));
   const walkRate = mix(1.38, 2.30, sstep(0.35, 1.85, speed)) + 0.31 * activity * turning;
-  const runRate = mix(2.48, 3.85, sstep(1.85, 7.8, speed)) + 0.75 * sstep(7.8, 14, speed);
+  const effort = sstep(2.8, 7.6, speed);
+  const runRate = mix(2.72, 3.65, effort) + 0.72 * sstep(7.8, 14, speed);
   const stepRate = mix(walkRate, runRate, run);
   const motion = Math.min(1, speed / 0.38);
   p.phase += Math.PI * stepRate * dt * motion;
   const walkStance = mix(0.61, 0.54, sstep(0.35, 1.85, speed));
-  const stance = Math.min(mix(walkStance, 0.26, run), Math.max(0.255, 0.48 * stepRate / Math.max(0.05, speed)));
+  const walkLimit = Math.max(0.255, 0.48 * stepRate / Math.max(0.05, speed));
+  // Keep contact duration consistent with leg length even at the boosted speed.
+  const runReach = mix(0.415, 0.46, effort) - 0.06 * sstep(8, 14, speed);
+  const runStance = Math.min(mix(0.36, 0.245, effort), runReach * stepRate / Math.max(0.05, speed));
+  const stance = mix(Math.min(walkStance, walkLimit), runStance, run);
   const reach = Math.min(0.52, speed * stance / stepRate) * (1 - 0.24 * turning * (1 - run));
 
   const heading = state.heading;
@@ -339,12 +365,10 @@ function groundPose(p, P, dt, speed, run, readingPhone, state) {
     p.phase = (Math.floor(p.phase / TAU2) + start) * TAU2;
   }
   const phase = THREE.MathUtils.euclideanModulo(p.phase / TAU2, 1);
-  const L = strideFoot(phase, stance, reach, activity, run, 1, travel, previous?.L, braking, step);
-  const R = strideFoot((phase + 0.5) % 1, stance, reach, activity, run, -1, travel, previous?.R, braking, step);
+  const L = strideFoot(phase, stance, reach, activity, run, effort, 1, travel, previous?.L, braking, step);
+  const R = strideFoot((phase + 0.5) % 1, stance, reach, activity, run, effort, -1, travel, previous?.R, braking, step);
   p.walkFeet = { heading, L, R, step, resting: braking && speed < 0.06 };
   const c = Math.cos(p.phase);
-  const flightPhase = stance < 0.5 ? sstep(stance, 0.5, phase % 0.5) : 0;
-  const flight = activity * run * 0.075 * Math.sin(Math.PI * flightPhase);
   const crouch = (p.landing ?? 0) * sstep(0, 0.065, p.landTime) * (1 - sstep(0.065, 0.32, p.landTime));
   const still = 1 - activity, sway = Math.sin(p.t * 0.72) * still;
   P.pelvisZ = activity * (mix(0.020, 0.042, run) - (1 - run) * 0.006 * Math.sin(2 * p.phase - 0.4));
@@ -354,62 +378,78 @@ function groundPose(p, P, dt, speed, run, readingPhone, state) {
   P.pelvisRoll = 0.017 * sway + mix(0.038, -0.0095, run) * weightShift;
   walkPelvis.setFromEuler(walkAngles.set(0, P.pelvisYaw, P.pelvisRoll, 'XYZ'));
   const legReach = mix(THIGH + SHIN - mix(0.002, 0.006, activity), LEG_REACH, run);
+  // Lower the hips gradually between supports. A longer step needs more travel to keep the heel within reach.
+  const transfer = 0.5 + 0.5 * Math.cos(2 * p.phase - 0.14);
+  const walkDrop = 0.001 + reach * reach / (THIGH + SHIN) * (0.016 + 0.22 * transfer * transfer);
+  // The hips compress over the loaded shoe, then rise through toe-off and flight.
+  const runDrop = 0.084 + mix(0.020, 0.030, effort) * Math.cos(2 * p.phase - 1.22 * TAU2 * stance);
+  const targetHeight = STANDING_HEIGHT + 0.003 * still - activity * mix(walkDrop, runDrop, run);
   const heightAt = (foot, side) => {
     walkLocal.set(side * 0.097, -0.03, 0).applyQuaternion(walkPelvis);
     const x = foot.ankleX - P.pelvisX - walkLocal.x, z = foot.ankleZ - P.pelvisZ - walkLocal.z;
     return foot.y - walkLocal.y + Math.sqrt(Math.max(0, legReach ** 2 - x * x - z * z));
   };
-  // Lower the hips gradually between supports. A longer step needs more travel to keep the heel within reach.
-  const transfer = 0.5 + 0.5 * Math.cos(2 * p.phase - 0.14);
-  const walkDrop = 0.001 + reach * reach / (THIGH + SHIN) * (0.016 + 0.22 * transfer * transfer);
-  const runDrop = 0.102 + 0.022 * Math.cos(2 * p.phase - 0.36);
-  const targetHeight = STANDING_HEIGHT + 0.003 * still - activity * mix(walkDrop, runDrop, run);
-  const limit = Math.min(heightAt(L, 1), heightAt(R, -1));
+  const leftHeight = heightAt(L, 1), rightHeight = heightAt(R, -1);
+  // Ease the weight transfer when both extended legs are near their reach limit.
+  const transferMargin = Math.max(0, 0.075 - Math.abs(leftHeight - rightHeight));
+  const limit = Math.min(leftHeight, rightHeight) - run * transferMargin ** 2 / 0.30;
   const cushion = mix(mix(0.008, 0.032, activity), 0.046, run);
   const soft = Math.max(0, cushion - Math.abs(targetHeight - limit));
-  P.pelvisY = Math.min(targetHeight, limit) - soft * soft / (4 * cushion) + flight - crouch;
+  P.pelvisY = Math.min(targetHeight, limit) - soft * soft / (4 * cushion) - crouch;
   // Let the supporting knee extend gradually as a recovering foot unloads.
   if (braking && p.pose) P.pelvisY = Math.min(P.pelvisY, p.pose.pelvisY + dt * (0.17 + 0.32 * activity));
   walkPelvis.invert();
-  walkLeg(P, L, 1, flight);
-  walkLeg(P, R, -1, flight);
+  walkLeg(P, L, 1);
+  walkLeg(P, R, -1);
   P.breath = Math.sin(p.t * mix(1.65, 3.6, run)) * mix(1, 0.38, activity);
   const walk = 1 - run;
   const armDrive = activity * mix(0.48, 1, sstep(0.55, 1.85, speed));
   const chestTurn = armDrive * Math.cos(p.phase + 0.12);
   const turn = clamp(p.turn / 3.2, -1, 1) * activity;
-  P.torsoPitch = mix(0.046 + activity * (0.020 + 0.006 * Math.sin(2 * p.phase)), 0.275, run) + crouch * 1.55;
-  P.torsoYaw = mix(0.077 * chestTurn + 0.10 * turn - 0.7 * P.pelvisYaw, 0.16 * c * activity, run);
+  const runChest = activity * Math.cos(p.phase + 0.13);
+  // The difference from the smoothed gait speed leads the chest into a start
+  // and brings it upright again as the runner brakes.
+  const speedChange = (state.speed ?? speed) - speed;
+  const runLean = 0.115 + 0.10 * effort + 0.12 * clamp(speedChange, -0.6, 1)
+    + 0.014 * activity * Math.sin(2 * p.phase - 0.22);
+  P.torsoPitch = mix(0.046 + activity * (0.020 + 0.006 * Math.sin(2 * p.phase)), runLean, run) + crouch * 1.55;
+  P.torsoYaw = mix(0.077 * chestTurn + 0.10 * turn, (0.085 + 0.045 * effort) * runChest + 0.06 * turn, run) - 0.7 * P.pelvisYaw;
   // Let the chest counterbalance the loaded hip and follow the gaze into a turn.
   const walkRoll = -0.72 * P.pelvisRoll - 0.017 * turn;
   P.torsoRoll = mix(walkRoll, -0.021 * sway + activity * (0.024 * Math.sin(p.phase - 0.18) - p.turn * 0.026), run);
   P.headPitch = -0.69 * P.torsoPitch + walk * (0.022 + 0.011 * activity * Math.sin(2 * p.phase - 0.68))
     + 0.019 * Math.sin(p.t * 0.54) * still;
   P.headYaw = -0.58 * (P.torsoYaw + 0.7 * P.pelvisYaw) + 0.11 * p.turn * activity + 0.21 * Math.sin(p.t * 0.29) * Math.sin(p.t * 0.53) * still;
-  P.headRoll = -0.68 * (P.pelvisRoll + P.torsoRoll) * walk;
-  P.shoulderDrop = walk * (-0.012 + 0.0025 * P.breath);
-  P.shoulderTilt = walk * (0.003 * sway + 0.0035 * chestTurn);
-  P.shoulderReach = 0.008 * walk * chestTurn;
+  P.headRoll = -mix(0.68, 0.58, run) * (P.pelvisRoll + P.torsoRoll);
+  P.shoulderDrop = mix(-0.012 + 0.0025 * P.breath, -0.009 + 0.003 * Math.sin(2 * p.phase - 0.3), run);
+  P.shoulderTilt = mix(0.003 * sway + 0.0035 * chestTurn, 0.005 * runChest, run);
+  P.shoulderReach = mix(0.008 * chestTurn, (0.010 + 0.005 * effort) * runChest, run);
 
   // The shoulder leads the swing. The elbow and hand catch up after each
   // reversal and finish their swing as the walker slows to a stop.
   p.armSwing = mix(p.armSwing ?? 0, chestTurn, 1 - Math.exp(-dt * 13));
   p.handSwing = mix(p.handSwing ?? 0, p.armSwing, 1 - Math.exp(-dt * 9));
-  const swing = mix(0.28 * p.armSwing, 0.83 * activity * Math.cos(p.phase - 0.14), run);
-  P.armL = -0.10 - swing + 0.023 * Math.sin(p.t * 1.37) * still;
-  P.armR = -0.08 + swing - 0.027 * Math.sin(p.t * 1.31) * still;
-  // The hands pass close to the hips. Only the outside arm widens on a turn.
-  P.armLz = mix(0.081 + 0.014 * p.handSwing + 0.14 * Math.max(0, -turn), 0.105 + 0.035 * activity, run);
-  P.armRz = mix(-0.081 + 0.014 * p.handSwing - 0.14 * Math.max(0, turn), -0.10 - 0.035 * activity, run);
-  P.armLy = -0.16 * walk;
-  P.armRy = 0.16 * walk;
-  P.elbowL = mix(0.17 + 0.08 * armDrive - 0.17 * p.handSwing, 1.07 - 0.08 * c, run);
-  P.elbowR = mix(0.19 + 0.08 * armDrive + 0.17 * p.handSwing, 1.09 + 0.08 * c, run);
-  P.foreLy = -walk * (1.04 + 0.075 * p.handSwing);
-  P.foreRy = walk * (1.04 - 0.075 * p.handSwing);
-  const wristLag = walk * (p.armSwing - p.handSwing) * 0.14;
-  P.wristL = 0.035 * walk + wristLag;
-  P.wristR = 0.035 * walk - wristLag;
+  const drive = activity * Math.cos(p.phase - 0.12);
+  const swing = mix(0.28 * p.armSwing, (0.40 + 0.25 * effort) * drive, run);
+  P.armL = -0.10 - 0.13 * run - swing + 0.023 * Math.sin(p.t * 1.37) * still;
+  P.armR = -0.08 - 0.13 * run + swing - 0.027 * Math.sin(p.t * 1.31) * still;
+  // The elbow drives behind the ribs. On the return the hand folds inward
+  // toward the lower chest while the wrist stays nearly in line with the arm.
+  const splay = mix(0.081 + 0.014 * p.handSwing, 0.14 + 0.032 * drive, run);
+  const outside = mix(0.14, 0.075, run);
+  P.armLz = splay + outside * Math.max(0, -turn);
+  P.armRz = -mix(0.081 - 0.014 * p.handSwing, 0.14 - 0.032 * drive, run) - outside * Math.max(0, turn);
+  P.armLy = mix(-0.16, -0.27 + 0.08 * drive, run);
+  P.armRy = mix(0.16, 0.27 + 0.08 * drive, run);
+  const elbowSwing = (0.21 + 0.18 * effort) * activity * Math.cos(p.phase - 0.49);
+  const elbowBend = 1.38 + 0.13 * effort;
+  P.elbowL = mix(0.17 + 0.08 * armDrive - 0.17 * p.handSwing, elbowBend - elbowSwing, run);
+  P.elbowR = mix(0.19 + 0.08 * armDrive + 0.17 * p.handSwing, elbowBend + elbowSwing, run);
+  P.foreLy = -mix(1.04 + 0.075 * p.handSwing, 1.19 + 0.09 * drive, run);
+  P.foreRy = mix(1.04 - 0.075 * p.handSwing, 1.19 - 0.09 * drive, run);
+  const wristLag = mix((p.armSwing - p.handSwing) * 0.14, 0.055 * activity * Math.sin(p.phase - 0.49), run);
+  P.wristL = 0.035 + wristLag;
+  P.wristR = 0.035 - wristLag;
   if (readingPhone) {
     P.armR = 0.44; P.armRz = -0.12; P.elbowR = 1.9;
     P.armRy = P.foreRy = P.wristR = 0;
@@ -935,6 +975,7 @@ export class Crowd {
   update(dt, player) {
     const w = this.world;
     for (const n of this.npcs) {
+      const startX = n.x, startZ = n.z, startHeading = n.heading;
       const dxp = n.x - player.x, dzp = n.z - player.z;
       const distanceSquared = dxp * dxp + dzp * dzp;
       const visible = distanceSquared < 170 ** 2; n.person.root.visible = visible;
@@ -969,6 +1010,8 @@ export class Crowd {
           n.x += dxp * stepAside; n.z += dzp * stepAside;
         }
       }
+      // A jogger keeps travelling while its distant mesh is on screen.
+      if (n.jog && distanceSquared > 45 ** 2) n.person.walkFeet = null;
       if (visible) {
         n.person.root.position.set(n.x, n.seatGrade ?? w.groundSurfaceAt(n.x, n.z), n.z); n.person.root.rotation.y = n.heading;
         const far = distanceSquared > 45 ** 2;
@@ -977,7 +1020,21 @@ export class Crowd {
         if (far) continue;
         const gesturing = n.static && n.gest < 1.2;
         if (n.sit) { animatePerson(n.person, dt, { mode: 'sit', variant: n.talkT > 0 ? 'relax' : n.sit }); continue; }
-        animatePerson(n.person, dt, { speed: moving ? (n.jog ? n.speed * 2.1 : n.speed) : 0, mode: (n.talkT > 3.2 || gesturing) ? 'wave' : moving ? 'walk' : 'idle', phone: n.phone && !n.jog && n.talkT <= 0 });
+        const gait = { speed: moving ? n.speed : 0, phone: n.phone && !n.jog && n.talkT <= 0 };
+        if (n.jog) {
+          gait.travelX = n.x - startX; gait.travelZ = n.z - startZ;
+          gait.heading = n.heading;
+          const angle = n.heading - startHeading;
+          gait.turnRate = dt > 0 ? Math.atan2(Math.sin(angle), Math.cos(angle)) / dt : 0;
+          // A short final step to a waypoint travels less than a full step.
+          // Stepping aside for the player can move the root extra distance.
+          gait.speed = dt > 0 ? Math.min(n.speed, Math.hypot(gait.travelX, gait.travelZ) / dt) : 0;
+          gait.running = true;
+          gait.stopping = n.talkT > 0 || n.idle > 0 || n.speed === 0;
+          moving = gait.speed > 0;
+        }
+        gait.mode = n.talkT > 3.2 || gesturing ? 'wave' : moving ? 'walk' : 'idle';
+        animatePerson(n.person, dt, gait);
       }
     }
   }

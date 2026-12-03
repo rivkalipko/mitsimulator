@@ -593,8 +593,15 @@ function updatePlayer(dt) {
     const acc = player.onGround || player.swimming ? 12 : harpoon.momentum ? .85 : 3.2;
     if (pull) player.climbing = false;
     else {
-      player.vx += (wx * maxS * m - player.vx) * Math.min(1, dt * acc);
-      player.vz += (wz * maxS * m - player.vz) * Math.min(1, dt * acc);
+      const targetSpeed = maxS * m;
+      let response = Math.min(1, dt * acc);
+      if (inp.run && player.onGround && !player.swimming) {
+        // Build speed over the first few footfalls. Braking and steering at speed stay responsive.
+        const gain = targetSpeed - Math.hypot(player.vx, player.vz);
+        if (gain > 0) response = Math.min(response, dt * maxS * 1.45 / gain);
+      }
+      player.vx += (wx * targetSpeed - player.vx) * response;
+      player.vz += (wz * targetSpeed - player.vz) * response;
     }
     if (player.climbing) { player.vx = 0; player.vz = 0; }
     const steps = pull ? Math.max(1, Math.ceil(Math.hypot(player.vx, player.vz) * dt / .38)) : 1;
