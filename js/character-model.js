@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeHairstyles } from './character-hair.js';
 
 const TAU = Math.PI * 2;
 const sin = Math.sin, cos = Math.cos;
@@ -101,8 +102,9 @@ const sweaterBase = [
   [0.94, 0.14, 0.09, -0.01], [0.948, 0.163, 0.112, -0.01], [0.968, 0.166, 0.114, -0.009],
   [0.985, 0.169, 0.116, -0.007], [1.031, 0.178, 0.117, -0.005], [1.105, 0.173, 0.107, -0.004],
   [1.201, 0.173, 0.111, -0.004], [1.295, 0.187, 0.121, -0.004],
-  [1.373, 0.198, 0.12, -0.007], [1.42, 0.199, 0.107, -0.011],
-  [1.449, 0.184, 0.093, -0.01], [1.472, 0.151, 0.084, -0.009], [1.498, 0.091, 0.068, -0.006], [1.524, 0.052, 0.045],
+  [1.373, 0.198, 0.12, -0.007], [1.42, 0.204, 0.107, -0.011],
+  [1.449, 0.196, 0.096, -0.01], [1.47, 0.169, 0.086, -0.009], [1.487, 0.125, 0.077, -0.007],
+  [1.503, 0.081, 0.063, -0.004], [1.524, 0.052, 0.045],
 ];
 const sweater = refineProfile(sweaterBase, (y, next) => next - y > 0.04);
 const sweaterRipple = (angle, y) => {
@@ -120,11 +122,19 @@ function sweaterFront(x, y) {
   return center + (rz + sweaterRipple(theta, y)) * cos(theta);
 }
 
-const collar = loft([
-  [torsoY(1.476), 0.097, 0.081, -0.004], [torsoY(1.497), 0.094, 0.089, -0.003],
-  [torsoY(1.51), 0.078, 0.071, -0.004], [torsoY(1.519), 0.061, 0.057, 0],
-  [torsoY(1.514), 0.046, 0.04, 0],
-], 24, ([x, y, z], angle) => [x, y - 0.02 * Math.max(0, cos(angle)), z]);
+function sweaterSurface(angle, y) {
+  const [rx, rz, center] = sample(sweater, y);
+  return v(rx * sin(angle), torsoY(y), center + (rz + sweaterRipple(angle, y)) * cos(angle));
+}
+
+// The soft edge of the hood crosses the front lower than the nape.
+const collarRows = [[0, -0.002], [0.003, 0.003], [0.011, 0.005], [0.016, 0.003], [0.018, -0.002]];
+const collar = rings(collarRows.length, 36, (i, angle) => {
+  const [rise, thickness] = collarRows[i];
+  const y = 1.496 - 0.031 * Math.max(0, cos(angle)) ** 2 + rise;
+  const p = sweaterSurface(angle, y);
+  return [p.x + thickness * sin(angle), p.y, p.z + thickness * cos(angle)];
+});
 const hood = loft([
   [torsoY(1.288), 0.004, 0.006, -0.105], [torsoY(1.325), 0.066, 0.039, -0.114],
   [torsoY(1.389), 0.107, 0.069, -0.126], [torsoY(1.447), 0.095, 0.049, -0.097],
@@ -146,120 +156,220 @@ const bagZip = piping([
   [-0.112, 1.151, -0.217], [-0.103, 1.162, -0.226], [-0.059, 1.166, -0.242],
   [0, 1.168, -0.248], [0.059, 1.166, -0.242], [0.105, 1.162, -0.226], [0.113, 1.151, -0.216],
 ].map(([x, y, z]) => [x, torsoY(y), z]), 0.0033, 4);
-const straps = [-1, 1].map((side) => piping([
-  [0.112, 1.232, -0.18], [0.116, 1.392, -0.126], [0.114, 1.453, -0.048],
-  [0.117, 1.466, 0.042], [0.133, 1.384, 0.084], [0.146, 1.26, 0.071], [0.145, 1.166, 0.055],
-].map(([x, y, z]) => [side * x, torsoY(y), z]), 0.012, 5));
+function backpackStrap(side) {
+  // Trace the garment from the back of the shoulder, across the chest and under the arm.
+  const path = new THREE.CatmullRomCurve3([
+    [2.72, 1.335], [2.38, 1.404], [2.26, 1.452], [1.83, 1.479],
+    [1.42, 1.48], [1.02, 1.46], [0.73, 1.405], [0.69, 1.32],
+    [0.84, 1.237], [1.16, 1.181], [1.65, 1.147], [2.24, 1.117],
+    [2.69, 1.102],
+  ].map(([angle, y]) => v(side * angle * 0.12, y, 0)));
+  const rows = 46;
+  const frames = Array.from({ length: rows }, (_, i) => {
+    const t = i / (rows - 1), p = path.getPointAt(t), angle = p.x / 0.12;
+    const around = sweaterSurface(angle + 0.006, p.y).sub(sweaterSurface(angle - 0.006, p.y)).divideScalar(0.012);
+    const up = sweaterSurface(angle, p.y + 0.001).sub(sweaterSurface(angle, p.y - 0.001)).divideScalar(0.002);
+    const normal = v().crossVectors(around, up).normalize();
+    const at = (u) => { const q = path.getPointAt(u); return sweaterSurface(q.x / 0.12, q.y); };
+    const tangent = at(Math.min(1, t + 0.002)).sub(at(Math.max(0, t - 0.002))).normalize();
+    const width = v().crossVectors(tangent, normal).normalize();
+    const pad = 1 - THREE.MathUtils.smoothstep(t, 0.66, 0.78);
+    width.multiplyScalar(0.009 + 0.012 * pad);
+    const dy = width.y;
+    const da = width.addScaledVector(up, -dy).dot(around) / around.lengthSq();
+    // The webbing is sewn into the pack at both ends.
+    const tuck = 0.035 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.09) + THREE.MathUtils.smoothstep(t, 0.89, 1));
+    return { angle, y: p.y, da, dy, normal, thickness: 0.0018 + 0.0022 * pad, tuck };
+  });
+  return rings(rows, 8, (i, a) => {
+    const { angle, y, da, dy, normal, thickness, tuck } = frames[i];
+    const edge = sweaterSurface(angle + da * sin(a), y + dy * sin(a));
+    edge.z -= tuck;
+    return edge.addScaledVector(normal, 0.0008 + thickness * cos(a)).toArray();
+  }, [0, rows - 1]);
+}
+const straps = [-1, 1].map(backpackStrap);
 
 const headBase = [
-  [0.047, 0.015, 0.025, 0.033], [0.054, 0.042, 0.048, 0.026],
-  [0.071, 0.061, 0.066, 0.014], [0.096, 0.074, 0.077, 0.008],
-  [0.12, 0.081, 0.083, 0.005], [0.138, 0.084, 0.086, 0.003],
-  [0.157, 0.084, 0.087, 0.002], [0.174, 0.082, 0.086, 0.002],
-  [0.192, 0.082, 0.089, -0.003], [0.214, 0.081, 0.089, -0.009],
-  [0.234, 0.073, 0.079, -0.013], [0.253, 0.054, 0.059, -0.013],
-  [0.264, 0.031, 0.032, -0.014], [0.268, 0.002, 0.002, -0.015],
+  [0.049, 0.014, 0.015, 0.041], [0.051, 0.032, 0.030, 0.040], [0.056, 0.045, 0.047, 0.031],
+  [0.070, 0.061, 0.062, 0.020], [0.086, 0.070, 0.073, 0.009],
+  [0.103, 0.076, 0.080, 0.005], [0.119, 0.081, 0.083, 0.005],
+  [0.1245, 0.082, 0.084, 0.0045], [0.1295, 0.0828, 0.0847, 0.004], [0.134, 0.0834, 0.0853, 0.0035],
+  [0.139, 0.084, 0.086, 0.003], [0.157, 0.084, 0.087, 0.002],
+  [0.174, 0.082, 0.086, 0.002], [0.192, 0.082, 0.089, -0.003],
+  [0.214, 0.081, 0.089, -0.009], [0.234, 0.073, 0.079, -0.013],
+  [0.253, 0.054, 0.059, -0.013], [0.264, 0.031, 0.032, -0.014],
+  [0.268, 0.002, 0.002, -0.015],
 ];
 const headProfile = refineProfile(headBase, (y, next) => next - y > 0.012);
 function facialRelief(angle, y, x) {
-  const bump = (cx, cy, sx, sy) => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
-  const cheek = Math.abs(x);
+  const bump = (cx, cy, sx, sy) => Math.exp(-(((Math.abs(x) - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
   return Math.max(0, cos(angle)) ** 2 * (
-    0.008 * bump(0, 0.073, 0.038, 0.016)
-    + 0.006 * bump(0, 0.103, 0.044, 0.025)
-    + 0.011 * bump(0, 0.15, 0.012, 0.034)
-    + 0.019 * bump(0, 0.129, 0.013, 0.014)
-    + 0.008 * Math.exp(-(((cheek - 0.012) / 0.008) ** 2 + ((y - 0.124) / 0.008) ** 2))
-    - 0.004 * Math.exp(-(((cheek - 0.011) / 0.005) ** 2 + ((y - 0.12) / 0.0038) ** 2))
-    + 0.007 * Math.exp(-(((cheek - 0.05) / 0.024) ** 2 + ((y - 0.137) / 0.021) ** 2))
-    - 0.008 * Math.exp(-(((cheek - 0.037) / 0.021) ** 2 + ((y - 0.163) / 0.013) ** 2))
-    - 0.003 * bump(0, 0.108, 0.006, 0.008)
+    0.0068 * bump(0, 0.069, 0.033, 0.014)        // chin and the hollow below the lower lip
+    - 0.0015 * bump(0, 0.083, 0.023, 0.007)
+    + 0.009 * bump(0, 0.100, 0.034, 0.019)
+    - 0.002 * bump(0, 0.108, 0.005, 0.008)
+    + 0.013 * bump(0, 0.148, 0.012, 0.032)      // nasal bridge, tip, and wings
+    + 0.014 * bump(0, 0.130, 0.014, 0.011)
+    + 0.009 * bump(0.0115, 0.125, 0.007, 0.006)
+    - 0.002 * bump(0.009, 0.121, 0.004, 0.003)
+    + 0.010 * bump(0.052, 0.140, 0.023, 0.018)  // cheekbones, sockets, and brow shelf
+    - 0.0053 * bump(0.034, 0.159, 0.022, 0.012)
+    + 0.0046 * bump(0.031, 0.176, 0.023, 0.011)
   );
 }
+// Sweep from the collar around the underside of the chin into the mandible.
+// The nape rises continuously behind the ears as the jaw turns toward the mouth.
+const jawProfile = [
+  // Front, side and rear heights, half-width, then front, side and rear depths.
+  [-0.051, -0.051, -0.051, 0.059, 0.043, -0.007, -0.058],
+  [0.003, 0.010, 0.015, 0.050, 0.037, -0.009, -0.060],
+  [0.030, 0.040, 0.046, 0.045, 0.034, -0.012, -0.064],
+  [0.049, 0.060, 0.065, 0.045, 0.035, -0.013, -0.068],
+  [0.057, 0.070, 0.076, 0.049, 0.046, -0.012, -0.070],
+  [0.054, 0.076, 0.084, 0.055, 0.062, -0.011, -0.071],
+  [0.0545, 0.080, 0.090, 0.060, 0.072, -0.008, -0.0725],
+  [0.061, 0.084, 0.094, 0.065, 0.078, -0.005, -0.0735],
+  [0.072, 0.0885, 0.0975, 0.068, 0.081, -0.002, -0.074],
+  [0.087, 0.096, 0.100, 0.073, 0.082, 0.001, -0.0745],
+];
+const jawTop = jawProfile[jawProfile.length - 1];
+const jawJoin = 0.103;
+
 function faceFront(x, y) {
+  if (y < jawJoin) {
+    // The lower lip sits across the sloping top ring of the jaw.
+    const [fy, sy, , rx, fz, sz] = jawTop;
+    const angle = Math.asin(THREE.MathUtils.clamp(x / rx, -1, 1));
+    const front = cos(angle), bottomY = THREE.MathUtils.lerp(sy, fy, front * front);
+    const bottomZ = THREE.MathUtils.lerp(sz, fz, front) + facialRelief(angle, bottomY, x);
+    return THREE.MathUtils.lerp(bottomZ, faceFront(x, jawJoin), (y - bottomY) / (jawJoin - bottomY));
+  }
   const [rx, rz, center] = sample(headProfile, y);
   const angle = Math.asin(THREE.MathUtils.clamp(x / rx, -1, 1));
   return center + rz * cos(angle) + facialRelief(angle, y, x);
 }
-const faceShade = [];
-const face = loft(headProfile, 40, ([x, y, z], angle) => {
-  const nostril = Math.exp(-(((Math.abs(x) - 0.011) / 0.007) ** 2 + ((y - 0.12) / 0.004) ** 2));
-  faceShade.push(1 - 0.34 * Math.max(0, cos(angle)) * nostril);
-  return [x, y, z + facialRelief(angle, y, x)];
-}, true);
-face.setAttribute('shade', new THREE.Float32BufferAttribute(faceShade, 1));
-const faceLow = loft(headBase.filter((_, i) => i % 2 === 0 || i === headBase.length - 1), 12, null, true);
-const neckProfile = [
-  [-0.051, 0.056, 0.046, -0.006], [0.007, 0.049, 0.042, -0.006],
-  [0.039, 0.042, 0.043, -0.008], [0.078, 0.045, 0.042, -0.003], [0.102, 0.043, 0.04, 0],
-];
-const neck = loft(neckProfile, 16), neckLow = loft(neckProfile, 8);
-function faceLine(coords, radius) {
-  return piping(coords.map(([x, y, depth = 0.001]) => [x, y, faceFront(x, y) + depth]), radius, 5);
-}
-const lipShape = [
-  [-0.024, 0.0979, 0.0981], [-0.016, 0.0965, 0.101], [-0.008, 0.095, 0.103],
-  [0, 0.0945, 0.1015], [0.008, 0.095, 0.103], [0.016, 0.0965, 0.101], [0.024, 0.0979, 0.0981],
-];
-const mouth = new THREE.PlaneGeometry(1, 1, lipShape.length - 1, 4);
-const lipPositions = mouth.attributes.position;
-const lipTints = [];
-for (let i = 0; i < lipPositions.count; i++) {
-  const [x, lower, upper] = lipShape[i % lipShape.length];
-  const t = Math.floor(i / lipShape.length) / 4;
-  const y = THREE.MathUtils.lerp(upper, lower, t);
-  lipPositions.setXYZ(i, x, y, faceFront(x, y) + 0.001 + (1 - Math.abs(x) / 0.024) * sin(Math.PI * t) * 0.0026);
-  lipTints.push(t === 0.5 ? 0.61 : t === 0.75 ? 1.045 : 0.93);
-}
-mouth.setAttribute('shade', new THREE.Float32BufferAttribute(lipTints, 1));
-mouth.computeVertexNormals();
-const eyeTrim = [-1, 1].map((side) => ({
-  lash: faceLine([[0.024, 0.162, 0.0015], [0.031, 0.165, 0.0042], [0.04, 0.166, 0.0047],
-    [0.051, 0.163, 0.002]].map(([x, y, z]) => [side * x, y, z]), 0.001),
-  brow: faceLine([[0.022, 0.1778, 0.0008], [0.032, 0.1806], [0.044, 0.181], [0.057, 0.1776]]
-    .map(([x, y, z]) => [side * x, y, z]), 0.0015),
-}));
-
-function hairShell(style, detail) {
-  const lift = { buzz: 0.0028, short: 0.0095, bun: 0.0075, long: 0.012, beanie: 0.014, curly: 0.021 }[style];
-  const rows = detail ? 13 : 6;
-  const shade = [];
-  const geo = rings(rows, detail ? 36 : 12, (row, angle) => {
-    const front = Math.max(0, cos(angle));
-    const sideburn = (1 - front) * Math.max(0, sin(angle) ** 6);
-    let edge = 0.107 + 0.096 * front ** 0.71 + 0.029 * sideburn;
-    const parting = sin(2 * angle - 0.35);
-    if (style === 'short' || style === 'curly') edge += 0.012 * parting * front - 0.006 * sin(6 * angle + 0.5) ** 2 * front ** 2;
-    if (style === 'buzz') edge += 0.013 * front;
-    if (style === 'long') {
-      const aroundEar = 0.018 * Math.abs(sin(angle)) ** 8;
-      edge -= 0.102 * (1 - front) ** 3 - aroundEar + 0.004 * sin(7 * angle) * (1 - front);
+function faceGeometry(detail) {
+  const jaw = detail ? jawProfile : jawProfile.filter((_, i) => i % 2 === 0 || i === jawProfile.length - 1);
+  const scalp = (detail ? headProfile : headBase).filter(([y]) => y >= jawJoin);
+  const shades = [];
+  const rows = jaw.length + scalp.length;
+  const geometry = rings(rows, detail ? 56 : 16, (row, longitude) => {
+    const angle = detail ? longitude - 0.52 * sin(longitude) : longitude;
+    const front = cos(angle);
+    let y, rx, z;
+    if (row < jaw.length) {
+      const [fy, sy, by, radius, fz, sz, bz] = jaw[row];
+      y = THREE.MathUtils.lerp(sy, front >= 0 ? fy : by, front * front);
+      z = THREE.MathUtils.lerp(sz, front >= 0 ? fz : bz, Math.abs(front));
+      rx = radius;
+    } else {
+      const section = scalp[row - jaw.length];
+      [y, rx] = section;
+      z = section[3] + section[2] * front;
     }
-    if (style === 'beanie') edge = 0.158 + 0.025 * front;
-    const t = row / (rows - 1);
-    const y = THREE.MathUtils.lerp(edge, 0.268, t);
-    const [rx, rz, center] = sample(headProfile, y);
-    const edgeInset = THREE.MathUtils.smoothstep(t, 0, 0.13);
-    const crown = (style === 'short' || style === 'bun') ? sin(Math.PI * t) * (0.006 + 0.004 * parting) : 0;
-    const comb = sin(16 * angle + 13 * t + 1.5 * sin(2 * angle)) + 0.36 * sin(32 * angle + 19 * t);
-    const wave = style === 'curly'
-      ? (0.004 * sin(11 * angle + 21 * t) + 0.004 * cos(17 * angle - 23 * t)) * edgeInset
-      : (style === 'beanie' ? 0.0014 * cos(28 * angle) : 0.001 * comb * edgeInset);
-    const longLower = style === 'long' ? 1 - THREE.MathUtils.smoothstep(y, 0.03, 0.105) : 0;
-    const width = THREE.MathUtils.lerp(rx, 0.072 + 0.002 * sin(6 * angle), longLower);
-    const depth = THREE.MathUtils.lerp(rz, 0.081 + 0.003 * sin(6 * angle + 8 * t), longLower);
-    const back = THREE.MathUtils.lerp(center, -0.024, longLower);
-    const cuff = style === 'beanie' && t < 0.26 ? 0.0065 * sin(Math.PI * t / 0.26) : 0;
-    const pad = (lift * (0.62 + edgeInset * 0.38) + crown + wave + cuff) * cos(t * Math.PI / 2);
-    shade.push(style === 'beanie' ? (t < 0.26 ? 0.86 : 1) * (0.98 + 0.027 * cos(28 * angle))
-      : 0.98 + 0.047 * edgeInset * comb * (1 - t ** 4));
-    return [(width + pad) * sin(angle), y + lift * t ** 2, back + (depth + pad) * cos(angle)];
-  }, [rows - 1]);
-  geo.setAttribute('shade', new THREE.Float32BufferAttribute(shade, 1));
+    const x = rx * sin(angle);
+    const nostril = Math.exp(-(((Math.abs(x) - 0.0105) / 0.005) ** 2 + ((y - 0.123) / 0.0036) ** 2));
+    shades.push(1 - 0.32 * Math.max(0, front) * nostril);
+    return [x, y, z + facialRelief(angle, y, x)];
+  }, [0, rows - 1]);
+  geometry.setAttribute('shade', new THREE.Float32BufferAttribute(shades, 1));
+  return geometry;
+}
+const face = faceGeometry(true), faceLow = faceGeometry(false);
+
+// A relief laid along the skin. Rows run from top to bottom so both sides wind outward.
+function facePatch(cols, rows, left, right, surface) {
+  const geo = new THREE.PlaneGeometry(1, 1, cols, rows);
+  const positions = geo.attributes.position;
+  const shades = [], blend = [];
+  for (let i = 0; i < positions.count; i++) {
+    const u = (i % (cols + 1)) / cols, t = Math.floor(i / (cols + 1)) / rows;
+    const x = THREE.MathUtils.lerp(left, right, u);
+    const [y, depth, shade = 1, skinBlend = 0] = surface(x, t);
+    positions.setXYZ(i, x, y, faceFront(x, y) + depth);
+    shades.push(shade);
+    blend.push(skinBlend);
+  }
+  geo.setAttribute('shade', new THREE.Float32BufferAttribute(shades, 1));
+  geo.computeVertexNormals();
+  const normals = geo.attributes.normal, normal = v(), skinNormal = v();
+  for (let i = 0; i < positions.count; i++) {
+    normal.fromBufferAttribute(normals, i);
+    const weight = normal.lengthSq() > 0.01 ? blend[i] : 1;
+    if (!weight) continue;
+    const x = positions.getX(i), y = positions.getY(i), e = 0.0003;
+    skinNormal.set(faceFront(x - e, y) - faceFront(x + e, y), faceFront(x, y - e) - faceFront(x, y + e), 2 * e).normalize();
+    normal.lerp(skinNormal, weight).normalize();
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+  }
   return geo;
 }
-const hairStyles = ['buzz', 'short', 'bun', 'long', 'beanie', 'curly'];
-const hair = Object.fromEntries(hairStyles.map((style) => [style, [hairShell(style, true), hairShell(style, false)]]));
+const mouth = facePatch(16, 6, -0.024, 0.024, (x, t) => {
+  const u = Math.abs(x) / 0.024, width = 1 - u ** 1.6;
+  const seam = 0.098 - 0.0007 * Math.exp(-(((u - 0.38) / 0.22) ** 2)) + 0.0009 * u * u;
+  const cupid = 0.0034 + 0.0022 * Math.exp(-(((u - 0.30) / 0.20) ** 2));
+  const y = seam + width * (t < 0.5 ? cupid * (1 - 2 * t) : -0.0052 * (2 * t - 1));
+  const roll = sin(Math.PI * (2 * t % 1));
+  return [y, 0.00035 + width * (0.0005 + 0.00145 * roll), t === 0.5 ? 0.68 : t < 0.5 ? 0.91 : 1.08, 0.28 + 0.27 * u];
+});
+function eyeFeatures(side) {
+  const center = 0.034, halfWidth = 0.0136;
+  const edges = (x) => {
+    const u = THREE.MathUtils.clamp((Math.abs(x) - center) / halfWidth, -1, 1);
+    const arch = Math.max(0, 1 - u * u), line = 0.1595 + 0.0014 * u;
+    return { top: line + 0.0038 * arch * (1 - 0.18 * u), bottom: line - 0.0035 * arch, arch };
+  };
+  const eyeDepth = (x, y) => 0.00085 + 0.0017 * Math.max(0, 1 - ((Math.abs(x) - center) / halfWidth) ** 2 - ((y - 0.160) / 0.012) ** 2);
+  const left = side * center - halfWidth, right = side * center + halfWidth;
+  const sclera = facePatch(12, 3, left, right, (x, t) => {
+    const { top, bottom } = edges(x);
+    const y = THREE.MathUtils.lerp(top, bottom, t);
+    return [y, eyeDepth(x, y), 0.81 + t * 0.19];
+  });
+  const disc = (radius, lift) => facePatch(12, 4, side * center - radius, side * center + radius, (x, t) => {
+    const { top, bottom } = edges(x);
+    const dy = Math.sqrt(Math.max(0, radius ** 2 - (x - side * center) ** 2));
+    const y = THREE.MathUtils.lerp(Math.min(top, 0.1604 + dy), Math.max(bottom, 0.1604 - dy), t);
+    return [y, eyeDepth(x, y) + lift, 0.88 + 0.12 * t];
+  });
+  const lid = (upper) => facePatch(12, 3, left, right, (x, t) => {
+    const { top, bottom, arch } = edges(x);
+    const edge = upper ? top : bottom;
+    const intoSkin = upper ? 1 - t : t;
+    const spread = upper ? 0.0084 : -0.0068;
+    const y = edge + spread * (0.14 + 0.86 * arch) * intoSkin;
+    return [y, THREE.MathUtils.lerp(eyeDepth(x, edge) + 0.0003, -0.0007, intoSkin)
+      + 0.0004 * arch * sin(Math.PI * intoSkin), upper ? 0.89 + 0.11 * intoSkin : 1, 0.20 + 0.80 * intoSkin];
+  });
+  const brow = facePatch(14, 2, side * 0.035 - 0.018, side * 0.035 + 0.018, (x, t) => {
+    const u = (Math.abs(x) - 0.017) / 0.036;
+    const width = Math.max(0, sin(Math.PI * u)) ** 0.42 * (0.0043 - 0.0027 * u);
+    const line = 0.1755 + 0.0028 * sin(Math.PI * u) - 0.0016 * u * u;
+    return [line + (0.45 - t) * width, 0.0007 + 0.0005 * sin(Math.PI * t), 0.90 + 0.10 * (1 - t)];
+  });
+  return { sclera, iris: disc(0.0059, 0.00018), pupil: disc(0.0024, 0.00029), upper: lid(true), lower: lid(false), brow };
+}
+const eyes = [-1, 1].map(eyeFeatures);
+function earGeometry(side, detail) {
+  // Out from the bowl, over the helix, then back into the head.
+  const lobes = [[0.01, 0.089], [0.27, 0.0885], [0.48, 0.0920], [0.63, 0.0908], [0.84, 0.0954], [1, 0.092], [1.03, 0.080]];
+  const rows = detail ? lobes : [lobes[0], lobes[4], lobes[6]];
+  const shades = [];
+  const geo = rings(rows.length, detail ? 18 : 8, (row, angle) => {
+    const [r, depth] = rows[row], vertical = r * cos(angle), forward = -side * sin(angle);
+    const z = -0.004 - 0.005 * vertical + 0.016 * r * forward * (1 + 0.23 * vertical);
+    const y = 0.1465 + 0.0265 * vertical;
+    const cupping = (0.0024 * Math.max(0, -forward) - 0.0034 * vertical * vertical) * r;
+    shades.push(0.76 + 0.24 * Math.min(1, r + 0.12 * forward));
+    return [side * (depth + cupping + 0.0018 * vertical), y, z];
+  }, [0]);
+  geo.setAttribute('shade', new THREE.Float32BufferAttribute(shades, 1));
+  return geo;
+}
+const ears = [-1, 1].map((side) => [earGeometry(side, true), earGeometry(side, false)]);
+
+const hair = makeHairstyles((y) => sample(headProfile, y), rings);
 
 const trousers = [
   [-0.851, 0.041, 0.041, -0.005], [-0.829, 0.047, 0.049, -0.005], [-0.788, 0.045, 0.046, -0.006],
@@ -370,7 +480,7 @@ const sleeve = (side, detail) => loft(detail ? sleeveDetail : sleeveLow, detail 
   const shoulder = THREE.MathUtils.smoothstep(y, -0.085, 0.077);
   const fold = Math.exp(-((y + 0.27) ** 2) / 0.019);
   const fabric = detail ? (0.0009 + fold * 0.0016) * sin(61 * y + 4 * angle) : 0;
-  return [x - side * shoulder * 0.091 + fabric * sin(angle), y, z + fabric * cos(angle)];
+  return [x - side * shoulder * 0.096 + fabric * sin(angle), y - 0.032 * shoulder, z + fabric * cos(angle)];
 }, true);
 const sleeves = [1, -1].map((side) => [sleeve(side, true), sleeve(side, false)]);
 const cuff = loft([[-0.252, 0.027, 0.025], [-0.247, 0.033, 0.031], [-0.227, 0.035, 0.034], [-0.216, 0.035, 0.033]], 18);
@@ -438,43 +548,29 @@ export function clothingPrint() {
 export function personParts(look, detail) {
   const skin = new THREE.Color(look.skin), top = new THREE.Color(look.hoodie);
   const hairColor = new THREE.Color(look.hair), trousersColor = new THREE.Color(look.pants);
-  const shadowSkin = skin.clone().multiply(new THREE.Color(0.74, 0.59, 0.54));
-  const lip = skin.clone().multiply(new THREE.Color(0.91, 0.62, 0.56));
+  const lip = skin.clone().multiply(new THREE.Color(0.91, 0.66, 0.65)).lerp(new THREE.Color('#9c6561'), 0.18);
   const darkCloth = scaledColor(top, 0.81);
-  const facialFeatures = detail ? [part(mouth, lip)] : [];
+  const facialFeatures = ears.map((ear) => part(ear[detail ? 0 : 1], skin));
   if (detail) {
-    for (const [i, side] of [-1, 1].entries()) {
-      const x = side * 0.037, y = 0.162, z = faceFront(x, y), tilt = side * 0.43;
-      facialFeatures.push(
-        ball(sphere, '#b8b4aa', x, y, z + 0.0015, 0.013, 0.0042, 0.004, 0, tilt),
-        ball(sphereLow, '#56493e', x - 0.0007, y + 0.0005, z + 0.005, 0.0038, 0.0039, 0.0017, 0, tilt),
-        ball(sphereLow, '#252127', x - 0.0007, y + 0.0005, z + 0.0064, 0.0023, 0.0025, 0.0008, 0, tilt),
-        ball(sphereLow, '#c7c5bd', x - 0.0018, y + 0.0017, z + 0.0071, 0.0008, 0.00085, 0.00045),
-        part(eyeTrim[i].lash, scaledColor(skin, 0.44)),
-        part(eyeTrim[i].brow, hairColor.clone().lerp(shadowSkin, 0.12)),
-      );
+    facialFeatures.push(part(mouth, lip));
+    const browColor = hairColor.clone().lerp(scaledColor(skin, 0.22), 0.24);
+    for (const eye of eyes) {
+      facialFeatures.push(part(eye.sclera, '#afa99e'), part(eye.iris, '#584a3b'), part(eye.pupil, '#221f1d'),
+        part(eye.upper, skin), part(eye.lower, skin), part(eye.brow, browColor));
     }
   }
-  const ears = [-1, 1].flatMap((side) => [
-    ball(detail ? sphere : sphereLow, skin, side * 0.082, 0.133, 0, 0.015, 0.024, 0.016, side * -0.18),
-    ...(detail ? [ball(sphereLow, shadowSkin, side * 0.091, 0.133, 0.012, 0.006, 0.014, 0.003, side * -0.14)] : []),
-  ]);
   const style = Object.hasOwn(hair, look.hairStyle) ? look.hairStyle : 'short';
   const capColor = look.hoodie === '#a31f34' ? '#d4ccbc' : '#692938';
+  const dyes = {
+    hair: hairColor, stubble: hairColor.clone().lerp(skin, 0.065),
+    hat: capColor, cuff: scaledColor(capColor, 0.81), tie: '#343039',
+  };
   const head = [
-    part(detail ? neck : neckLow, skin), part(detail ? face : faceLow, skin), ...ears, ...facialFeatures,
-    part(hair[style][detail ? 0 : 1], style === 'beanie' ? capColor : hairColor),
+    part(detail ? face : faceLow, skin), ...facialFeatures,
+    ...hair[style][detail ? 0 : 1].map(({ geo, dye }) => ({
+      ...part(geo, dyes[dye]), scalpColor: geo.hasAttribute('hairFade') ? skin : undefined,
+    })),
   ];
-  if (style === 'bun') head.push(ball(detail ? sphere : sphereLow, hairColor, 0.009, 0.238, -0.093, 0.048, 0.04, 0.048, -0.18));
-  if (style === 'curly' && detail) {
-    for (let i = 0; i < 9; i++) {
-      const angle = 2.4 * i;
-      const radius = 0.038 + (i % 3) * 0.011;
-      head.push(ball(sphere, scaledColor(hairColor, 0.97 + (i % 4) * 0.028),
-        radius * sin(angle), 0.251 + 0.011 * sin(1.9 * i), radius * cos(angle) - 0.015,
-        0.022, 0.025 + (i % 3) * 0.004, 0.024, 0.45 * sin(angle), angle));
-    }
-  }
 
   const torso = [part(detail ? sweaterFull : sweaterLow, top)];
   if (detail) {
@@ -520,25 +616,33 @@ export function mergePersonParts(parts, skinned = false) {
   const normal = new Float32Array(vertexCount * 3);
   const color = new Float32Array(vertexCount * 3);
   const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
-  const skinIndex = skinned ? new Uint16Array(vertexCount * 4) : null;
-  const skinWeight = skinned ? new Float32Array(vertexCount * 4) : null;
+  // The shared student rig has 17 bones. Byte indices and normalized weights
+  // keep the denser close model affordable for a whole campus of people.
+  const skinIndex = skinned ? new Uint8Array(vertexCount * 4) : null;
+  const skinWeight = skinned ? new Uint8Array(vertexCount * 4) : null;
+  const fibers = skinned ? new Int8Array(vertexCount * 3) : null;
   const vertex = new THREE.Vector3();
   const direction = new THREE.Vector3();
   const normalMatrix = new THREE.Matrix3();
+  const vertexColor = new THREE.Color();
   let start = 0, nextIndex = 0;
   for (const part of parts) {
-    const { position: srcPosition, normal: srcNormal, hipWeight, shade } = part.geo.attributes;
+    const { position: srcPosition, normal: srcNormal, hipWeight, shade, fiber, hairFade } = part.geo.attributes;
     const tint = part.color instanceof THREE.Color ? part.color : new THREE.Color(part.color);
     normalMatrix.getNormalMatrix(part.m);
     for (let i = 0; i < srcPosition.count; i++) {
       const offset = (start + i) * 3;
       vertex.fromBufferAttribute(srcPosition, i).applyMatrix4(part.m).toArray(position, offset);
       direction.fromBufferAttribute(srcNormal, i).applyNormalMatrix(normalMatrix).toArray(normal, offset);
-      const shading = shade ? shade.getX(i) : 1;
-      color[offset] = tint.r * shading;
-      color[offset + 1] = tint.g * shading;
-      color[offset + 2] = tint.b * shading;
+      vertexColor.copy(tint).multiplyScalar(shade ? shade.getX(i) : 1);
+      if (hairFade && part.scalpColor) vertexColor.lerp(part.scalpColor, hairFade.getX(i));
+      vertexColor.toArray(color, offset);
       if (skinned) {
+        if (fiber) {
+          fibers[offset] = Math.round(127 * fiber.getX(i));
+          fibers[offset + 1] = Math.round(127 * fiber.getY(i));
+          fibers[offset + 2] = Math.round(127 * fiber.getZ(i));
+        }
         const slot = (start + i) * 4;
         const y = srcPosition.getY(i);
         let bend = 0;
@@ -547,15 +651,17 @@ export function mergePersonParts(parts, skinned = false) {
             : 1 - THREE.MathUtils.smoothstep(y, part.joint.y - part.joint.width, part.joint.y + part.joint.width);
         }
         const parent = part.shoulder === null ? 0 : hipWeight ? hipWeight.getX(i) : THREE.MathUtils.smoothstep(y, -0.04, 0.056);
+        const bendWeight = Math.round(255 * bend);
+        const parentWeight = Math.min(255 - bendWeight, Math.round(255 * parent));
         skinIndex[slot] = part.bone;
-        skinWeight[slot] = 1 - bend - parent;
-        if (bend > 0) {
+        skinWeight[slot] = 255 - bendWeight - parentWeight;
+        if (bendWeight > 0) {
           skinIndex[slot + 1] = part.joint.bone;
-          skinWeight[slot + 1] = bend;
+          skinWeight[slot + 1] = bendWeight;
         }
-        if (parent > 0) {
-          skinIndex[slot + 1] = part.shoulder;
-          skinWeight[slot + 1] = parent;
+        if (parentWeight > 0) {
+          skinIndex[slot + 2] = part.shoulder;
+          skinWeight[slot + 2] = parentWeight;
         }
       }
     }
@@ -570,7 +676,8 @@ export function mergePersonParts(parts, skinned = false) {
   mesh.setAttribute('color', new THREE.BufferAttribute(color, 3));
   if (skinned) {
     mesh.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4));
-    mesh.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4));
+    mesh.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4, true));
+    mesh.setAttribute('fiber', new THREE.BufferAttribute(fibers, 3, true));
   }
   mesh.computeBoundingSphere();
   return mesh;

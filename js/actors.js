@@ -79,6 +79,30 @@ const SCREEN_G = new THREE.PlaneGeometry(0.064, 0.13);
 export const personSkinMat = new THREE.MeshPhysicalMaterial({
   vertexColors: true, roughness: 0.83, sheen: 0.32, sheenRoughness: 0.75, sheenColor: new THREE.Color(0.44, 0.44, 0.44),
 });
+// The encoded angle follows the combing direction. Filter the fine strands as their
+// spacing drops below a pixel so a moving head keeps a stable silhouette and tone.
+personSkinMat.onBeforeCompile = (shader) => {
+  shader.vertexShader = 'attribute vec3 fiber; varying vec3 vFiber;\n' + shader.vertexShader
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFiber = fiber;');
+  shader.fragmentShader = 'varying vec3 vFiber;\n' + shader.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      float hairGrain = 0.0;
+      float onHair = step(0.3, dot(vFiber.xy, vFiber.xy));
+      if (onHair > 0.0) {
+        float a = atan(vFiber.y, vFiber.x);
+        float t = vFiber.z;
+        vec2 across = vec2(-vFiber.y, vFiber.x) / dot(vFiber.xy, vFiber.xy);
+        float pixelWidth = abs(dot(dFdx(vFiber.xy), across)) + abs(dot(dFdy(vFiber.xy), across));
+        float bend = 1.4 * sin(7.0*a + 3.5*t) + 0.7 * sin(13.0*a - 5.0*t);
+        hairGrain = 0.10 * sin(23.0*a + bend) * (1.0 - smoothstep(0.7, 2.6, 23.0*pixelWidth))
+                  + 0.16 * sin(71.0*a + 2.3*bend + 4.0*t) * (1.0 - smoothstep(0.7, 2.6, 71.0*pixelWidth))
+                  + 0.08 * sin(137.0*a - 1.7*bend) * (1.0 - smoothstep(0.7, 2.6, 137.0*pixelWidth));
+        diffuseColor.rgb *= 1.0 + hairGrain;
+      }`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor -= 0.07 * onHair + 0.12 * hairGrain;`);
+};
+personSkinMat.customProgramCacheKey = () => 'character-hair-fibers';
 
 export function buildPerson(look) {
   const L = { ...randomLook(1), ...look };
