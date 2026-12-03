@@ -146,11 +146,12 @@ export function buildPerson(look) {
     add(model.torso, torso);
     add(model.head, head, null, null, featureScale);
     for (const [i, limb] of [lL, lR].entries()) {
-      add(model.thigh, limb.thigh, { bone: boneIndices.get(limb.shin), y: -THIGH, width: 0.083 });
+      const side = i === 0 ? 1 : -1;
+    add(model.thigh(side), limb.thigh, { bone: boneIndices.get(limb.shin), y: -THIGH, width: 0.083 }, boneIndices.get(hips));
       add(model.foot, limb.foot);
       const { upper, fore } = i === 0 ? aL : aR;
-      add(model.upper(i === 0 ? 1 : -1), upper, { bone: boneIndices.get(fore), y: -UPPER, width: 0.061 }, boneIndices.get(torso));
-      add(model.fore(i === 0 ? 1 : -1), fore);
+      add(model.upper(side), upper, { bone: boneIndices.get(fore), y: -UPPER, width: 0.061 }, boneIndices.get(torso));
+      add(model.fore(side), fore);
     }
     return mergePersonParts(parts, detail);
   };
@@ -180,81 +181,235 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 const mix = (a, b, t) => a + (b - a) * t;
 const POSE_KEYS = ['hipL', 'kneeL', 'ankleL', 'hipR', 'kneeR', 'ankleR', 'hipLz', 'hipRz', 'armL', 'armR', 'armLz', 'armRz', 'elbowL', 'elbowR',
   'pelvisYaw', 'pelvisRoll', 'pelvisX', 'pelvisY', 'pelvisZ', 'torsoPitch', 'torsoYaw', 'torsoRoll', 'headPitch', 'headYaw', 'breath'];
-// two-bone IK in a plane: from the joint, reach (dz forward, dy up); returns [first bone forward angle, joint flex]
-function ik2(dz, dy, a, b, bendBack) {
-  let d = Math.hypot(dz, dy); d = Math.min(a + b - 1e-3, Math.max(Math.abs(a - b) + 1e-3, d));
-  const t = Math.atan2(dz, -dy);
-  const A = Math.acos(Math.min(1, Math.max(-1, (a * a + d * d - b * b) / (2 * a * d))));
-  const Cc = Math.acos(Math.min(1, Math.max(-1, (a * a + b * b - d * d) / (2 * a * b))));
-  return bendBack ? [t - A, Math.PI - Cc] : [t + A, Math.PI - Cc];
+const STANDING_HEIGHT = THIGH + SHIN + SOLE + 0.025;
+const LEG_REACH = THIGH + SHIN - 0.005;
+// Keep the heel or toe touching the ground while the shoe rolls over it.
+function shoeContact(z, pitch) {
+  const contact = pitch < 0 ? -0.066 : 0.145;
+  return {
+    z: z + contact * (1 - Math.cos(pitch)) + SOLE * Math.sin(pitch),
+    y: SOLE * Math.cos(pitch) + contact * Math.sin(pitch),
+    pitch,
+  };
 }
-// vertical reach of a leg from the hip joint to the lowest point of its sole
-function legDrop(hip, knee, pitch) {
-  return THIGH * Math.cos(hip) + SHIN * Math.cos(hip - knee) + SOLE * Math.cos(pitch) + (pitch > 0 ? 0.17 * Math.sin(pitch) : 0.07 * Math.sin(-pitch));
+
+function strideFoot(phase, stance, reach, activity, run) {
+  if (phase < stance) {
+    const t = phase / stance;
+    const pitch = -0.18 * (1 - sstep(0, 0.24, t)) + mix(0.37, 0.53, run) * sstep(0.59, 1, t);
+    return shoeContact(reach * (1 - 2 * t), pitch * activity);
+  }
+  const t = (phase - stance) / (1 - stance);
+  const ease = t * t * (3 - 2 * t);
+  const tangent = 2 * reach * (1 - stance) / stance;
+  // Match the ground-phase velocity at liftoff and touchdown so the foot never reverses in one frame.
+  const z = mix(-reach, reach, ease) - tangent * (t * (1 - t) ** 6 - (1 - t) * t ** 6);
+  const pitch = mix(mix(0.37, 0.53, run), -0.18, sstep(0.08, 0.88, t)) * activity;
+  const foot = shoeContact(z, pitch);
+  foot.y += Math.sin(Math.PI * t) ** 1.6 * mix(0.14, 0.29, run) * activity;
+  return foot;
+}
+
+function groundPose(p, P, dt, speed, run, readingPhone) {
+  const activity = sstep(0.03, 0.95, speed);
+  const stepRate = mix(1.75, 3.85, sstep(0.7, 7.8, speed)) + 0.75 * sstep(7.8, 14, speed);
+  p.phase += Math.PI * stepRate * dt * sstep(0.03, 0.65, speed);
+  const phase = THREE.MathUtils.euclideanModulo(p.phase / TAU2, 1);
+  const stance = Math.min(mix(0.62, 0.255, run), Math.max(0.255, 0.49 * stepRate / Math.max(0.05, speed)));
+  const reach = Math.min(0.49, speed * stance / stepRate);
+  const L = strideFoot(phase, stance, reach, activity, run);
+  const R = strideFoot((phase + 0.5) % 1, stance, reach, activity, run);
+  const c = Math.cos(p.phase);
+  const flightPhase = stance < 0.5 ? sstep(stance, 0.5, phase % 0.5) : 0;
+  const flight = activity * run * 0.075 * Math.sin(Math.PI * flightPhase);
+  const crouch = (p.landing ?? 0) * sstep(0, 0.065, p.landTime) * (1 - sstep(0.065, 0.32, p.landTime));
+  const still = 1 - activity, sway = Math.sin(p.t * 0.72) * still;
+  P.pelvisZ = 0.042 * run;
+  P.pelvisX = 0.018 * sway + 0.026 * c * activity * (1 - 0.7 * run);
+  P.pelvisYaw = -0.11 * c * activity * (1 - 0.35 * run);
+  P.pelvisRoll = 0.023 * sway - 0.039 * c * activity * (1 - 0.65 * run);
+  const heightAt = (foot) => foot.y + 0.03 + Math.sqrt(Math.max(0, LEG_REACH ** 2 - (foot.z - P.pelvisZ) ** 2));
+  const rest = STANDING_HEIGHT - activity * mix(0.035, 0.108, run) + activity * 0.022 * Math.sin(2 * p.phase);
+  const limit = Math.min(heightAt(L), heightAt(R));
+  // Ease into the leg's reach limit to avoid a sharp hip drop at a long stride.
+  const soft = Math.max(0, 0.033 - Math.abs(rest - limit));
+  P.pelvisY = Math.min(rest, limit) - soft * soft / 0.132 + flight - crouch;
+  const legs = (foot) => limbContact(0, foot.y + flight - P.pelvisY + 0.03, foot.z - P.pelvisZ, THIGH, SHIN, -1);
+  [P.hipL, P.kneeL] = legs(L);
+  [P.hipR, P.kneeR] = legs(R);
+  P.ankleL = L.pitch + P.hipL - P.kneeL;
+  P.ankleR = R.pitch + P.hipR - P.kneeR;
+  const center = -P.pelvisRoll - P.pelvisX * 1.14;
+  P.hipLz = center + 0.035;
+  P.hipRz = center - 0.035;
+  P.torsoPitch = 0.027 + activity * mix(0.049, 0.25, run) + crouch * 1.55;
+  P.torsoYaw = 0.16 * c * activity;
+  P.torsoRoll = -0.02 * sway + activity * (0.023 * c - p.turn * mix(0.012, 0.026, run));
+  P.headPitch = -0.73 * P.torsoPitch + 0.019 * Math.sin(p.t * 0.54) * still;
+  P.headYaw = -0.56 * P.torsoYaw + 0.11 * p.turn * activity + 0.21 * Math.sin(p.t * 0.29) * Math.sin(p.t * 0.53) * still;
+  P.armL = -0.065 - mix(0.44, 0.83, run) * c * activity + 0.023 * Math.sin(p.t * 1.37) * still;
+  P.armR = -0.04 + mix(0.44, 0.83, run) * c * activity - 0.027 * Math.sin(p.t * 1.31) * still;
+  P.armLz = 0.095 + 0.045 * run * activity;
+  P.armRz = -0.09 - 0.045 * run * activity;
+  P.elbowL = 0.18 + activity * (0.83 * run + 0.23 * Math.max(0, -c));
+  P.elbowR = 0.23 + activity * (0.85 * run + 0.22 * Math.max(0, c));
+  P.breath = Math.sin(p.t * mix(1.65, 3.6, run)) * mix(1, 0.38, activity);
+  if (readingPhone) {
+    P.armR = 0.44; P.armRz = -0.12; P.elbowR = 1.9;
+    P.headPitch += 0.38; P.headYaw *= 0.3; P.armL *= 0.8;
+  }
+}
+
+function airPose(p, P, state) {
+  const vy = state.verticalSpeed ?? 0;
+  const rising = sstep(0, 5.5, vy);
+  const reaching = sstep(0.05, 0.34, state.airTime ?? 0) * sstep(0, 5.7, -vy);
+  const lead = Math.cos(p.phase) > 0;
+  const approachHip = 0.32 + 0.07 * sstep(1, 4.5, state.speed ?? 0);
+  const frontHip = mix(0.51 + 0.19 * rising, approachHip, reaching);
+  const backHip = mix(-0.27 + 0.13 * rising, 0.05, reaching);
+  const frontKnee = mix(0.88 + 0.21 * rising, 0.52, reaching);
+  const backKnee = mix(1.08, 0.3, reaching);
+  P.hipL = lead ? frontHip : backHip; P.kneeL = lead ? frontKnee : backKnee;
+  P.hipR = lead ? backHip : frontHip; P.kneeR = lead ? backKnee : frontKnee;
+  P.ankleL = mix(0.22, -0.05, reaching) + P.hipL - P.kneeL;
+  P.ankleR = mix(0.22, -0.05, reaching) + P.hipR - P.kneeR;
+  const frontArm = mix(0.25, 0.92, rising), backArm = mix(-0.23, 0.4, reaching);
+  P.armL = lead ? backArm : frontArm; P.armR = lead ? frontArm : backArm;
+  P.armLz = 0.21 + 0.24 * reaching; P.armRz = -P.armLz;
+  P.elbowL = 0.67; P.elbowR = 0.72;
+  P.torsoPitch = mix(0.155, -0.055, rising) + 0.09 * reaching;
+  P.headPitch = -0.44 * P.torsoPitch + 0.14 * reaching;
+}
+
+// Solve the joint flex together with upper-limb pitch and splay, so widening
+// the stance does not pull the hand or shoe away from its contact point.
+function limbContact(x, y, z, upper, lower, bend) {
+  const distance = THREE.MathUtils.clamp(Math.hypot(x, y, z), Math.abs(upper - lower) + 0.001, upper + lower - 0.001);
+  const flex = Math.acos(THREE.MathUtils.clamp((distance ** 2 - upper ** 2 - lower ** 2) / (2 * upper * lower), -1, 1));
+  const along = upper + lower * Math.cos(flex);
+  const splay = Math.asin(THREE.MathUtils.clamp(x / along, -0.98, 0.98));
+  const pitch = Math.atan2(z, -y) - Math.atan2(bend * lower * Math.sin(flex), along * Math.cos(splay));
+  return [pitch, flex, splay];
+}
+
+function pointAnkle(P, side, x, y, z, pitch, contactY, contactZ) {
+  const dx = x - P.pelvisX - side * 0.097, dy = y - P.pelvisY + 0.03, dz = z - P.pelvisZ;
+  let ox = 0, oy = contactY * Math.cos(pitch) - contactZ * Math.sin(pitch);
+  let oz = contactY * Math.sin(pitch) + contactZ * Math.cos(pitch);
+  let hip, knee, splay;
+  // Refine the target with the sole's offset after the thigh splays sideways.
+  for (let i = 0; i < 3; i++) {
+    [hip, knee, splay] = limbContact(dx - ox, dy - oy, dz - oz, THIGH, SHIN, -1);
+    const shoe = pitch + hip;
+    const up = contactY * Math.cos(shoe) - contactZ * Math.sin(shoe);
+    const forward = contactY * Math.sin(shoe) + contactZ * Math.cos(shoe);
+    const splayed = up * Math.cos(splay);
+    ox = -up * Math.sin(splay);
+    oy = splayed * Math.cos(hip) + forward * Math.sin(hip);
+    oz = -splayed * Math.sin(hip) + forward * Math.cos(hip);
+  }
+  if (side === 1) { P.hipL = hip; P.hipLz = splay; P.kneeL = knee; P.ankleL = pitch + hip - knee; }
+  else { P.hipR = hip; P.hipRz = splay; P.kneeR = knee; P.ankleR = pitch + hip - knee; }
+}
+
+// Use the palm near the end of the forearm skeleton as the contact anchor.
+const PALM_DOWN = FORE - 0.016, PALM_FORWARD = 0.012;
+const PALM_REACH = Math.hypot(PALM_DOWN, PALM_FORWARD), PALM_ANGLE = Math.atan2(PALM_FORWARD, PALM_DOWN);
+const torsoAngles = new THREE.Euler(), torsoInverse = new THREE.Quaternion();
+const contactPoint = new THREE.Vector3();
+function pointPalm(P, side, target) {
+  const local = contactPoint.copy(target);
+  local.x -= P.pelvisX;
+  local.y -= P.pelvisY + TORSO_OFFSET;
+  local.z -= P.pelvisZ;
+  torsoAngles.set(P.torsoPitch, P.torsoYaw, P.torsoRoll);
+  local.applyQuaternion(torsoInverse.setFromEuler(torsoAngles).invert());
+  const [arm, elbow, splay] = limbContact(local.x - side * SHOULDER_X,
+    local.y - (SHOULDER_Y - HIP_Y - TORSO_OFFSET), local.z, UPPER, PALM_REACH, 1);
+  if (side === 1) { P.armL = arm; P.armLz = splay; P.elbowL = elbow - PALM_ANGLE; }
+  else { P.armR = arm; P.armRz = splay; P.elbowR = elbow - PALM_ANGLE; }
+}
+
+const CLIMB_SPAN = 1.8, CLIMB_SUPPORT = 0.36;
+function climbReach(phase) {
+  const u = phase - Math.floor(phase);
+  if (u <= CLIMB_SUPPORT) return [-CLIMB_SPAN * u, 0];
+  const t = (u - CLIMB_SUPPORT) / (1 - CLIMB_SUPPORT);
+  // Match the vertical velocity at both ends as the limb leaves and finds the wall.
+  const lift = -CLIMB_SPAN * CLIMB_SUPPORT * (1 - t * t * (3 - 2 * t));
+  const tangent = -CLIMB_SPAN * (1 - CLIMB_SUPPORT) * t * (1 - t) * (1 - 2 * t);
+  return [lift + tangent, Math.sin(Math.PI * t) ** 2];
+}
+
+const gripTarget = new THREE.Vector3();
+function climbPose(P, climbHeight, phase) {
+  const cycle = Number.isFinite(climbHeight) ? climbHeight / CLIMB_SPAN : phase / TAU2;
+  const balance = Math.sin(cycle * TAU2);
+  P.pelvisY = HIP_Y + 0.016 * Math.cos(2 * cycle * TAU2);
+  P.pelvisX = 0.024 * balance;
+  P.pelvisZ = -0.153;
+  P.torsoPitch = 0.18 + 0.025 * Math.cos(2 * cycle * TAU2 - 0.4);
+  P.torsoYaw = 0.12 * balance;
+  P.torsoRoll = -0.05 * balance;
+  P.headPitch = -0.34;
+  P.headYaw = -0.035 * balance;
+  for (const side of [1, -1]) {
+    const offset = side === 1 ? 0 : 0.5;
+    const [palmY, palmSwing] = climbReach(cycle + offset);
+    pointPalm(P, side, gripTarget.set(side * (0.27 + 0.038 * palmSwing), 1.77 + palmY, 0.318 - 0.112 * palmSwing));
+    const [shoeY, shoeSwing] = climbReach(cycle + offset + 0.38);
+    pointAnkle(P, side, side * (0.167 + 0.025 * shoeSwing), 0.725 + shoeY,
+      0.326 - 0.095 * shoeSwing, 0.2 + 0.17 * shoeSwing, -0.044, 0.171);
+  }
+}
+
+function ridePose(P, crank, steer, speed) {
+  const effort = sstep(0.5, 8.5, speed);
+  const pedalPulse = Math.sin(crank) * effort;
+  P.pelvisY = BIKE.saddleY + 0.041 + 0.006 * effort * Math.cos(crank * 2);
+  P.pelvisX = 0.012 * pedalPulse;
+  P.pelvisZ = BIKE.saddleZ + 0.009 * effort;
+  P.torsoPitch = 0.53 + 0.07 * effort + 0.018 * pedalPulse + 0.036 * sstep(0.1, 0.55, Math.abs(steer));
+  P.torsoYaw = steer * 0.48 - 0.035 * pedalPulse;
+  P.torsoRoll = -steer * 0.07 - 0.025 * pedalPulse;
+  P.headPitch = -0.8 * P.torsoPitch;
+  P.headYaw = steer * 0.45;
+  for (const side of [1, -1]) {
+    const angle = crank + (side === 1 ? 0 : Math.PI);
+    pointAnkle(P, side, side * 0.145, BIKE.bbY - BIKE.crankR * Math.cos(angle) + 0.011,
+      BIKE.bbZ + BIKE.crankR * Math.sin(angle), 0.075 + 0.14 * Math.sin(angle), -SOLE, 0.092);
+    gripTarget.set(side * 0.27, BK.bar.y, BK.bar.z).sub(BK.htTop).applyAxisAngle(BIKE_STEER_AXIS, steer).add(BK.htTop);
+    gripTarget.y += 0.013;
+    gripTarget.z += 0.12;
+    pointPalm(P, side, gripTarget);
+  }
 }
 
 // Pose a person. Ride takes the crank angle in radians, and sit takes a bench pose variant.
 export function animatePerson(p, dt, state) {
   const { speed = 0, mode = 'walk' } = state;
   p.t += dt;
+  p.turn = mix(p.turn ?? 0, THREE.MathUtils.clamp(state.turnRate ?? 0, -4, 4), 1 - Math.exp(-dt * 11));
+  if (state.landingSpeed > 2.5 && mode === 'walk') {
+    p.landing = THREE.MathUtils.clamp((state.landingSpeed - 1.8) * 0.018, 0, 0.19);
+    p.landTime = 0;
+  }
+  p.landTime = (p.landTime ?? 1) + dt;
   const P = {}; for (const k of POSE_KEYS) P[k] = 0;
-  P.pelvisY = HIP_Y;
-  const run = sstep(3.4, 5.6, speed), act = mode === 'walk' || mode === 'idle' ? Math.min(1, speed / 1.1) : 0;
+  P.pelvisY = STANDING_HEIGHT;
+  const run = sstep(1.95, 5.1, speed);
   const readingPhone = (mode === 'sit' && state.variant === 'phone') || ((mode === 'walk' || mode === 'idle') && state.phone && run < 0.3);
   if (mode === 'walk' || mode === 'idle') {
-    // gait: one phase cycle = one stride (two steps); stride length grows with speed so feet don't skate
-    const stride = mix(1.22 + 0.13 * speed, 1.9 + 0.22 * speed, run);
-    if (speed > 0.05) p.phase += dt * TAU2 * speed / stride;
-    const legPose = (phi) => {
-      const s = Math.sin(phi), c = Math.cos(phi); const ph = ((phi % TAU2) + TAU2) % TAU2;
-      const hip = s * mix(0.36, 0.56, run) * act + (run * 0.1 * act);
-      const swing = Math.max(0, c);
-      let knee = mix(0.06, 0.2, run) + mix(0.95, 1.85, run) * Math.pow(swing, 1.5);
-      if (ph > Math.PI / 2 && ph < Math.PI) knee += mix(0.16, 0.42, run) * Math.sin(2 * (ph - Math.PI / 2));
-      knee *= act;
-      let pitch;
-      if (c <= 0) pitch = 0.55 * sstep(1.12 * Math.PI, 1.5 * Math.PI, ph) - 0.16 * (1 - sstep(Math.PI / 2, 0.62 * Math.PI, ph));
-      else { const u = ph >= 1.5 * Math.PI ? (ph - 1.5 * Math.PI) / Math.PI : (ph + 0.5 * Math.PI) / Math.PI; pitch = mix(0.55, -0.16, sstep(0, 0.85, u)); }
-      pitch *= act;
-      return { hip, knee, pitch };
-    };
-    const A = legPose(p.phase), B = legPose(p.phase + Math.PI);
-    P.hipL = A.hip; P.kneeL = A.knee; P.ankleL = A.pitch; P.hipR = B.hip; P.kneeR = B.knee; P.ankleR = B.pitch;
-    const s = Math.sin(p.phase), c = Math.cos(p.phase);
-    // the stance leg holds the pelvis up: the pelvis rides at the height of the longer leg (natural vertical bob)
-    // running has a flight phase: the pelvis doesn't sink with the split stride, it bounces between footfalls
-    P.pelvisY = Math.max(Math.max(legDrop(A.hip, A.knee, A.pitch), legDrop(B.hip, B.knee, B.pitch)) + 0.03, run * act * (HIP_Y - 0.07)) + run * act * 0.055 * Math.max(0, Math.sin(2 * p.phase - 0.5));
-    P.pelvisYaw = 0.13 * s * act * (1 - 0.4 * run); P.pelvisRoll = 0.045 * c * act * (1 - run); P.pelvisX = -0.028 * c * act * (1 - run);
-    P.torsoYaw = -0.2 * s * act; P.torsoPitch = 0.04 + 0.03 * act + 0.15 * run * act; P.torsoRoll = -0.02 * c * act;
-    P.headPitch = -P.torsoPitch * 0.8; P.headYaw = -P.torsoYaw * 0.5;
-    // arms swing against the legs; elbows fold when running
-    P.armL = -0.62 * s * act * (1 + 0.35 * run); P.armR = 0.62 * s * act * (1 + 0.35 * run);
-    P.armLz = 0.07 + 0.05 * run; P.armRz = -0.07 - 0.05 * run;
-    P.elbowL = 0.2 + 1.25 * run * act + 0.25 * Math.max(0, -s) * act; P.elbowR = 0.2 + 1.25 * run * act + 0.25 * Math.max(0, s) * act;
-    // reading a phone while walking or standing: right forearm up, head down
-    if (readingPhone) { P.armR = 0.45; P.armRz = -0.12; P.elbowR = 1.95; P.headPitch += 0.38; P.headYaw *= 0.3; P.armL *= 0.8; }
-    // standing still: breathe, shift weight, glance around
-    const still = 1 - act;
-    if (still > 0) {
-      const t = p.t;
-      P.pelvisX += 0.022 * Math.sin(t * 0.55) * still; P.pelvisRoll += 0.03 * Math.sin(t * 0.55) * still;
-      P.hipLz = 0.03 * still; P.hipRz = -0.03 * still; P.kneeL += 0.06 * Math.max(0, -Math.sin(t * 0.55)) * still; P.kneeR += 0.06 * Math.max(0, Math.sin(t * 0.55)) * still;
-      P.headYaw += 0.35 * Math.sin(t * 0.21) * Math.sin(t * 0.13) * still; P.headPitch += 0.04 * Math.sin(t * 0.37) * still;
-      P.armL += 0.03 * Math.sin(t * 0.9) * still; P.armR -= 0.03 * Math.sin(t * 0.9) * still;
-      P.elbowL += 0.12 * still; P.elbowR += 0.12 * still;
-      P.breath = Math.sin(t * 1.7) * still;
-    }
+    groundPose(p, P, dt, speed, run, readingPhone);
   } else if (mode === 'air') {
-    P.hipL = 0.75; P.kneeL = 1.25; P.ankleL = -0.2; P.hipR = -0.1; P.kneeR = 0.7; P.ankleR = 0.3;
-    P.armL = 0.9; P.armR = 0.4; P.armLz = 0.55; P.armRz = -0.55; P.elbowL = 0.6; P.elbowR = 0.5; P.torsoPitch = 0.08; P.headPitch = -0.1;
+    airPose(p, P, state);
   } else if (mode === 'glide') {
     P.hipL = -0.15; P.hipR = -0.1; P.kneeL = 0.3; P.kneeR = 0.4; P.ankleL = 0.5; P.ankleR = 0.5;
     P.armLz = 1.45; P.armRz = -1.45; P.torsoPitch = 0.3; P.headPitch = -0.35;
   } else if (mode === 'climb') {
-    p.phase += dt * 6.5; const s = Math.sin(p.phase);
-    P.armL = 2.65 + 0.45 * s; P.armR = 2.65 - 0.45 * s; P.elbowL = 0.5 - 0.4 * s; P.elbowR = 0.5 + 0.4 * s; P.armLz = 0.25; P.armRz = -0.25;
-    P.hipL = 0.6 + 0.5 * s; P.hipR = 0.6 - 0.5 * s; P.kneeL = 1.1 + 0.6 * s; P.kneeR = 1.1 - 0.6 * s; P.ankleL = -0.2; P.ankleR = -0.2;
-    P.torsoPitch = -0.06; P.headPitch = -0.35;
+    p.phase += dt * 6.5;
+    climbPose(P, state.climbHeight, p.phase);
   } else if (mode === 'swim') {
     p.phase += dt * 3.2; const ph = p.phase;
     P.torsoPitch = 1.25; P.headPitch = -0.7; P.pelvisY = HIP_Y;
@@ -264,27 +419,9 @@ export function animatePerson(p, dt, state) {
     P.hipL = -1.2 + 0.25 * Math.sin(ph * 3); P.hipR = -1.2 - 0.25 * Math.sin(ph * 3); P.kneeL = 0.25; P.kneeR = 0.25; P.ankleL = 0.9; P.ankleR = 0.9;
     P.torsoRoll = 0.25 * Math.sin(ph);
   } else if (mode === 'ride') {
-    // seated on the saddle, feet on the pedals and hands on the grips (bike geometry from buildBike, in person space)
-    const crank = state.crank || 0, lean = 0.5;
-    P.pelvisY = BIKE.saddleY + 0.04; P.pelvisZ = BIKE.saddleZ;
-    P.torsoPitch = lean; P.headPitch = -lean * 0.8; P.headYaw = (state.steer || 0) * 0.6;
-    const hipY = P.pelvisY - 0.03, hipZ = P.pelvisZ;
-    const legIK = (ang) => {
-      const py = BIKE.bbY - Math.cos(ang) * BIKE.crankR, pz = BIKE.bbZ + Math.sin(ang) * BIKE.crankR;
-      const ty = py + 0.085, tz = pz - 0.06;
-      const [h, k] = ik2(tz - hipZ, ty - hipY, THIGH, SHIN, false);
-      const pitch = 0.2 + 0.25 * Math.sin(ang);
-      return { hip: h, knee: k, ankle: pitch + h - k };
-    };
-    const lA = legIK(crank), rA = legIK(crank + Math.PI);
-    P.hipL = lA.hip; P.kneeL = lA.knee; P.ankleL = lA.ankle; P.hipR = rA.hip; P.kneeR = rA.knee; P.ankleR = rA.ankle;
-    P.hipLz = 0.04; P.hipRz = -0.04;
-    // arms: target grips expressed in the leaning torso's frame
-    const shY = SHOULDER_Y - HIP_Y - TORSO_OFFSET, gy = BIKE.barY - (P.pelvisY + TORSO_OFFSET), gz = BIKE.barZ - P.pelvisZ;
-    const cy = gy * Math.cos(lean) + gz * Math.sin(lean), cz = -gy * Math.sin(lean) + gz * Math.cos(lean);
-    const [sh, el] = ik2(cz, cy - shY, UPPER, FORE + 0.004, true);
-    P.armL = sh; P.armR = sh; P.elbowL = el; P.elbowR = el; P.armLz = 0.073; P.armRz = -0.073;
-    p.phase = crank * 1;
+    const crank = state.crank || 0;
+    ridePose(P, crank, state.steer || 0, speed);
+    p.phase = crank;
   } else if (mode === 'sit') {
     // on a bench: seat top ~0.48 m; thighs forward, shins down; idle fidgets; on the phone or leaning back
     p.phase += dt; const t = p.t;
@@ -297,18 +434,30 @@ export function animatePerson(p, dt, state) {
     P.armR = 0.25; P.armRz = -2.55; P.elbowR = 0.55 + 0.35 * Math.sin(p.t * 9);
     P.armL = 0.05; P.armLz = 0.07; P.elbowL = 0.2; P.headYaw = 0.1; P.torsoRoll = 0.03;
   }
-  // blend toward the target pose (fast enough that cycles keep their shape, slow enough to smooth mode changes)
-  const k = Math.min(1, dt * (mode === 'ride' ? 30 : 16));
-  if (!p.pose) { p.pose = { ...P }; } else for (const key of POSE_KEYS) p.pose[key] += (P[key] - p.pose[key]) * k;
-  const Q = p.pose;
+  // Blend only on mode changes. Continuous poses keep their ground, pedal and grip contacts.
+  if (p.motionMode !== mode) {
+    p.poseFrom = p.pose;
+    p.poseTime = 0;
+    p.motionMode = mode;
+  }
+  const duration = mode === 'ride' || mode === 'climb' ? 0.17 : mode === 'air' ? 0.11 : 0.14;
+  p.poseTime += dt;
+  const blend = sstep(0, duration, p.poseTime);
+  const Q = P;
+  if (p.poseFrom && blend < 1) {
+    for (const key of POSE_KEYS) {
+      const from = p.poseFrom[key];
+      const delta = P[key] - from;
+      const wrapped = key === 'armL' || key === 'armR' ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta;
+      Q[key] = from + wrapped * blend;
+    }
+  } else p.poseFrom = null;
+  p.pose = Q;
   p.hips.position.set(Q.pelvisX, Q.pelvisY, Q.pelvisZ); p.hips.rotation.set(0, Q.pelvisYaw, Q.pelvisRoll);
   p.torso.rotation.set(Q.torsoPitch - 0.012 * Q.breath, Q.torsoYaw - Q.pelvisYaw * 0.3, Q.torsoRoll);
   p.head.rotation.set(Q.headPitch, Q.headYaw, 0);
-  p.lL.thigh.rotation.set(-Q.hipL, 0, Q.hipLz); p.lL.shin.rotation.x = Q.kneeL; p.lL.foot.rotation.x = Q.ankleL + Q.hipL - Q.kneeL;
-  p.lR.thigh.rotation.set(-Q.hipR, 0, Q.hipRz); p.lR.shin.rotation.x = Q.kneeR; p.lR.foot.rotation.x = Q.ankleR + Q.hipR - Q.kneeR;
-  if (mode === 'ride' || mode === 'climb' || mode === 'air' || mode === 'glide' || mode === 'swim' || mode === 'sit') {
-    p.lL.foot.rotation.x = Q.ankleL; p.lR.foot.rotation.x = Q.ankleR;
-  }
+  p.lL.thigh.rotation.set(-Q.hipL, 0, Q.hipLz); p.lL.shin.rotation.x = Q.kneeL; p.lL.foot.rotation.x = Q.ankleL;
+  p.lR.thigh.rotation.set(-Q.hipR, 0, Q.hipRz); p.lR.shin.rotation.x = Q.kneeR; p.lR.foot.rotation.x = Q.ankleR;
   p.aL.upper.rotation.set(-Q.armL, 0, Q.armLz); p.aL.fore.rotation.x = -Q.elbowL;
   p.aR.upper.rotation.set(-Q.armR, 0, Q.armRz); p.aR.fore.rotation.x = -Q.elbowR;
   p.rig.position.y = 0;
@@ -357,6 +506,7 @@ export function buildBeaver() {
 // Geometry in bike space (origin on the ground between the wheels, facing +z). The rider's root sits 0.12 m behind
 // the bike's, so BIKE holds the rider-space positions the IK in animatePerson reaches for.
 const BK = { rear: V(0, 0.34, -0.52), front: V(0, 0.34, 0.55), bb: V(0, 0.3, -0.06), seatTop: V(0, 0.86, -0.24), htTop: V(0, 0.86, 0.4), htBot: V(0, 0.72, 0.44), bar: V(0, 1.0, 0.33), R: 0.346, crank: 0.17 };
+const BIKE_STEER_AXIS = new THREE.Vector3().subVectors(BK.htTop, BK.front).normalize();
 export const BIKE = { saddleY: 0.93, saddleZ: -0.25 + 0.12, bbY: BK.bb.y, bbZ: BK.bb.z + 0.12, crankR: BK.crank, barY: BK.bar.y, barZ: BK.bar.z + 0.12 };
 const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.45 });
 const CYL12 = new THREE.CylinderGeometry(1, 1, 1, 12);
@@ -396,7 +546,7 @@ export function buildBike(color = '#a31f34') {
   const mkWheel = (parent, pos) => { const g = new THREE.Group(); g.position.copy(pos); const w = new THREE.Mesh(wheelGeo, wheelMat); w.castShadow = true; g.add(w); parent.add(g); return g; };
   const rearWheel = mkWheel(root, BK.rear);
   // steering: the fork, front wheel, stem and bars turn about the head-tube axis
-  const axis = new THREE.Vector3().subVectors(BK.htTop, BK.front).normalize();
+  const axis = BIKE_STEER_AXIS;
   const pivot = new THREE.Group(); pivot.position.copy(BK.htTop); pivot.quaternion.setFromUnitVectors(V(0, 1, 0), axis); root.add(pivot);
   const steer = new THREE.Group(); pivot.add(steer);
   pivot.updateMatrix(); const inv = pivot.matrix.clone().invert(); const L = (v) => v.clone().applyMatrix4(inv);
@@ -511,7 +661,7 @@ export class Cyclists {
       c.bike.update(dt, { speed: c.v, turnRate: c.tr, riding: true, night });
       c.rider.root.position.set(P.x - Math.sin(c.heading) * 0.12, P.y, P.z - Math.cos(c.heading) * 0.12); c.rider.root.rotation.set(0, c.heading, c.bike.roll);
       c.rider.low.visible = false; c.rider.rig.visible = true;
-      if (d < 80) animatePerson(c.rider, dt, { mode: 'ride', crank: c.bike.crank, speed: c.v });
+      if (d < 80) animatePerson(c.rider, dt, { mode: 'ride', crank: c.bike.crank, steer: c.bike.steerA, speed: c.v });
     }
   }
 }

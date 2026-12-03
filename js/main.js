@@ -555,6 +555,7 @@ function updatePlayer(dt) {
   const fun = settings.fun;
   const gravity = fun.moon ? 6.5 : 24;
   const wasSwimming = player.swimming;
+  const wasGrounded = player.onGround;
   const b = world.bounds;
   const pull = harpoon.equipped ? harpoon.step(dt, player, inp, wx * m, wz * m, gravity) : null;
   const startX = player.x, startY = player.y, startZ = player.z;
@@ -660,6 +661,7 @@ function updatePlayer(dt) {
   }
   player.y += rise;
   const gy = env().groundAt(player.x, player.z, player.y);
+  const landingSpeed = -player.vy;
   if (player.y <= gy) {
     if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);
     player.y = gy; if (player.vy < 0) player.vy = 0; player.onGround = true; player.jumps = 0; player.airT = 0;
@@ -687,21 +689,28 @@ function updatePlayer(dt) {
   if (inside && player.y > 4.2 && player.x > 22 && player.x < 98 && Math.abs(player.z) < 2) player.y = Math.min(player.y, 3.9 - 1.8);
 
   // pose
-  const hs = player.riding ? player.speed : Math.hypot(player.vx, player.vz);
+  const velocity = Math.hypot(player.vx, player.vz);
+  const traversed = Math.hypot(player.x - startX, player.z - startZ);
+  const hs = player.riding ? player.speed : Math.min(velocity, traversed / Math.max(dt, 1e-3));
   let mode = 'walk';
   if (player.riding) mode = 'ride';
   else if (player.climbing) mode = 'climb';
   else if (player.swimming) mode = 'swim';
   else if (player.gliding) mode = 'glide';
-  else if (!player.onGround && player.airT > 0.12) mode = 'air';
+  else if (!player.onGround && (player.vy > 0.55 || player.airT > 0.045)) mode = 'air';
+  const headingChange = player.heading - (player.prevHeading ?? player.heading);
+  const turnRate = Math.atan2(Math.sin(headingChange), Math.cos(headingChange)) / Math.max(dt, 1e-3);
   // bike: turn rate drives steering and lean; the rider's legs follow the cranks
   if (player.riding) {
-    let tr = player.heading - (player.prevHeading ?? player.heading); while (tr > Math.PI) tr -= 2 * Math.PI; while (tr < -Math.PI) tr += 2 * Math.PI;
-    player.turnRate = (player.turnRate || 0) + (tr / Math.max(dt, 1e-3) - (player.turnRate || 0)) * Math.min(1, dt * 8);
+    player.turnRate = (player.turnRate || 0) + (turnRate - (player.turnRate || 0)) * Math.min(1, dt * 8);
     bike.update(dt, { speed: player.speed, turnRate: player.turnRate, riding: true, night: nightLevel });
   } else if (bike.root.visible) bike.update(dt, { speed: 0, riding: false, night: nightLevel });
   player.prevHeading = player.heading;
-  animatePerson(person, dt, { speed: hs, mode, crank: bike.crank, steer: bike.steerA });
+  animatePerson(person, dt, {
+    speed: hs, mode, turnRate, crank: bike.crank, steer: bike.steerA,
+    verticalSpeed: player.vy, airTime: player.airT, landingSpeed: !wasGrounded && player.onGround ? landingSpeed : 0,
+    climbHeight: player.y,
+  });
   const stepIdx = Math.floor(person.phase / Math.PI);
   if (stepIdx !== player.stepIdx) {
     player.stepIdx = stepIdx;
