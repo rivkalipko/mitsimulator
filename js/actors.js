@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { hash1 } from './world.js';
 import { PERSON_RIG, clothingPrint, mergePersonParts, personParts, shoeContactEdge } from './character-model.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -37,7 +36,6 @@ const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1),
   sphere: new THREE.SphereGeometry(1, 14, 10),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
-  rbox: new RoundedBoxGeometry(1, 1, 1, 3, 0.18),
 };
 
 export const LOOK_OPTIONS = {
@@ -597,10 +595,12 @@ function climbPose(P, climbHeight, phase) {
 function ridePose(P, crank, steer, speed) {
   const effort = sstep(0.5, 8.5, speed);
   const pedalPulse = Math.sin(crank) * effort;
-  P.pelvisY = BIKE.saddleY + 0.041 + 0.006 * effort * Math.cos(crank * 2);
-  P.pelvisX = 0.012 * pedalPulse;
-  P.pelvisZ = BIKE.saddleZ + 0.009 * effort;
-  P.torsoPitch = 0.53 + 0.07 * effort + 0.018 * pedalPulse + 0.036 * sstep(0.1, 0.55, Math.abs(steer));
+  // The trouser seat sits well below the hip joint. Its support shifts slightly
+  // from side to side as each leg extends down the crank.
+  P.pelvisY = BIKE.saddleY + 0.201 + 0.006 * Math.cos(2 * crank + 1.15);
+  P.pelvisX = 0.004 * pedalPulse;
+  P.pelvisZ = BIKE.saddleZ + 0.008;
+  P.torsoPitch = 0.66 + 0.065 * effort + 0.018 * pedalPulse + 0.053 * sstep(0.1, 0.55, Math.abs(steer));
   P.torsoYaw = steer * 0.48 - 0.035 * pedalPulse;
   P.torsoRoll = -steer * 0.07 - 0.025 * pedalPulse;
   P.headPitch = -0.8 * P.torsoPitch;
@@ -676,11 +676,12 @@ export function animatePerson(p, dt, state) {
   // Blend only on mode changes. Continuous poses keep their ground, pedal and grip contacts.
   const motionMode = ground ? 'walk' : mode;
   if (p.motionMode !== motionMode) {
-    p.poseFrom = p.pose;
+    // Mounting places the rider on the saddle in this frame. Start with all contacts attached.
+    p.poseFrom = motionMode === 'ride' ? null : p.pose;
     p.poseTime = 0;
     p.motionMode = motionMode;
   }
-  const duration = mode === 'ride' || mode === 'climb' ? 0.17 : mode === 'air' ? 0.11 : 0.14;
+  const duration = mode === 'climb' ? 0.17 : mode === 'air' ? 0.11 : 0.14;
   p.poseTime += dt;
   const blend = sstep(0, duration, p.poseTime);
   const Q = P;
@@ -754,11 +755,43 @@ export function buildBeaver() {
 // ------------------------------------------------------------------ bike
 // Geometry in bike space (origin on the ground between the wheels, facing +z). The rider's root sits 0.12 m behind
 // the bike's, so BIKE holds the rider-space positions the IK in animatePerson reaches for.
-const BK = { rear: V(0, 0.34, -0.52), front: V(0, 0.34, 0.55), bb: V(0, 0.3, -0.06), seatTop: V(0, 0.86, -0.24), htTop: V(0, 0.86, 0.4), htBot: V(0, 0.72, 0.44), bar: V(0, 1.0, 0.33), R: 0.346, crank: 0.17 };
+const BK = { rear: V(0, 0.34, -0.52), front: V(0, 0.34, 0.55), bb: V(0, 0.3, -0.06), seatTop: V(0, 0.837, -0.24), saddle: V(0, 0.89, -0.25), htTop: V(0, 0.86, 0.4), htBot: V(0, 0.72, 0.44), bar: V(0, 1.0, 0.33), R: 0.346, crank: 0.17 };
 const BIKE_STEER_AXIS = new THREE.Vector3().subVectors(BK.htTop, BK.front).normalize();
-export const BIKE = { saddleY: 0.93, saddleZ: -0.25 + 0.12, bbY: BK.bb.y, bbZ: BK.bb.z + 0.12, crankR: BK.crank, barY: BK.bar.y, barZ: BK.bar.z + 0.12 };
+export const BIKE = { saddleY: BK.saddle.y, saddleZ: BK.saddle.z + 0.12, bbY: BK.bb.y, bbZ: BK.bb.z + 0.12, crankR: BK.crank, barY: BK.bar.y, barZ: BK.bar.z + 0.12 };
 const bikeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.45 });
 const CYL12 = new THREE.CylinderGeometry(1, 1, 1, 12);
+const saddlePad = (() => {
+  // Section centers run from the wide rear support to the narrow saddle nose.
+  // Each row gives fore/aft position, half-width, crown height, edge drop and pad depth.
+  const sections = [
+    [-0.127, 0.002,  0.001, 0.000, 0.003], [-0.119, 0.043,  0.012, 0.007, 0.024],
+    [-0.101, 0.069,  0.021, 0.012, 0.031], [-0.078, 0.077,  0.028, 0.017, 0.036],
+    [-0.050, 0.069,  0.026, 0.035, 0.031], [-0.023, 0.044,  0.019, 0.040, 0.027],
+    [ 0.008, 0.028,  0.012, 0.033, 0.024], [ 0.040, 0.020,  0.003, 0.020, 0.022],
+    [ 0.081, 0.018, -0.005, 0.012, 0.021], [ 0.124, 0.018, -0.010, 0.007, 0.019],
+    [ 0.144, 0.014, -0.016, 0.003, 0.016], [ 0.150, 0.002, -0.022, 0.000, 0.003],
+  ];
+  const positions = [], indices = [], segments = 18;
+  for (const [z, width, crown, drop, depth] of sections) {
+    for (let i = 0; i < segments; i++) {
+      const angle = i * 2 * Math.PI / segments, across = Math.cos(angle);
+      positions.push(width * across, crown - drop * Math.abs(across) ** 1.4 - depth * (1 - Math.sin(angle)) / 2, z);
+    }
+  }
+  for (let row = 0; row < sections.length - 1; row++) {
+    for (let i = 0; i < segments; i++) {
+      const at = row * segments + i, next = row * segments + (i + 1) % segments;
+      indices.push(at, next, at + segments, next, next + segments, at + segments);
+    }
+  }
+  const nose = (sections.length - 1) * segments;
+  for (let i = 1; i < segments - 1; i++) indices.push(0, i + 1, i, nose, nose + i, nose + i + 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+})();
 export function buildBike(color = '#a31f34') {
   const root = new THREE.Group();
   const tube = (a, b, r, col) => {
@@ -772,8 +805,8 @@ export function buildBike(color = '#a31f34') {
     tube(BK.bb, BK.seatTop, 0.022, color), tube(BK.seatTop, BK.htTop, 0.02, color), tube(BK.bb, BK.htBot, 0.026, color), tube(BK.htBot, BK.htTop, 0.03, color),
     tube(off(BK.bb, 0.03), off(BK.rear, 0.055), 0.013, color), tube(off(BK.bb, -0.03), off(BK.rear, -0.055), 0.013, color),
     tube(off(BK.seatTop, 0.02, -0.04), off(BK.rear, 0.055), 0.012, color), tube(off(BK.seatTop, -0.02, -0.04), off(BK.rear, -0.055), 0.012, color),
-    tube(BK.seatTop, V(0, 0.92, -0.255), 0.014, steel),
-    { geo: GEO.rbox, m: M(0, 0.935, -0.27, 0.15, 0.05, 0.2), color: black }, { geo: GEO.rbox, m: M(0, 0.935, -0.15, 0.07, 0.04, 0.12), color: black },
+    tube(BK.seatTop, off(BK.saddle, 0, -0.004, -0.01), 0.014, steel),
+    { geo: saddlePad, m: M(BK.saddle.x, BK.saddle.y, BK.saddle.z), color: black },
     // rear rack and fender
     { geo: GEO.box, m: M(0, 0.72, -0.5, 0.13, 0.012, 0.34), color: dark }, tube(V(0.06, 0.72, -0.62), off(BK.rear, 0.06), 0.008, dark), tube(V(-0.06, 0.72, -0.62), off(BK.rear, -0.06), 0.008, dark),
     tube(V(0.06, 0.72, -0.36), V(0.03, 0.84, -0.26), 0.007, dark), tube(V(-0.06, 0.72, -0.36), V(-0.03, 0.84, -0.26), 0.007, dark),
@@ -910,7 +943,7 @@ export class Cyclists {
       c.bike.update(dt, { speed: c.v, turnRate: c.tr, riding: true, night });
       c.rider.root.position.set(P.x - Math.sin(c.heading) * 0.12, P.y, P.z - Math.cos(c.heading) * 0.12); c.rider.root.rotation.set(0, c.heading, c.bike.roll);
       c.rider.low.visible = false; c.rider.rig.visible = true;
-      if (d < 80) animatePerson(c.rider, dt, { mode: 'ride', crank: c.bike.crank, steer: c.bike.steerA, speed: c.v });
+      animatePerson(c.rider, dt, { mode: 'ride', crank: c.bike.crank, steer: c.bike.steerA, speed: c.v });
     }
   }
 }
