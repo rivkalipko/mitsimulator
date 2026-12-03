@@ -105,7 +105,7 @@ function applyQuality() {
 // ------------------------------------------------------------------ player state
 let nightLevel = 0; const _v3a = new THREE.Vector3(), _c3a = new THREE.Color();
 const player = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, heading: Math.PI, onGround: true, climbing: false, swimming: false, gliding: false, riding: false, jumps: 0, wall: null, wallT: -1, speed: 0, airT: 0, climbStartY: 0 };
-const cam = { yaw: 0, pitch: 0.3, dist: 6.5, cur: 6.5, fp: false, lastLook: -10, presets: [6.5, 11, 3.6] };
+const cam = { yaw: 0, pitch: 0.3, dist: 6.5, cur: 6.5, fp: false, followForward: false, lastLook: -10, presets: [6.5, 11, 3.6] };
 let spawn = { x: 0, z: 0, heading: Math.PI }, killian = { x: 0, z: 0 }, axis = { x: 0.218, z: 0.976 };
 let waypoint = null;
 
@@ -554,8 +554,25 @@ function collidePlayer(pos, radius, previous = player) {
   return { wall, vehicle };
 }
 
+function steerRunner(dt, wx, wz, targetSpeed, sprintSpeed) {
+  const speed = Math.hypot(player.vx, player.vz);
+  const turnRate = 11 - 6.2 * Math.min(1, speed / sprintSpeed);
+  const heading = targetSpeed > 0.15
+    ? turn(player.heading, Math.atan2(wx, wz), dt * turnRate) : player.heading;
+  const dx = Math.sin(heading), dz = Math.cos(heading);
+  // Brake into a cut. Push off in the new direction as the body comes around.
+  const alignment = Math.max(0, dx * wx + dz * wz);
+  const change = (targetSpeed * alignment - speed) * (1 - Math.exp(-14 * dt));
+  const next = speed + clamp(change, -dt * sprintSpeed * 3.1, dt * sprintSpeed * 1.45);
+  player.vx = dx * next;
+  player.vz = dz * next;
+  return heading;
+}
+
 function updatePlayer(dt) {
   const inp = overlayOpen() ? { x: 0, y: 0, run: false, jumpHeld: false, jumpPressed: false } : readInput();
+  // Sideways and backward input are camera-relative. Keep that reference fixed throughout a cut.
+  cam.followForward = inp.y > 0 && Math.abs(inp.x) < 0.2 * inp.y;
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
   let wx = fx * inp.y + rx * inp.x, wz = fz * inp.y + rz * inp.x;
   const mag = Math.hypot(wx, wz); const m = Math.min(1, mag);
@@ -588,18 +605,18 @@ function updatePlayer(dt) {
     player.bikeBlocked = backing || !!vehicle || !!inFront;
     player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3);
   } else {
-    let maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? 7.6 : 1.85;
-    if (fun.speed && !player.swimming) maxS *= 1.9;
+    const speedScale = fun.speed ? 1.9 : 1;
+    const walkSpeed = 1.85 * speedScale, sprintSpeed = 7.6 * speedScale;
+    const maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? sprintSpeed : walkSpeed;
     const acc = player.onGround || player.swimming ? 12 : harpoon.momentum ? .85 : 3.2;
+    let runHeading;
     if (pull) player.climbing = false;
-    else {
+    else if (player.onGround && !player.climbing && !player.swimming && !harpoon.momentum
+      && (inp.run || (person.gaitRun > 0.02 && Math.hypot(player.vx, player.vz) > walkSpeed + 0.1))) {
+      runHeading = steerRunner(dt, wx, wz, maxS * m, sprintSpeed);
+    } else {
       const targetSpeed = maxS * m;
-      let response = Math.min(1, dt * acc);
-      if (inp.run && player.onGround && !player.swimming) {
-        // Build speed over the first few footfalls. Braking and steering at speed stay responsive.
-        const gain = targetSpeed - Math.hypot(player.vx, player.vz);
-        if (gain > 0) response = Math.min(response, dt * maxS * 1.45 / gain);
-      }
+      const response = Math.min(1, dt * acc);
       player.vx += (wx * targetSpeed - player.vx) * response;
       player.vz += (wz * targetSpeed - player.vz) * response;
     }
@@ -634,6 +651,7 @@ function updatePlayer(dt) {
     }
     if (player.climbing) { player.vy = fun.fastClimb ? 10 : 4.4; player.heading = turn(player.heading, Math.atan2(-player.wall.nx, -player.wall.nz), dt * 12); }
     else if (pull) player.heading = turn(player.heading, Math.atan2(player.vx, player.vz), dt * 9);
+    else if (runHeading !== undefined) player.heading = runHeading;
     else if (m > 0.1) player.heading = turn(player.heading, Math.atan2(wx, wz), dt * 11);
   }
 
@@ -1674,7 +1692,7 @@ function updateCamera(dt) {
   }
   // auto-follow behind the player while moving, unless the player is steering the camera
   const moving = player.riding ? player.speed > 1 : Math.hypot(player.vx, player.vz) > 1;
-  if (moving && time - cam.lastLook > 1.6 && !cam.fp && !player.climbing) {
+  if (moving && (player.riding || cam.followForward) && time - cam.lastLook > 1.6 && !cam.fp && !player.climbing) {
     let d = (player.heading + Math.PI) - cam.yaw; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
     cam.yaw += d * Math.min(1, dt * (player.riding ? 1.6 : 0.6));
   }
