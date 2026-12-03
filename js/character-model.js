@@ -6,7 +6,7 @@ const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const scaledColor = (color, scale) => new THREE.Color(color).multiplyScalar(scale);
 
 export const PERSON_RIG = {
-  hip: 0.95, thigh: 0.44, shin: 0.43, sole: 0.075, upper: 0.28, fore: 0.3,
+  hip: 0.95, thigh: 0.44, shin: 0.43, sole: 0.075, upper: 0.28, fore: 0.3, wrist: 0.24,
   torsoOffset: 0.04, head: 1.52, shoulderY: 1.43, shoulderX: 0.214,
 };
 const R = PERSON_RIG;
@@ -373,11 +373,11 @@ const sleeve = (side, detail) => loft(detail ? sleeveDetail : sleeveLow, detail 
 const sleeves = [1, -1].map((side) => [sleeve(side, true), sleeve(side, false)]);
 const cuff = loft([[-0.252, 0.027, 0.025], [-0.247, 0.033, 0.031], [-0.227, 0.035, 0.034], [-0.216, 0.035, 0.033]], 18);
 const palms = [1, -1].map((side) => loft(refineProfile([
-  [-0.309, 0.016, 0.012, 0.013], [-0.301, 0.023, 0.016, 0.011], [-0.284, 0.025, 0.02, 0.006],
-  [-0.265, 0.026, 0.019, 0.003], [-0.248, 0.021, 0.017, 0.001], [-0.224, 0.023, 0.019],
-]), 12, ([x, y, z]) => [x + side * THREE.MathUtils.smoothstep(-y, 0.245, 0.306) * 0.004, y, z], true));
-const handLow = loft([[-0.347, 0.01, 0.008, 0.025], [-0.325, 0.024, 0.016, 0.018],
-  [-0.288, 0.028, 0.021, 0.007], [-0.238, 0.023, 0.019]], 8, null, true);
+  [-0.069, 0.016, 0.012, 0.013], [-0.061, 0.023, 0.016, 0.011], [-0.044, 0.025, 0.02, 0.006],
+  [-0.025, 0.026, 0.019, 0.003], [-0.008, 0.021, 0.017, 0.001], [0.016, 0.023, 0.019],
+]), 12, ([x, y, z]) => [x + side * THREE.MathUtils.smoothstep(-y, 0.005, 0.066) * 0.004, y, z], true));
+const handLow = loft([[-0.107, 0.01, 0.008, 0.025], [-0.085, 0.024, 0.016, 0.018],
+  [-0.048, 0.028, 0.021, 0.007], [0.002, 0.023, 0.019]], 8, null, true);
 const digit = loft([[-1, 0.2, 0.18, 0.65], [-0.91, 0.68, 0.59, 0.61], [-0.73, 0.9, 0.74, 0.49],
   [-0.48, 0.83, 0.8, 0.23], [-0.23, 1, 0.92, 0.08], [0, 1, 0.92]], 8, null, true);
 const fingerLengths = [0.045, 0.05, 0.047, 0.037];
@@ -493,16 +493,17 @@ export function personParts(look, detail) {
       ] : []),
     ],
     upper: (side) => [part(sleeves[side === 1 ? 0 : 1][detail ? 0 : 1], top)],
-    fore: (side) => detail ? [
-      part(cuff, darkCloth), part(palms[side === 1 ? 0 : 1], skin),
+    fore: detail ? [part(cuff, darkCloth)] : [],
+    hand: (side) => detail ? [
+      part(palms[side === 1 ? 0 : 1], skin),
       ...fingerLengths.map((length, i) => ({
         geo: digit, color: skin,
-        m: matrix(side * (-0.015 + i * 0.012), -0.287 + i * 0.0016, 0.012, 0.0066 - i * 0.0004,
+        m: matrix(side * (-0.015 + i * 0.012), -0.047 + i * 0.0016, 0.012, 0.0066 - i * 0.0004,
           length, 0.008 - i * 0.00047, -0.23 + i * 0.045, 0, side * (0.08 - i * 0.035)),
       })),
       {
         geo: digit, color: skin,
-        m: matrix(side * -0.014, -0.253, 0.012, 0.0096, 0.043, 0.009,
+        m: matrix(side * -0.014, -0.013, 0.012, 0.0096, 0.043, 0.009,
           -0.42, 0, side * -0.36),
       },
     ] : [part(handLow, skin)],
