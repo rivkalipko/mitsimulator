@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { hash1 } from './world.js';
 import { PERSON_RIG, clothingPrint, mergePersonParts, personParts, shoeContactEdge } from './character-model.js';
+import { swimPose } from './swimming.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -207,7 +208,7 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 const mix = (a, b, t) => a + (b - a) * t;
 const POSE_KEYS = ['hipL', 'kneeL', 'ankleL', 'hipR', 'kneeR', 'ankleR', 'hipLz', 'hipRz', 'armL', 'armR', 'armLz', 'armRz', 'elbowL', 'elbowR',
   'shoulderDrop', 'shoulderTilt', 'shoulderReach', 'armLy', 'armRy', 'foreLy', 'foreRy', 'wristL', 'wristR', 'headRoll',
-  'ankleLy', 'ankleLz', 'ankleRy', 'ankleRz', 'toeL', 'toeR', 'pelvisYaw', 'pelvisRoll', 'pelvisX', 'pelvisY', 'pelvisZ',
+  'ankleLy', 'ankleLz', 'ankleRy', 'ankleRz', 'toeL', 'toeR', 'pelvisPitch', 'pelvisYaw', 'pelvisRoll', 'pelvisX', 'pelvisY', 'pelvisZ',
   'torsoPitch', 'torsoYaw', 'torsoRoll', 'headPitch', 'headYaw', 'breath'];
 const STANDING_HEIGHT = THIGH + SHIN + SOLE + 0.025;
 const LEG_REACH = THIGH + SHIN - 0.012;
@@ -674,13 +675,7 @@ export function animatePerson(p, dt, state) {
     p.phase += dt * 6.5;
     climbPose(P, state.climbHeight, p.phase);
   } else if (mode === 'swim') {
-    p.phase += dt * 3.2; const ph = p.phase;
-    P.torsoPitch = 1.25; P.headPitch = -0.7; P.pelvisY = HIP_Y;
-    // freestyle: each arm windmills, half a cycle apart; flutter kick
-    P.armL = -ph % TAU2 - Math.PI * 0.1; P.armR = (-(ph + Math.PI) % TAU2) - Math.PI * 0.1;
-    P.elbowL = 0.4 + 0.4 * Math.max(0, Math.sin(ph)); P.elbowR = 0.4 + 0.4 * Math.max(0, Math.sin(ph + Math.PI));
-    P.hipL = -1.2 + 0.25 * Math.sin(ph * 3); P.hipR = -1.2 - 0.25 * Math.sin(ph * 3); P.kneeL = 0.25; P.kneeR = 0.25; P.ankleL = 0.9; P.ankleR = 0.9;
-    P.torsoRoll = 0.25 * Math.sin(ph);
+    swimPose(p, P, dt, speed);
   } else if (mode === 'ride') {
     const crank = state.crank || 0;
     ridePose(P, crank, state.steer || 0, speed);
@@ -705,7 +700,7 @@ export function animatePerson(p, dt, state) {
     p.poseTime = 0;
     p.motionMode = motionMode;
   }
-  const duration = mode === 'climb' ? 0.17 : mode === 'air' ? 0.11 : 0.14;
+  const duration = mode === 'swim' ? 0.29 : mode === 'climb' ? 0.17 : mode === 'air' ? 0.11 : 0.14;
   p.poseTime += dt;
   const blend = sstep(0, duration, p.poseTime);
   const Q = P;
@@ -718,7 +713,7 @@ export function animatePerson(p, dt, state) {
     }
   } else p.poseFrom = null;
   p.pose = Q;
-  p.hips.position.set(Q.pelvisX, Q.pelvisY, Q.pelvisZ); p.hips.rotation.set(0, Q.pelvisYaw, Q.pelvisRoll);
+  p.hips.position.set(Q.pelvisX, Q.pelvisY, Q.pelvisZ); p.hips.rotation.set(Q.pelvisPitch, Q.pelvisYaw, Q.pelvisRoll);
   p.torso.rotation.set(Q.torsoPitch - 0.012 * Q.breath, Q.torsoYaw - Q.pelvisYaw * 0.3, Q.torsoRoll);
   p.head.rotation.set(Q.headPitch, Q.headYaw, Q.headRoll);
   p.lL.thigh.rotation.set(-Q.hipL, 0, Q.hipLz); p.lL.shin.rotation.x = Q.kneeL; p.lL.foot.rotation.set(Q.ankleL, Q.ankleLy, Q.ankleLz);

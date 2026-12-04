@@ -47,6 +47,8 @@ const BUILDING_10_SETBACK = [
 ];
 const SHORE_REACH = 18;
 const WATER_NIGHT_COLOR = new THREE.Color('#0a1218');
+const RIVERBED_DAY = new THREE.Color('#244954');
+const RIVERBED_NIGHT = new THREE.Color('#070f14');
 
 export const hash1 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -175,6 +177,16 @@ function shoreDistanceMap(rings) {
   return { texture, transform: new THREE.Vector4(x0, z0, 1 / (width * cell), 1 / (height * cell)) };
 }
 
+// The far river and grazing reflections stay opaque. At arm's length the
+// swimmer and bank faces show through a continuous, tinted surface.
+const RIVER_TRANSMISSION = /* glsl */`
+  float riverTransmission(float distanceToEye, float eyeHeight) {
+    float viewAngle = eyeHeight / max(distanceToEye, 0.01);
+    float nearField = 1.0 - smoothstep(4.0, 17.0, distanceToEye);
+    return 0.74 * nearField * smoothstep(0.015, 0.32, viewAngle);
+  }
+`;
+
 const RIVER_SHADING = /* glsl */`
   vec2 river = worldPosition.xz;
   vec3 worldToEye = eye - worldPosition.xyz;
@@ -216,6 +228,11 @@ const RIVER_SHADING = /* glsl */`
   float edge = (1.0 - smoothstep(1.5, 6.5, shore)) * smoothstep(0.72, 1.0, crest) * breaks;
   vec3 crestColor = mix(vec3(0.23, 0.31, 0.29), vec3(0.021, 0.032, 0.038), riverNight);
   outgoingLight = mix(outgoingLight, crestColor, edge * chopFade * mix(0.18, 0.37, riverWind));
+  float transmission = riverTransmission(distance, worldToEye.y) * (1.0 - reflectance);
+  float surfaceAlpha = 1.0 - transmission;
+  // Transmission replaces just the body color; keep the reflected skyline,
+  // highlights and ripple crests on the surface while blending over the bed.
+  outgoingLight = max(vec3(0.0), outgoingLight - transmission * body) / surfaceAlpha;
 `;
 
 // ------------------------------------------------------------------ geometry accumulator
@@ -1008,9 +1025,14 @@ export class World {
     addFlatPoly(ground, [gx0, gz0, gx1, gz0, gx1, gz1, gx0, gz1], [...d.W, ...this.terrainCuts.map(({ring}) => ring)], 0, C('#e9e6df'));
     const groundMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.92 });
     const gm = new THREE.Mesh(ground.geometry(), groundMat); gm.receiveShadow = true; this.group.add(gm);
-    const bank = new Acc();
-    for (const w of d.W) addWalls(bank, w, WATER_Y - 3, 0.05, C('#8e8a80'), -1);
+    const bank = new Acc(), bed = new Acc();
+    for (const w of d.W) {
+      addWalls(bank, w, WATER_Y - 3, 0.05, C('#8e8a80'), -1);
+      addFlatPoly(bed, w, null, WATER_Y - 3, RIVERBED_DAY);
+    }
     const bm = new THREE.Mesh(bank.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); bm.receiveShadow = true; this.group.add(bm);
+    this.riverbedMaterial = new THREE.MeshBasicMaterial({ color: RIVERBED_DAY });
+    this.group.add(new THREE.Mesh(bed.geometry(), this.riverbedMaterial));
     this.waterNormal = makeWaterNormal();
     this.waterGeometry = terrainWaterPlane(gx0, gz0, gx1, gz1, this.terrainCuts);
     this.setWaterQuality(this.quality);
@@ -1093,6 +1115,37 @@ export class World {
     buildNextCourtyard(this);
   }
 
+  shadeSwimmer(mesh, isSwimming) {
+    // Only the player's skin gets underwater attenuation. Keep the original
+    // clothing, hair shader, and the material shared by pedestrians intact.
+    const original = mesh.material;
+    const material = original.clone();
+    const surface = { value: -10000 };
+    const bedColor = { value: this.riverbedMaterial.color };
+    material.onBeforeCompile = (shader, renderer) => {
+      original.onBeforeCompile(shader, renderer);
+      shader.uniforms.swimSurface = surface;
+      shader.uniforms.swimBedColor = bedColor;
+      shader.vertexShader = 'varying vec3 swimWorldPosition;\n' + shader.vertexShader
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          swimWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+      shader.fragmentShader = 'varying vec3 swimWorldPosition; uniform float swimSurface; uniform vec3 swimBedColor;\n' + shader.fragmentShader
+        .replace('#include <opaque_fragment>', `
+          float immersion = swimSurface - swimWorldPosition.y;
+          if (immersion > 0.0) {
+            vec3 toEye = cameraPosition - swimWorldPosition;
+            float path = immersion / max(0.36, toEye.y / max(length(toEye), 0.01));
+            path *= mix(0.62, 1.0, smoothstep(0.12, 0.9, immersion));
+            vec3 clearLight = exp(-vec3(1.70, 1.26, 1.08) * path);
+            outgoingLight = mix(swimBedColor, outgoingLight, clearLight);
+          }
+          #include <opaque_fragment>`);
+    };
+    material.customProgramCacheKey = () => original.customProgramCacheKey() + '-river-depth';
+    mesh.material = material;
+    mesh.onBeforeRender = () => { surface.value = isSwimming() ? WATER_Y : -10000; };
+  }
+
   setWaterQuality(quality) {
     if (!this.waterGeometry) return;
     const low = quality === 'low';
@@ -1102,6 +1155,12 @@ export class World {
       // The reflective shader samples the same texture in world coordinates, independent of this UV transform.
       this.waterNormal.repeat.set((x1 - x0) / 30, (z1 - z0) / 30);
       const material = new THREE.MeshStandardMaterial({ color: 0x2e5a74, roughness: 0.06, metalness: 0.1, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.4, 0.4) });
+      material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\n' + RIVER_TRANSMISSION)
+          .replace('#include <opaque_fragment>', `diffuseColor.a *= 1.0 - riverTransmission(length(vViewPosition), cameraPosition.y - (${WATER_Y}));
+            #include <opaque_fragment>`);
+      };
       created = this.simpleWater = new THREE.Mesh(this.waterGeometry, material);
     } else if (!low && !this.water) {
       const size = quality === 'high' ? 1024 : 512;
@@ -1132,12 +1191,16 @@ export class World {
           uniform float riverWind;
           uniform float riverNight;
           uniform float riverMirrorVisible;
-          uniform vec3 riverSkyColor;`)
-        .replace(/vec4 noise = getNoise\( worldPosition\.xz \* size \);[\s\S]*?vec3 outgoingLight = albedo;/, RIVER_SHADING);
+          uniform vec3 riverSkyColor;
+          ${RIVER_TRANSMISSION}`)
+        .replace(/vec4 noise = getNoise\( worldPosition\.xz \* size \);[\s\S]*?vec3 outgoingLight = albedo;/, RIVER_SHADING)
+        .replace('vec4( outgoingLight, alpha )', 'vec4( outgoingLight, alpha * surfaceAlpha )');
       material.needsUpdate = true;
       created = this.water = water;
     }
     if (created) {
+      created.material.transparent = true;
+      created.renderOrder = -1; // Draw the surface before the translucent ripple marks.
       created.rotation.x = -Math.PI / 2;
       created.position.set((x0 + x1) / 2, WATER_Y, (z0 + z1) / 2);
       this.group.add(created);
@@ -1425,6 +1488,7 @@ export class World {
 
   update(dt, t, sky) {
     this.site?.updateNight?.(sky?.nightK ?? 0);
+    if (this.riverbedMaterial && sky) this.riverbedMaterial.color.copy(RIVERBED_DAY).lerp(RIVERBED_NIGHT, sky.nightK);
     if (this.water?.visible) {
       const u = this.water.material.uniforms;
       u.time.value += dt * 0.55;

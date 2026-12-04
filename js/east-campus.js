@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Acc, STEP, addBox, addFlatPoly, hash1, pip, ringArea } from './world.js';
 import {
-  lotRing, plazaRing, plazaStairs, frontStairs, riverStairs, riverCourt, riverCourtFront,
+  lotRing, plazaRing, plazaNorthWalk, plazaStairs, frontStairs, riverStairs, riverCourt, riverCourtFront,
   riverLawn, riverBedFront, shamesBed, hermannBeds, hermannTrees, additionalParking, additionalStallRows,
 } from './east-campus-survey.js';
 import { campusParking } from './campus-parking-data.js';
@@ -117,12 +117,18 @@ class Surface {
     this.holes = holes;
     this.kind = kind;
     this.breaks = breaks;
-    const elevation = typeof height === 'number' ? () => height : height;
+    // A surveyed bank can assign one elevation to each vertex of its outline.
+    // It then uses those same triangles for its slope, walls, and contact.
+    const cornerHeights = Array.isArray(height)
+      ? new Map(height.map((h, i) => [ring[i * 2] + ',' + ring[i * 2 + 1], h]))
+      : null;
+    const elevation = cornerHeights ? (x, z) => cornerHeights.get(x + ',' + z) ?? 0
+      : typeof height === 'number' ? () => height : height;
     this.top = kind === 'deck' || kind === 'vehicle' ? [] : surfaceTriangles(ring, holes, breaks).map(([ax, az, bx, bz, cx, cz]) =>
       [ax, elevation(ax, az), az, bx, elevation(bx, bz), bz, cx, elevation(cx, cz), cz]);
     // If an authored grade changes slope inside its outline, use the drawn
     // triangle for contact as well. Affine ramps can keep their fast sampler.
-    const needsSampling = typeof height !== 'number' && this.top.some(([ax, ay, az, bx, by, bz, cx, cy, cz]) =>
+    const needsSampling = cornerHeights || typeof height !== 'number' && this.top.some(([ax, ay, az, bx, by, bz, cx, cy, cz]) =>
       Math.abs((ay + by + cy) / 3 - elevation((ax + bx + cx) / 3, (az + bz + cz) / 3)) > .002);
     this.height = needsSampling ? (x, z) => this.heightOnMesh(x, z) ?? elevation(x, z) : elevation;
     const xs = ring.filter((_, i) => i % 2 === 0), zs = ring.filter((_, i) => i % 2 === 1);
@@ -207,6 +213,13 @@ class Surface {
 }
 
 const lotHeight = 1.39, plazaHeight = 2.03;
+
+// Shames' planted banks meet the paving at its local height and the outer
+// sidewalk at street level. Each surveyed corner supplies an (x, z, height).
+function addPlazaBank(site, corners) {
+  site.add(corners.flatMap(([x, z]) => [x, z]), corners.map(p => p[2]), 'garden');
+}
+
 const VEHICLE_CELL = 12;
 const SURFACE_CELL = 32, SURFACE_PAD = 1.5;
 const cellKey = (ix, iz) => ix * 100003 + iz;
@@ -365,7 +378,8 @@ export class EastCampus {
         : { ...lot, rows: additionalStallRows[i] }),
       ...campusParking.map((lot) => ({ ...lot, holes: [...(lot.holes || []), ...(lot.islands || [])] })),
     ];
-    this.areas = [{ n: 'E51 Amherst Street Lot', p: lotRing }, { n: 'Shames Plaza', p: plazaRing }, ...this.parkingAreas];
+    this.areas = [{ n: 'E51 Amherst Street Lot', p: lotRing }, { n: 'Shames Plaza', p: plazaRing },
+      { n: 'Shames Plaza', p: plazaNorthWalk }, ...this.parkingAreas];
     const apron = [
       [[597.96, -146.55], [604.66, -149.57], 0.052],
       [[598.6, -145.14], [605.3, -148.16], 0.078],
@@ -384,17 +398,40 @@ export class EastCampus {
       this.add(section(a, b, c, d), (x, z) => lerp(low, high, clamp(project(x, z), 0, 1)), 'lot');
     }
 
-    // The long west stair and its northern approach meet the top landing on Wadsworth.
-    const eastRise = x => (x - 654) / 13, northRise = (_, z) => (z + 196) / 28;
-    const plazaGrade = (x, z) => lerp(.06, plazaHeight, clamp(Math.max(eastRise(x), northRise(x, z)), 0, 1));
-    this.add(plazaRing, plazaGrade, 'plaza', [], [
-      (x, z) => eastRise(x) - northRise(x, z), eastRise, northRise,
-      x => eastRise(x) - 1, (x, z) => northRise(x, z) - 1,
+    // One graded approach joins the upper court. The short crossfall beside
+    // the ramp ends before the picnic tables and the E53 entry planters.
+    const along = projection(651.46, -197.3, 663.55, -168.74);
+    const across = (x, z) => ((x - 664.69) * 27.31 - (z + 168.74) * 11.92) / 29.8;
+    const rampRise = (x, z) => .06 + (plazaHeight - .06) * along(x, z);
+    const courtRise = (x, z) => rampRise(x, z) + .25 * across(x, z);
+    const rampGrade = (x, z) => clamp(rampRise(x, z), .06, plazaHeight);
+    const upperGrade = (x, z) => clamp(Math.max(rampRise(x, z), courtRise(x, z)), .06, plazaHeight);
+    this.add(plazaNorthWalk, rampGrade, 'plaza', [], [
+      (x, z) => rampRise(x, z) - .06, (x, z) => rampRise(x, z) - plazaHeight,
+    ]);
+    this.add(plazaRing, upperGrade, 'plaza', [], [across,
+      (x, z) => rampRise(x, z) - plazaHeight, (x, z) => courtRise(x, z) - plazaHeight,
     ]);
     this.steps(plazaStairs, [657.85, -155.95], [664.8, -159.08], 0.08, plazaHeight, 11);
-    const northStart = [661.8, -174.2], northEnd = [663.6, -170];
-    const northWalk = projection(...northStart, ...northEnd);
-    this.add(ribbon(northStart, northEnd, 2.1), (x, z) => lerp(1.58, plazaHeight, clamp(northWalk(x, z), 0, 1)), 'plaza');
+    const onRamp = (x, z) => [x, z, rampGrade(x, z)];
+    const onCourt = (x, z) => [x, z, upperGrade(x, z)];
+    addPlazaBank(this, [
+      onRamp(649.87, -194.81), onRamp(650.7, -194.58), onRamp(662.4, -167.74),
+      onCourt(660.35, -168.39), [651.56, -169.92, .08], [648.06, -177.13, .05],
+      [648.6, -187.90, .05],
+    ]);
+    addPlazaBank(this, [
+      onRamp(652.77, -196.05), onRamp(653.01, -196.2), [654.1, -197.1, .06],
+      [659.69, -194.8, .05], [664.1, -190.15, .05], [667.23, -188.35, .05],
+      onCourt(673.64, -188.76), onCourt(662.21, -183.49), onCourt(660.82, -182.71),
+      onRamp(658.49, -182.94),
+    ]);
+    // The south planter overlaps the upper corner of the broad stair. Its
+    // outer side is supported by the planted slope alongside the sidewalk.
+    addPlazaBank(this, [
+      [659.25, -152.83, .08], [667.9, -151.79, plazaHeight], [675.82, -149.67, plazaHeight],
+      [680.21, -138.98, plazaHeight], [670.1, -135.2, .09], [663.6, -144.2, .07],
+    ]);
     this.add(shamesBed, plazaHeight + 0.32, 'garden');
     for (const bed of hermannBeds) this.add(bed, 2.50, 'mulch');
 

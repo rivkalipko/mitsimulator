@@ -38,6 +38,7 @@ import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.
 import { buildComptonCourt, comptonCourtCuts, prepareComptonCourt, registerComptonCourtPaving } from './compton-court.js';
 import { buildCampusBenches } from './campus-benches.js';
 import { Harpoon, HARPOON_RANGE } from './harpoon.js';
+import { swimmerRipples } from './swim-surface.js';
 const sfx = new Sound();
 
 const $ = (id) => document.getElementById(id);
@@ -70,6 +71,7 @@ try {
 }
 const renderer = R3.r;
 const scene = new THREE.Scene();
+const updateSwimSurface = swimmerRipples(scene, WATER_Y);
 const harpoon = new Harpoon(scene);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
 camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
@@ -256,7 +258,8 @@ async function boot(hot) {
   { const g8 = world.byRef.get('8'); const l7 = landmarks.lobby7;
     if (g8 && l7) { let dx = g8.cx - l7.x, dz = g8.cz - l7.z; const l = Math.hypot(dx, dz); dx /= l; dz /= l; const s = findOpenSpot(g8.cx + dx * 30, g8.cz + dz * 30); exits.east = { x: s.x - dx * 5, z: s.z - dz * 5, ux: dx, uz: dz }; } }
 
-  person = buildPerson(look); scene.add(person.root);
+  person = buildPlayerModel();
+  scene.add(person.root);
   tim = buildBeaver(); scene.add(tim.root);
   Object.assign(timState, findOpenSpot(killian.x + 30, killian.z - 10)); timState.target = null;
   bike = buildBike(); bike.root.visible = false; scene.add(bike.root);
@@ -608,7 +611,7 @@ function updatePlayer(dt) {
     const speedScale = fun.speed ? 1.9 : 1;
     const walkSpeed = 1.85 * speedScale, sprintSpeed = 7.6 * speedScale;
     const maxS = player.swimming ? (inp.run ? 2.8 : 1.9) : inp.run ? sprintSpeed : walkSpeed;
-    const acc = player.onGround || player.swimming ? 12 : harpoon.momentum ? .85 : 3.2;
+    const acc = player.onGround ? 12 : harpoon.momentum ? .85 : 3.2;
     let runHeading;
     if (pull) player.climbing = false;
     else if (player.onGround && !player.climbing && !player.swimming && !harpoon.momentum
@@ -616,7 +619,7 @@ function updatePlayer(dt) {
       runHeading = steerRunner(dt, wx, wz, maxS * m, sprintSpeed);
     } else {
       const targetSpeed = maxS * m;
-      const response = Math.min(1, dt * acc);
+      const response = player.swimming ? 1 - Math.exp(-dt * (m > 0.01 ? 3.4 : 2.8)) : Math.min(1, dt * acc);
       player.vx += (wx * targetSpeed - player.vx) * response;
       player.vz += (wz * targetSpeed - player.vz) * response;
     }
@@ -652,7 +655,9 @@ function updatePlayer(dt) {
     if (player.climbing) { player.vy = fun.fastClimb ? 10 : 4.4; player.heading = turn(player.heading, Math.atan2(-player.wall.nx, -player.wall.nz), dt * 12); }
     else if (pull) player.heading = turn(player.heading, Math.atan2(player.vx, player.vz), dt * 9);
     else if (runHeading !== undefined) player.heading = runHeading;
-    else if (m > 0.1) player.heading = turn(player.heading, Math.atan2(wx, wz), dt * 11);
+    else if (player.swimming && Math.hypot(player.vx, player.vz) > 0.18) {
+      player.heading = turn(player.heading, Math.atan2(player.vx, player.vz), dt * 6.5);
+    } else if (m > 0.1) player.heading = turn(player.heading, Math.atan2(wx, wz), dt * 11);
   }
 
   // vertical motion
@@ -696,7 +701,7 @@ function updatePlayer(dt) {
   const gy = env().groundAt(player.x, player.z, player.y);
   const landingSpeed = -player.vy;
   if (player.y <= gy) {
-    if (!player.onGround && player.vy < -7) sfx.land(-player.vy / 6);
+    if (!player.onGround && player.vy < -7 && (inside || gy > WATER_Y + 0.05 || world.typeAt(player.x, player.z) !== 1)) sfx.land(-player.vy / 6);
     player.y = gy; if (player.vy < 0) player.vy = 0; player.onGround = true; player.jumps = 0; player.airT = 0;
   } else { player.onGround = player.y - gy < 0.06 && player.vy <= 0; if (player.onGround) player.y = gy; player.airT += dt; }
   if (pull) harpoon.checkMotion(dt, world, player, Math.hypot(player.x - startX, player.y - startY, player.z - startZ), pullObstructed);
@@ -749,7 +754,6 @@ function updatePlayer(dt) {
   if (stepIdx !== player.stepIdx) {
     player.stepIdx = stepIdx;
     if (mode === 'walk' && hs > 0.6 && player.onGround) sfx.step(inside ? 'tile' : world.typeAt(player.x, player.z) === 3 ? 'grass' : 'stone');
-    else if (mode === 'swim') sfx.stroke();
     else if (mode === 'climb') sfx.step('stone');
   }
   if (player.riding) { player.tickT = (player.tickT || 0) + player.speed * dt; if (player.tickT > 1.6) { player.tickT = 0; sfx.tick(); } }
@@ -757,9 +761,10 @@ function updatePlayer(dt) {
     bike.root.position.set(player.x, player.y, player.z); bike.root.rotation.y = player.heading;
     person.root.position.set(player.x - Math.sin(player.heading) * 0.12, player.y, player.z - Math.cos(player.heading) * 0.12);
   } else {
-    person.root.position.set(player.x, player.y + (player.swimming ? -1.1 : 0), player.z);
+    person.root.position.set(player.x, player.y, player.z);
   }
   person.root.rotation.y = player.heading; person.root.rotation.z = player.riding ? bike.roll : 0;
+  if (updateSwimSurface(dt, person, player.swimming)) sfx.stroke();
   person.root.visible = !cam.fp;
 }
 
@@ -1579,9 +1584,15 @@ function renderPanel() {
     const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = 'Close'; done.onclick = closeOverlays; foot.appendChild(done);
   }
 }
+function buildPlayerModel() {
+  const model = buildPerson(look);
+  world.shadeSwimmer(model.body, () => player.swimming && !inside);
+  return model;
+}
 function rebuildPerson() {
   store.set('look', look);
-  const old = person; person = buildPerson(look); person.root.position.copy(old.root.position); person.root.rotation.copy(old.root.rotation);
+  const old = person; person = buildPlayerModel();
+  person.root.position.copy(old.root.position); person.root.rotation.copy(old.root.rotation);
   scene.remove(old.root); disposePerson(old); scene.add(person.root);
 }
 
@@ -1696,7 +1707,10 @@ function updateCamera(dt) {
     let d = (player.heading + Math.PI) - cam.yaw; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
     cam.yaw += d * Math.min(1, dt * (player.riding ? 1.6 : 0.6));
   }
-  head.set(player.x, player.y + (player.swimming ? 0.35 : player.riding ? 1.75 : 1.6), player.z);
+  const swimFocus = cam.swimFocus = THREE.MathUtils.damp(cam.swimFocus || 0, player.swimming ? 1 : 0, 10, dt);
+  const reach = swimFocus * (person.swimEffort || 0) * (cam.fp ? 0.57 : 0.22);
+  const eyeHeight = THREE.MathUtils.lerp(player.riding ? 1.75 : 1.6, cam.fp ? 0.18 : 0.27, swimFocus);
+  head.set(player.x + Math.sin(player.heading) * reach, player.y + eyeHeight, player.z + Math.cos(player.heading) * reach);
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   camDir.set(Math.sin(cam.yaw) * cp, sp, Math.cos(cam.yaw) * cp);
   const space = env();
