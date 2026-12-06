@@ -54,8 +54,9 @@ export class Rats {
     for (const [id, hint] of SPOTS) {
       let pos = null, inside = false;
       if (id === 'bridge' && world.bridge) {
-        const b = world.bridge, d = 182.2 * 1.7018;
-        pos = { x: b.ax + b.ux * d + b.px * 7.4, y: 1.0, z: b.az + b.uz * d + b.pz * 7.4 };
+        // Keep the hovering ring beside the painted halfway inscription.
+        pos = world.bridge.walkPointAt(world.bridge.L / 2 + 2.8, -1);
+        pos.y += 0.84;
       } else if (id === 'briggs') {
         const a = world.data.A.find((q) => q.n === 'Briggs Field');
         if (a) { let sx = 0, sz = 0; const n = a.p.length / 2; for (let i = 0; i < a.p.length; i += 2) { sx += a.p[i]; sz += a.p[i + 1]; } pos = { x: sx / n, y: 1.0, z: sz / n }; if (!pip(pos.x, pos.z, a.p)) pos = null; }

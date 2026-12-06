@@ -931,8 +931,10 @@ export class Cyclists {
     const f = (t - r.seg[i]) / Math.max(1e-6, r.seg[i + 1] - r.seg[i]);
     const ax = r.p[i * 2], az = r.p[i * 2 + 1], bx = r.p[i * 2 + 2], bz = r.p[i * 2 + 3];
     let dx = (bx - ax) * c.dir, dz = (bz - az) * c.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-    const lane = Math.max(1.2, r.w / 2 - 0.9); // the bike lane by the curb
-    out.x = ax + (bx - ax) * f - dz * lane; out.z = az + (bz - az) * f + dx * lane; out.y = r.y; out.hx = dx; out.hz = dz;
+    const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+    const bridge = r.name === 'Massachusetts Avenue' && this.t.world.bridge?.onDeck(x, z) ? this.t.world.bridge : null;
+    const lane = bridge ? 5.6 : Math.max(1.2, r.w / 2 - 0.9); // the bike lane by the curb
+    out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
     return out;
   }
   update(dt, player, night) {

@@ -110,7 +110,7 @@ export class Traffic {
         directions.push(dx / (length || 1), dz / (length || 1));
       }
       seg.push(L);
-      return { p, seg, directions, len: L, w: r.w, k: r.k, y: r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04, name: r.n || '' };
+      return { p, seg, directions, len: L, w: r.w, k: r.k, y: 0.04, name: r.n || '' };
     }).filter((r) => r.len > 25);
     this.ends = new Map();
     const key = (x, z) => Math.round(x / 3) + ',' + Math.round(z / 3);
@@ -212,8 +212,10 @@ export class Traffic {
     const f = (t - r.seg[i]) / Math.max(1e-6, r.seg[i + 1] - r.seg[i]);
     const ax = r.p[i * 2], az = r.p[i * 2 + 1], bx = r.p[i * 2 + 2], bz = r.p[i * 2 + 3];
     const dx = r.directions[i * 2] * c.dir, dz = r.directions[i * 2 + 1] * c.dir;
-    const lane = Math.min(r.w / 4, 3.2);
-    out.x = ax + (bx - ax) * f - dz * lane; out.z = az + (bz - az) * f + dx * lane; out.y = r.y; out.hx = dx; out.hz = dz;
+    const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+    const bridge = r.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z) ? this.world.bridge : null;
+    const lane = bridge ? 1.77 : Math.min(r.w / 4, 3.2);
+    out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
     return out;
   }
   update(dt, player, night) {

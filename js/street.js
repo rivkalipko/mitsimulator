@@ -60,9 +60,11 @@ function makeLampLighting(parent, world) {
         wanted = slot.index !== -1;
         if (wanted) {
           const x = points[slot.index], z = points[slot.index + 1];
-          const grade = world.gradeAt(x, z);
-          slot.light.position.set(x, grade + 4.42, z);
-          slot.light.target.position.set(x, grade, z);
+          const head = world.bridgeLampHeads?.[slot.index / 2 - world.roadLampCount];
+          const grade = head ? world.bridge.roadHeightAt(head.x, head.z) : world.gradeAt(x, z);
+          slot.light.position.set(head?.x ?? x, head?.y ?? grade + 4.42, head?.z ?? z);
+          slot.light.target.position.set(head?.x ?? x, grade, head?.z ?? z);
+          slot.light.distance = head ? 18 : 13;
         }
       }
       slot.strength = THREE.MathUtils.lerp(slot.strength, wanted ? 1 : 0, 1 - Math.exp(-dt * 11));

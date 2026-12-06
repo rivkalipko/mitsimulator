@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
 import { RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
-import { makeFacades, makeGround, makeWaterNormal, makeRadial, textTexture } from './textures.js';
+import { makeFacades, makeGround, makeWaterNormal, makeRadial } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
@@ -18,6 +18,8 @@ import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-court
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { LawnPlacement } from './lawn-placement.js';
 import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
+import { BRIDGE_CURB, BRIDGE_DECK, BRIDGE_WALK, createHarvardBridge, buildHarvardBridge, outsideBridgePaths } from './harvard-bridge.js';
+import { buildSmootMarkings } from './bridge-smoots.js';
 import { addRibbon, joinGroundPaths } from './ground-ribbons.js';
 
 export { addRibbon };
@@ -27,9 +29,6 @@ export const STEP = 0.55;
 export const SMOOT = 1.7018;
 const CELL = 32;
 const LAWN_LEVEL = 0.02;
-const BRIDGE_DECK = { width: 21.5, top: 0.1, endExtension: 2 };
-const BRIDGE_WALK = { distance: 8.6, width: 3.6, top: 0.16 };
-const BRIDGE_CURB = { distance: 6.75, width: 0.25, top: 0.25 };
 const TAU = Math.PI * 2;
 const DOME_COLUMNS = 40;
 const DOME_RINGS = 12;
@@ -430,6 +429,7 @@ export class World {
     this.site = opts.site;
     this.terrainCuts = (opts.terrainCuts ?? []).map(cut => ({ ...cut, ...footprintBounds(cut.ring) }));
     this.rails = new Map();
+    this.bridge = createHarvardBridge(data.bridge);
     prepareNextCourtyard(data);
     this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
     if (this.site) this.data.A.push(...this.site.areas);
@@ -590,6 +590,11 @@ export class World {
     return b.wallTop + b.rh * Math.max(0, 1 - d / Math.max(b.Rmax, 0.5));
   }
   isWater(x, z) { return this.typeAt(x, z) === 1; }
+  waterAtHeight(x, z, feetY) {
+    if (feetY > WATER_Y + 0.05) return false;
+    if (this.isWater(x, z)) return true;
+    return !!this.bridge?.onDeck(x, z, 1.5) && this._isWaterRaw(x, z);
+  }
   isLand(x, z) { const t = this.typeAt(x, z); return t === 0 || t === 3; }
   terrainCutAt(x, z) {
     for (const cut of this.terrainCuts) {
@@ -659,7 +664,13 @@ export class World {
   }
 
   groundSurfaceAt(x, z, ceiling = Infinity) {
-    const water = this.isWater(x, z);
+    const bridge = this.bridge;
+    const onBridge = bridge?.onDeck(x, z);
+    const type = this.typeAt(x, z);
+    // The 1 m ground raster can color a cell just outside a river railing
+    // as bridge. Test the original shoreline in that narrow fringe, too.
+    const underBridge = onBridge ? ceiling < bridge.roadHeightAt(x, z) : type === 2 && bridge?.onDeck(x, z, 1.5);
+    const water = type === 1 || (underBridge && this._isWaterRaw(x, z));
     const cut = this.terrainCutHeight(x, z);
     let ground = water ? WATER_Y : cut ?? 0;
     const grade = cut ?? this.surfaceGradeAt(x, z);
@@ -667,18 +678,16 @@ export class World {
     if (!water && cut === null && this.lawnPlacement) {
       ground = this.lawnPlacement.groundHeightAt(x, z, ground, ceiling);
     }
-    const bridge = this.bridge;
-    if (bridge) {
-      const dx = x - bridge.ax, dz = z - bridge.az;
-      const along = dx * bridge.ux + dz * bridge.uz, across = Math.abs(dx * bridge.px + dz * bridge.pz);
-      if (along >= -BRIDGE_DECK.endExtension && along <= bridge.L + BRIDGE_DECK.endExtension &&
-        across <= BRIDGE_DECK.width / 2 && BRIDGE_DECK.top <= ceiling) {
-        ground = Math.max(ground, BRIDGE_DECK.top);
-        if (along >= 0 && along <= bridge.L) {
-          for (const { distance, width, top } of [BRIDGE_WALK, BRIDGE_CURB]) {
-            if (Math.abs(across - distance) <= width / 2 && top <= ceiling) ground = Math.max(ground, top);
-          }
-        }
+    if (onBridge) {
+      const along = bridge.stationAt(x, z), across = Math.abs(bridge.offsetAt(x, z));
+      const rise = bridge.riseAt(along), deck = BRIDGE_DECK.top + rise;
+      if (deck <= ceiling) ground = Math.max(ground, deck);
+      // The panels extend from the granite curb to the outside edge.
+      if (across >= BRIDGE_WALK.distance - BRIDGE_WALK.width / 2 && across <= 10.72 && rise + BRIDGE_WALK.top <= ceiling) {
+        ground = Math.max(ground, rise + BRIDGE_WALK.top);
+      }
+      if (Math.abs(across - BRIDGE_CURB.distance) <= BRIDGE_CURB.width / 2 && rise + BRIDGE_CURB.top <= ceiling) {
+        ground = Math.max(ground, rise + BRIDGE_CURB.top);
       }
     }
     return ground;
@@ -1069,7 +1078,7 @@ export class World {
       motorway_link: C('#eeeeee'), trunk_link: C('#eeeeee'), primary_link: C('#f2f2f2'), track: C('#f0dcb0'),
     };
     const yellow = C('#d9b13b'), white = C('#e9e8e2');
-    for (const r of joinGroundPaths(d.R)) {
+    for (const r of joinGroundPaths(outsideBridgePaths(d.R, this.bridge))) {
       if (r.vassarCycleTrack) continue;
       const onBridge = r.b && r.n === 'Massachusetts Avenue';
       if (['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k)) {
@@ -1211,53 +1220,9 @@ export class World {
 
   // ---------------- Harvard Bridge deck, railings, piers, smoot marks
   buildBridge() {
-    const br = this.data.bridge; if (!br) return;
-    const acc = new Acc();
-    const ax = br.a[0], az = br.a[1], bx = br.b[0], bz = br.b[1];
-    const L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
-    let px = -uz, pz = ux; if (px < 0) { px = -px; pz = -pz; }
-    this.bridge = { ax, az, bx, bz, L, ux, uz, px, pz };
-    const ang = Math.atan2(ux, uz);
-    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-    const side = C('#8a857a'), rail = C('#3f464c'), walk = C('#c9c4b9'), stone = C('#a49d8f');
-    addBox(acc, mx, BRIDGE_DECK.top - 0.85, mz, BRIDGE_DECK.width, 1.7, L + BRIDGE_DECK.endExtension * 2, ang, side);
-    addBox(acc, mx, -1.75, mz, 20.5, 0.4, L + 4, ang, C('#6f6a61'));
-    for (const s of [-1, 1]) {
-      addBox(acc, mx + px * s * BRIDGE_WALK.distance, BRIDGE_WALK.top - 0.05, mz + pz * s * BRIDGE_WALK.distance, BRIDGE_WALK.width, 0.1, L, ang, walk);
-      addBox(acc, mx + px * s * BRIDGE_CURB.distance, BRIDGE_CURB.top - 0.1, mz + pz * s * BRIDGE_CURB.distance, BRIDGE_CURB.width, 0.2, L, ang, stone);
-      addBox(acc, mx + px * s * 10.55, 1.12, mz + pz * s * 10.55, 0.14, 0.1, L, ang, rail);
-      addBox(acc, mx + px * s * 10.55, 0.3, mz + pz * s * 10.55, 0.18, 0.14, L, ang, rail);
-      for (let t = 1; t < L; t += 1.2) {
-        const x = ax + ux * t + px * s * 10.55, z = az + uz * t + pz * s * 10.55;
-        addBox(acc, x, 0.7, z, 0.06, 0.8, 0.06, ang, rail);
-      }
-    }
-    this.bridgeLamps = [];
-    for (let t = 24; t < L - 20; t += 41) {
-      const x = ax + ux * t, z = az + uz * t;
-      if (this._isWaterRaw(x, z)) {
-        addBox(acc, x, WATER_Y - 0.2, z, 23.5, 3.6, 4.2, ang, C('#8b857a'));
-        addBox(acc, x, -0.9, z, 22.5, 1.0, 3.2, ang, C('#a29b8e'));
-      }
-      for (const s of [-1, 1]) this.bridgeLamps.push([x + px * s * 10.2, z + pz * s * 10.2]);
-    }
-    const m = new THREE.Mesh(acc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-    m.castShadow = m.receiveShadow = true; this.group.add(m);
-    const marks = new THREE.Group();
-    const add = (s, text, color = '#f4efe0', size = [3.2, 0.8]) => {
-      const t = textTexture(text, { color, jitter: (hash1(s) - 0.5) * 0.06 });
-      const mat = new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size[0], size[1]), mat);
-      const d = s * SMOOT;
-      mesh.position.set(ax + ux * d + px * 8.6, 0.17, az + uz * d + pz * 8.6);
-      mesh.rotation.order = 'YXZ'; mesh.rotation.y = Math.atan2(-ux, -uz); mesh.rotation.x = -Math.PI / 2;
-      mesh.receiveShadow = true;
-      marks.add(mesh);
-    };
-    for (let s = 0; s <= 360; s += 10) add(s, s === 0 ? '0 SMOOTS' : `${s} SMOOTS`, s % 50 === 0 ? '#ffd35a' : '#f4efe0');
-    add(182.2, 'HALFWAY ↑ TO HELL', '#ff8f6b', [4.4, 0.9]);
-    add(364.4, '364.4 SMOOTS + 1 EAR', '#ffd35a', [5, 1]);
-    this.group.add(marks);
+    if (!this.bridge) return;
+    buildHarvardBridge(this);
+    this.group.add(buildSmootMarkings(this.bridge, BRIDGE_WALK));
   }
   _isWaterRaw(x, z) { for (const w of this.data.W) if (pip(x, z, w)) return true; return false; }
 
@@ -1290,7 +1255,7 @@ export class World {
     let clear = 0;
     for (let i = 0; i < pts.length; i += 2) {
       const x = pts[i], z = pts[i + 1];
-      if (haydenEntranceBlocksFixture(x, z)) continue;
+      if (haydenEntranceBlocksFixture(x, z) || this.bridge?.onDeck(x, z)) continue;
       const grade = this.gradeAt(x, z);
       // Check the space between the base and globe for thin canopy roofs.
       if (this.cands(x, z).some((part) => part.base > grade + 1 && part.base < grade + 4.86 &&
@@ -1300,6 +1265,7 @@ export class World {
     pts.length = clear;
     pts.length = Math.min(pts.length, (maxLamps - bridgePoints.length) * 2);
     const roadLamps = pts.length / 2;
+    this.roadLampCount = roadLamps;
     for (const [x, z] of bridgePoints) pts.push(x, z);
     const n = pts.length / 2;
     const poleG = new THREE.CylinderGeometry(0.06, 0.1, 4.2, 6); poleG.translate(0, 2.1, 0);
@@ -1308,8 +1274,8 @@ export class World {
     const bulbG = new THREE.SphereGeometry(0.26, 8, 6); bulbG.scale(1, 1.25, 1); bulbG.translate(0, 4.42, 0);
     const metal = new THREE.MeshStandardMaterial({ color: 0x1d2420, roughness: 0.5, metalness: 0.6 });
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0xf3efe6, emissive: 0xffd29a, emissiveIntensity: 0.0, roughness: 0.3 });
-    const poles = new THREE.InstancedMesh(poleG, metal, n), caps = new THREE.InstancedMesh(capG, metal, n), bases = new THREE.InstancedMesh(baseG, metal, n);
-    const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, n);
+    const poles = new THREE.InstancedMesh(poleG, metal, roadLamps), caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
+    const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
     const poolG = new THREE.PlaneGeometry(16, 16); poolG.rotateX(-Math.PI / 2);
     this.poolMat = new THREE.MeshBasicMaterial({ map: makeRadial('rgba(255,200,135,0.42)', 'rgba(255,200,135,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
     const pools = new THREE.InstancedMesh(poolG, this.poolMat, n);
@@ -1318,15 +1284,17 @@ export class World {
     const bridgePoolScale = new THREE.Vector3(0.21, 1, 0.9);
     for (let i = 0; i < n; i++) {
       const x = pts[i * 2], z = pts[i * 2 + 1];
-      const grade = i < roadLamps ? this.gradeAt(x, z) : 0;
-      m.makeTranslation(x, grade, z);
-      poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
-      if (i < roadLamps) m.makeTranslation(x, grade + 0.077, z);
-      else {
+      if (i < roadLamps) {
+        const grade = this.gradeAt(x, z);
+        m.makeTranslation(x, grade, z);
+        poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+        m.makeTranslation(x, grade + 0.077, z);
+      } else {
         // Keep the distant glow on the narrow walkway beside the railing.
-        const side = Math.sign((x - bridge.ax) * bridge.px + (z - bridge.az) * bridge.pz);
-        m.makeRotationY(Math.atan2(bridge.ux, bridge.uz)).scale(bridgePoolScale)
-          .setPosition(x - 1.65 * side * bridge.px, 0.175, z - 1.65 * side * bridge.pz);
+        const side = Math.sign(bridge.offsetAt(x, z));
+        const t = bridge.stationAt(x, z), pitch = Math.atan2(bridge.riseAt(t - 1) - bridge.riseAt(t + 1), 2);
+        m.makeRotationFromEuler(new THREE.Euler(pitch, Math.atan2(bridge.ux, bridge.uz), 0, 'YXZ')).scale(bridgePoolScale)
+          .setPosition(x + (BRIDGE_WALK.distance - Math.abs(bridge.offsetAt(x, z))) * side * bridge.px, bridge.riseAt(t) + BRIDGE_WALK.top + 0.014, z + (BRIDGE_WALK.distance - Math.abs(bridge.offsetAt(x, z))) * side * bridge.pz);
       }
       pools.setMatrixAt(i, m);
     }
@@ -1538,6 +1506,7 @@ export class World {
     for (const m of Object.values(this.facadeMats)) m.emissiveIntensity = k * 2.6;
     nightUniform.value = k * 2.4;
     this.lampMat.emissiveIntensity = k * 8;
+    if (this.bridgeLampMat) this.bridgeLampMat.emissiveIntensity = k * 8;
     this.poolMat.opacity = k * 0.4; this.pools.visible = k > 0.02;
   }
 }

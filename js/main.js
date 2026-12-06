@@ -531,7 +531,7 @@ function freeGroundSpot(x, z, feet, radius, heading) {
   const b = world.bounds;
   if (x <= b.x0 + 3 || x >= b.x1 - 3 || z <= b.z0 + 3 || z >= b.z1 - 3) return null;
   const y = world.groundAt(x, z, feet);
-  if (Math.abs(y - feet) > STEP || (world.typeAt(x, z) === 1 && y <= WATER_Y + 0.05)) return null;
+  if (Math.abs(y - feet) > STEP || world.waterAtHeight(x, z, y)) return null;
   if (traffic.carAt(x, z, radius, y, 1.75, heading) || world.collide({ x, z }, y, radius)) return null;
   return { x, y, z };
 }
@@ -701,7 +701,7 @@ function updatePlayer(dt) {
   const gy = env().groundAt(player.x, player.z, player.y);
   const landingSpeed = -player.vy;
   if (player.y <= gy) {
-    if (!player.onGround && player.vy < -7 && (inside || gy > WATER_Y + 0.05 || world.typeAt(player.x, player.z) !== 1)) sfx.land(-player.vy / 6);
+    if (!player.onGround && player.vy < -7 && (inside || !world.waterAtHeight(player.x, player.z, gy))) sfx.land(-player.vy / 6);
     player.y = gy; if (player.vy < 0) player.vy = 0; player.onGround = true; player.jumps = 0; player.airT = 0;
   } else { player.onGround = player.y - gy < 0.06 && player.vy <= 0; if (player.onGround) player.y = gy; player.airT += dt; }
   if (pull) harpoon.checkMotion(dt, world, player, Math.hypot(player.x - startX, player.y - startY, player.z - startZ), pullObstructed);
@@ -715,7 +715,7 @@ function updatePlayer(dt) {
       if (player.riding && vehicle) { player.bikeBlocked = true; player.speed *= 0.6; }
     }
   }
-  player.swimming = !inside && world.typeAt(player.x, player.z) === 1 && player.y <= WATER_Y + 0.05;
+  player.swimming = !inside && world.waterAtHeight(player.x, player.z, player.y);
   if (player.swimming && !wasSwimming) {
     stowHarpoon();
     if (player.riding) { dismount(); bike.root.visible = false; toast('Splash', 'Your bike sank to the bottom of the Charles. Press B for another one.'); }
@@ -838,13 +838,19 @@ function setInside(v) {
   R3.setScene(v ? corridor.scene : scene);
   for (const t2 of tagPool) t2.el.hidden = true;
 }
-function enterCorridor(where) {
+const corridorStarts = {
+  lobby7: [-8, 0, Math.PI / 2],
+  east: [CORRIDOR_LEN + 1, 0, -Math.PI / 2],
+  sprint: [0.6, 0, Math.PI / 2],
+  mithenge: [150, 1.15, -Math.PI / 2],
+};
+function enterCorridor(where = 'lobby7') {
+  const start = corridorStarts[where];
+  if (!start) return;
   if (player.riding) dismount();
   if (!corridor) { corridor = new Corridor(renderer); rats.attachInterior(corridor.scene); }
   setInside(true);
-  if (where === 'lobby10') { player.x = 111; player.z = 10.5; player.heading = Math.PI; }
-  else if (where === 'east') { player.x = CORRIDOR_LEN + 1; player.z = 0; player.heading = -Math.PI / 2; }
-  else { player.x = -8; player.z = 0; player.heading = Math.PI / 2; }
+  [player.x, player.z, player.heading] = start;
   player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
   resetPlayerStride();
   cam.yaw = player.heading + Math.PI; cam.pitch = 0.12;
@@ -866,13 +872,12 @@ function watchMIThenge() {
     if (a > bestA) { bestA = a; best = m; }
   }
   settings.time = 'live'; gameMinutes = best - 2.5;
-  enterCorridor('lobby10'); player.x = 150; player.z = 1.15; player.heading = -Math.PI / 2; cam.yaw = player.heading + Math.PI; cam.pitch = 0.05;
+  enterCorridor('mithenge'); cam.pitch = 0.05;
   toast('MIThenge', 'November 12, just before sunset. Face west down the corridor and wait for it.', 7);
 }
 function findInteraction() {
   if (inside) {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
-    if (player.x > 98 && player.x < 124 && player.z > 11) return { key: 'E', text: 'Go out to Killian Court', act: () => leaveCorridor('lobby10') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
     if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = LINES[Math.floor(Math.random() * LINES.length)]; } };
@@ -883,10 +888,10 @@ function findInteraction() {
   const n = crowd.nearest(player.x, player.z, 2.6);
   if (n && Math.abs(player.y) < 1) return { key: 'E', text: `Talk to ${n.npc.name}`, act: () => talkTo(n.npc) };
   if (bike.root.visible && Math.hypot(bike.x - player.x, bike.z - player.z) < 2.4 && !player.swimming) return { key: 'E', text: 'Ride the bike', act: mount };
-  for (const [k, label] of [['lobby7', 'Enter Lobby 7 and the Infinite Corridor'], ['lobby10', 'Enter Lobby 10 and the Infinite Corridor']]) {
-    const e = landmarks[k]; if (e && Math.hypot(e.x - player.x, e.z - player.z) < 4.5 && player.y < 3) return { key: 'E', text: label, act: () => enterCorridor(k) };
-  }
-  if (!run) for (const a of Object.values(ACTS)) if (a.start && Math.hypot(a.start.x - player.x, a.start.z - player.z) < 4.5 && Math.abs(player.y) < 2) return { key: 'E', text: `Start ${a.name}`, act: () => startRun(a.id) };
+  const entrance = landmarks.lobby7;
+  if (entrance && Math.hypot(entrance.x - player.x, entrance.z - player.z) < 4.5 && player.y < 3)
+    return { key: 'E', text: 'Enter Lobby 7 and the Infinite Corridor', act: () => enterCorridor('lobby7') };
+  if (!run && !player.swimming) for (const a of Object.values(ACTS)) if (a.start && Math.hypot(a.start.x - player.x, a.start.z - player.z) < 4.5 && Math.abs(player.y - a.marker.position.y) < 2) return { key: 'E', text: `Start ${a.name}`, act: () => startRun(a.id) };
   if (player.wall && time - player.wallT < 0.2 && !player.climbing && player.onGround && !player.swimming) return { key: 'Space', text: 'Hold while pushing into the wall to climb', act: null };
   return null;
 }
@@ -1027,12 +1032,12 @@ const ACH = {
 function setupActivities() {
   const br = world.bridge;
   const gd = world.greatDome;
-  if (br) ACTS.smoot = { id: 'smoot', name: 'Smoot the Bridge', start: { x: br.bx + br.ux * 5, z: br.bz + br.uz * 5 } };
+  if (br) ACTS.smoot = { id: 'smoot', name: 'Smoot the Bridge', start: br.walkPointAt(br.L, -1), finish: br.walkPointAt(0, -1) };
   if (gd) ACTS.dome = { id: 'dome', name: 'Hack the Dome', start: { x: killian.x, z: killian.z } };
   ACTS.food = { id: 'food', name: 'Free Food Run' };
   ACTS.sprint = { id: 'sprint', name: 'Infinite Sprint' };
   ACTS.mithenge = { id: 'mithenge', name: 'Watch MIThenge' };
-  for (const a of Object.values(ACTS)) if (a.start) { a.marker = makeMarker(0xe25569); a.marker.userData.act = true; a.marker.position.set(a.start.x, world.groundAt(a.start.x, a.start.z, 5), a.start.z); }
+  for (const a of Object.values(ACTS)) if (a.start) { a.marker = makeMarker(0xe25569); a.marker.userData.act = true; a.marker.position.set(a.start.x, a.start.y ?? world.groundAt(a.start.x, a.start.z, 5), a.start.z); }
   for (let i = TOUR.length - 1; i >= 0; i--) if (TOUR[i].ref && !world.byRef.has(TOUR[i].ref)) TOUR.splice(i, 1);
   ACTS.foodRefs = FOOD_REFS.filter((r) => world.byRef.has(r));
 }
@@ -1043,16 +1048,14 @@ function markerList() {
   if (waypoint) out.push({ ...waypoint, y: 3, label: 'Waypoint' });
   return out;
 }
-function smootsAt(x, z) { const b = world.bridge; return ((x - b.ax) * b.ux + (z - b.az) * b.uz) / SMOOT; }
-function lateral(x, z) { const b = world.bridge; return (x - b.ax) * b.px + (z - b.az) * b.pz; }
-function onBridge(x, z) { if (!world.bridge) return false; const s = smootsAt(x, z); return s > -2 && s < 366.5 && Math.abs(lateral(x, z)) < 11.5; }
+function smootsAt(x, z) { return world.bridge.stationAt(x, z) / SMOOT; }
 
 function startRun(id) {
   if (id === 'mithenge') { watchMIThenge(); return; }
   if (run) endRun(false);
   closeOverlays();
   if (id === 'sprint') {
-    enterCorridor('lobby7'); player.x = 0.6; player.z = 0; player.heading = Math.PI / 2; cam.yaw = player.heading + Math.PI;
+    enterCorridor('sprint');
     run = { kind: 'sprint', name: 'Infinite Sprint', t: 0, countdown: 3 };
     $('tracker').hidden = false; $('tName').textContent = run.name; toast(run.name, 'Get ready…');
     return;
@@ -1060,7 +1063,7 @@ function startRun(id) {
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = false;
   if (id === 'smoot') {
     const a = ACTS.smoot; teleport(a.start.x, a.start.z, Math.atan2(-world.bridge.ux, -world.bridge.uz)); cam.yaw = player.heading + Math.PI;
-    run = { kind: 'smoot', name: 'Smoot the Bridge', t: 0, countdown: 3, target: { x: world.bridge.ax, z: world.bridge.az, y: 4, label: 'Boston end' } };
+    run = { kind: 'smoot', name: 'Smoot the Bridge', t: 0, countdown: 3, target: { ...a.finish, y: a.finish.y + 3, label: 'Boston end' } };
   } else if (id === 'dome') {
     const gd = world.greatDome;
     teleport(killian.x, killian.z, Math.atan2(gd.cx - killian.x, gd.cz - killian.z)); cam.yaw = player.heading + Math.PI; cam.pitch = 0.18;
@@ -1115,7 +1118,7 @@ function updateRun(dt) {
     player.vx = player.vz = 0;
     if (run.kind === 'smoot') { const a = ACTS.smoot; player.x = a.start.x; player.z = a.start.z; }
     if (run.kind === 'sprint') { player.x = 0.6; player.z = 0; }
-    $('tObj').textContent = run.kind === 'smoot' ? 'Cross from Cambridge to Boston. Stay on the bridge.' : run.kind === 'sprint' ? 'Run the whole Infinite Corridor to the Building 8 doors.' : `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top.`;
+    $('tObj').textContent = run.kind === 'smoot' ? 'Follow the sidewalk markings down to zero in Boston.' : run.kind === 'sprint' ? 'Run the whole Infinite Corridor to the Building 8 doors.' : `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top.`;
     return;
   }
   run.t += dt;
@@ -1123,10 +1126,10 @@ function updateRun(dt) {
   if (run.kind === 'smoot') {
     const s = smootsAt(player.x, player.z); const done = clamp(364.4 - s, 0, 364.4);
     $('tTime').textContent = fmt(run.t);
-    $('tObj').textContent = 'Cross from Cambridge to Boston. Stay on the bridge.';
+    $('tObj').textContent = 'Follow the sidewalk markings down to zero in Boston.';
     $('tProg').textContent = `${done.toFixed(1)} / 364.4 smoots · ${(done * SMOOT).toFixed(0)} m`;
     $('tBar').style.width = (done / 364.4 * 100).toFixed(1) + '%';
-    if (!player.swimming && (Math.abs(lateral(player.x, player.z)) > 14 || s > 372)) endRun(false, 'You left the bridge. That run is over.');
+    if (!player.swimming && (Math.abs(world.bridge.offsetAt(player.x, player.z)) > 14 || s > 372)) endRun(false, 'You left the bridge. That run is over.');
     else if (s <= 0) {
       const best = progress.best.smoot; const nb = !best || run.t < best;
       if (nb) progress.best.smoot = run.t; saveProgress(); unlock('smoot');
@@ -1195,7 +1198,7 @@ function checkTour() {
     let hit = false;
     if (s.id === 'corridor') hit = true;
     if (s.id === 'killian') hit = Math.hypot(player.x - killian.x, player.z - killian.z) < 45 && player.y < 2;
-    else if (s.id === 'bridge') hit = onBridge(player.x, player.z) && Math.abs(smootsAt(player.x, player.z) - 182) < 40;
+    else if (s.id === 'bridge') hit = world.bridge?.onDeck(player.x, player.z) && player.y >= world.bridge.roadHeightAt(player.x, player.z) - STEP && Math.abs(smootsAt(player.x, player.z) - 182.2) < 40;
     else if (s.id === 'dome') { const gd = world.greatDome; hit = gd && Math.hypot(player.x - gd.cx, player.z - gd.cz) < gd.R + 1 && player.y > gd.wallTop - 0.5; }
     else if (s.area) hit = world.areaAt(player.x, player.z) === s.area;
     else if (s.ref) hit = world.distToRef(s.ref, player.x, player.z) < 12;
@@ -1257,7 +1260,7 @@ function updateLocation() {
   let badge = '', cls = 'place', name = '', sub = district(x, z);
   const roofB = player.onGround && player.y > 2.5 ? world.solidAt(x, player.y - 0.3, z) : null;
   if (player.swimming) { badge = '≈'; cls = 'water'; name = 'Charles River'; sub = 'Swimming. Not recommended.'; }
-  else if (onBridge(x, z)) { badge = 'HB'; cls = 'water'; name = 'Harvard Bridge'; sub = `${clamp(smootsAt(x, z), 0, 364.4).toFixed(1)} smoots from Boston`; }
+  else if (world.bridge?.onDeck(x, z)) { badge = 'HB'; cls = 'water'; name = 'Harvard Bridge'; sub = `${clamp(smootsAt(x, z), 0, 364.4).toFixed(1)} smoots from Boston`; }
   else if (roofB && (roofB.ref || roofB.name)) {
     const g = world.byRef.get(roofB.ref);
     badge = roofB.ref || initials(roofB.name); cls = roofB.ref ? '' : 'place';
@@ -1572,7 +1575,14 @@ function renderPanel() {
       ];
       body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div></div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
       body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = rats.hint(); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
-      body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => { const id = el.dataset.start; if (['food', 'sprint', 'mithenge'].includes(id)) startRun(id); else { const a = ACTS[id]; const s = findOpenSpot(a.start.x - (id === 'smoot' ? world.bridge.ux * 3 : 0), a.start.z - (id === 'smoot' ? world.bridge.uz * 3 : 0)); teleport(s.x, s.z, id === 'dome' ? spawn.heading : Math.atan2(-world.bridge.ux, -world.bridge.uz)); cam.yaw = player.heading + Math.PI; closeOverlays(); toast(a.name, 'Step into the red ring and press E to start.'); } }; });
+      body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
+        const id = el.dataset.start;
+        if (['food', 'sprint', 'mithenge'].includes(id)) return startRun(id);
+        const a = ACTS[id], bridge = world.bridge;
+        const s = id === 'smoot' ? bridge.walkPointAt(bridge.L - 2.4, -1) : findOpenSpot(a.start.x, a.start.z);
+        teleport(s.x, s.z, id === 'dome' ? spawn.heading : Math.atan2(-bridge.ux, -bridge.uz));
+        cam.yaw = player.heading + Math.PI; closeOverlays(); toast(a.name, 'Step into the red ring and press E to start.');
+      }; });
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
     } else if (panelTab === 'Campus tour') {
