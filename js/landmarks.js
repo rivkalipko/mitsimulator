@@ -126,6 +126,65 @@ function doorLeaves(acc, F, t, y0, w, h, col) {
   for (const s of [-1, 1]) for (const k of [0.3, 0.7]) fbox(acc, F, t + s * w / 4, 0.16, y0 + h * k, w / 2 - 0.35, h * 0.32, 0.03, col.clone().multiplyScalar(0.8));
 }
 
+function openLobby7Doors(acc, glazing, group, door, view, bay) {
+  const { x, z, ux, uz, width, height, floor } = door;
+  const face = frameAt(x, z, ux, uz);
+  const bronze = C('#504337'), trim = C('#857359'), kick = C('#675741');
+  const stile = 0.08, leafWidth = width / 2 - 0.025;
+  for (const side of [-1, 1]) {
+    fbox(acc, face, side * (width + stile) / 2, 0, floor + height / 2, stile, height, 0.18, bronze);
+    const [hx, hz] = face.at(side * width / 2, 0.07);
+    const swing = THREE.MathUtils.degToRad(85);
+    const tx = Math.sin(swing) * ux - side * Math.cos(swing) * face.fx;
+    const tz = Math.sin(swing) * uz - side * Math.cos(swing) * face.fz;
+    const leaf = frameAt(hx, hz, tz, -tx);
+    for (const t of [stile / 2, leafWidth - stile / 2]) {
+      fbox(acc, leaf, t, 0, floor + height / 2, stile, height, 0.065, bronze);
+    }
+    for (const [y, h, color] of [[height - 0.06, 0.12, bronze], [2.45, 0.055, trim], [1.02, 0.095, bronze], [0.21, 0.4, kick]]) {
+      fbox(acc, leaf, leafWidth / 2, 0, floor + y, leafWidth - stile, h, 0.055, color);
+    }
+    wallPanel(glazing, leaf, stile, leafWidth - stile, 0, floor + 0.40, floor + height - 0.12, C('#a8bcc0'));
+    // Pull on the street side and panic bar on the lobby side of the open leaf.
+    fbox(acc, leaf, leafWidth - 0.17, side * 0.09, floor + 1.17, 0.035, 0.36, 0.045, trim);
+    for (const y of [1.02, 1.32]) fbox(acc, leaf, leafWidth - 0.17, side * 0.048, floor + y, 0.035, 0.035, 0.09, trim);
+    fbox(acc, leaf, leafWidth / 2, -side * 0.09, floor + 1.04, leafWidth - 0.18, 0.045, 0.08, trim);
+    for (const t of [0.12, leafWidth - 0.12]) fbox(acc, leaf, t, -side * 0.055, floor + 1.04, 0.05, 0.065, 0.11, trim);
+  }
+  fbox(acc, face, 0, 0, floor + height + 0.06, width + 2 * stile, 0.12, 0.18, bronze);
+  fbox(acc, face, 0, 0.095, floor + 0.012, width, 0.024, 0.22, trim);
+
+  // Each bay looks into the same simulated rotunda from its own sill.
+  // Project along the viewer's ray so the far wall stays put when walking past.
+  const mat = new THREE.MeshBasicMaterial({ map: view, color: '#c5bfb5' });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.bay = { value: bay };
+    shader.uniforms.entryNormal = { value: new THREE.Vector3(ux, 0, uz) };
+    shader.uniforms.entryEye = { value: new THREE.Vector3(x, floor + 1.67, z) };
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 entryPosition;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nentryPosition = (modelMatrix * vec4(position, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 entryPosition;
+      uniform vec3 entryNormal, entryEye;
+      uniform float bay;`).replace('#include <map_fragment>', `
+      vec3 ray = entryPosition - cameraPosition;
+      vec3 right = vec3(entryNormal.z, 0., -entryNormal.x);
+      vec2 slope = vec2(dot(ray, right), ray.y) / max(-dot(ray, entryNormal), 0.001);
+      vec2 aperture = vec2(dot(entryPosition - entryEye, right), entryPosition.y - entryEye.y);
+      float depth = 28.;
+      if (slope.y < -0.001) depth = clamp(-(aperture.y + 1.67) / slope.y, 0.03, depth);
+      // The three 4:3 photographs use a 102-degree vertical field of view.
+      vec2 uv = 0.5 + (slope + aperture / depth) * vec2(0.75, 1.0) / 2.4698;
+      uv = clamp(uv, vec2(0.002), vec2(0.998));
+      diffuseColor *= texture2D(map, vec2((bay + uv.x) / 3.0, uv.y));`);
+  };
+  const opening = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
+  opening.position.set(x, floor + height / 2, z);
+  opening.rotation.y = Math.atan2(ux, uz);
+  opening.name = 'Lobby 7 open doorway';
+  group.add(opening);
+}
+
 // centre line of a long thin footprint: grid it, take the longest shortest path (double BFS), simplify
 function stripCenterline(b, s = 0.6) {
   const W = Math.ceil((b.maxx - b.minx) / s) + 1, H = Math.ceil((b.maxz - b.minz) / s) + 1;
@@ -319,6 +378,8 @@ export function buildLandmarks(scene, world) {
     const ux = (fz0 - fz1) / span, uz = (fx1 - fx0) / span;
     const F = frameAt((ax + bx) / 2, (az + bz) / 2, ux, uz);
     world.removeBuildings((b) => b === lobbyAttic);
+    // The new landing is 2.2 m high and would hide these faces from openFaces' street probe.
+    const lobbyFaces = openFaces(world, ['7'], 4);
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 10, stD = 0.42, styl = 3.8;
@@ -355,7 +416,7 @@ export function buildLandmarks(scene, world) {
     const gm = new THREE.MeshStandardMaterial({
       map: grille, roughness: 0.3, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
-    const wallFaces = openFaces(world, ['7'], 4).filter((wall) =>
+    const wallFaces = lobbyFaces.filter((wall) =>
       wall.top >= y0 + 12.6 && wall.ux * F.ux + wall.uz * F.uz > 0.95 &&
       Math.abs((wall.mx - F.cx) * F.ux + (wall.mz - F.cz) * F.uz) < 3
     ).map((wall) => {
@@ -365,6 +426,9 @@ export function buildLandmarks(scene, world) {
       return { host, center, span, lo: center - wall.L * span / 2, hi: center + wall.L * span / 2 };
     });
     const grilleCenters = [-4.3, 0, 4.3], low = y0 + 4.0, high = ey - 0.07;
+    const entryView = new THREE.TextureLoader().load(new URL('../assets/lobby7-entry.jpg', import.meta.url).href);
+    entryView.colorSpace = THREE.SRGBColorSpace;
+    const doors = [], doorGlass = new Acc();
     for (const wall of wallFaces) {
       const jamb = (start, end, bottom, top) => {
         const lo = Math.max(wall.lo, start), hi = Math.min(wall.hi, end);
@@ -381,7 +445,7 @@ export function buildLandmarks(scene, world) {
       }
       jamb(left, hi, low, high);
     }
-    for (const t of grilleCenters) {
+    for (const [bay, t] of grilleCenters.entries()) {
       const outerLeft = t - 1.60, outerRight = t + 1.60;
       for (const wall of wallFaces) {
         const lo = Math.max(wall.lo, outerLeft), hi = Math.min(wall.hi, outerRight);
@@ -399,10 +463,19 @@ export function buildLandmarks(scene, world) {
         group.add(sash);
       }
       const wall = wallFaces.find((candidate) => t >= candidate.lo && t <= candidate.hi);
-      if (wall) doorLeaves(stone, wall.host, (t - wall.center) / wall.span, y0, 2.4, 3.6, C('#4a3b2a'));
+      const host = wall ? wall.host : F;
+      const offset = wall ? (t - wall.center) / wall.span : t;
+      const [x, z] = host.at(offset, 0.12);
+      const door = { x, z, ux: host.ux, uz: host.uz, width: 2.4, height: 3.6, floor: y0 };
+      openLobby7Doors(stone, doorGlass, group, door, entryView, bay);
+      doors.push(door);
     }
+    const glazing = new THREE.Mesh(doorGlass.geometry(), new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.18, metalness: 0.16, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    group.add(glazing);
     const [lx, lz] = F.at(0, styl + nSteps * stD + 1.5);
-    out.lobby7 = { x: lx, z: lz, ux, uz };
+    out.lobby7 = { x: lx, z: lz, ux, uz, doors };
   }
 
   // ---------------- Kresge Auditorium: one eighth of a sphere resting on three points

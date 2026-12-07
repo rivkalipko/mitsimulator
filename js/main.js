@@ -11,6 +11,7 @@ import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
 import { Traffic, Boats } from './traffic.js';
 import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
+import { lobby7Doorway } from './corridor-lobbies.js';
 import { Sound } from './audio.js';
 import { buildSkyline } from './skyline.js';
 import { buildPrudentialEntrance, preparePrudentialEntrance, PRUDENTIAL_ENTRANCE_REF } from './prudential-entrance.js';
@@ -80,6 +81,7 @@ let world, sky, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, 
 let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit;
 let state = 'loading';
 let inside = false, corridor = null, exits = {};
+let lobby7Passages = [];
 const env = () => (inside ? corridor : world);
 let time = 0;
 
@@ -194,6 +196,11 @@ async function boot(hot) {
   setLoad(0.93, 'Building campus landmarks…');
   await paintLoad();
   landmarks = buildLandmarks(scene, world);
+  lobby7Passages = (landmarks.lobby7?.doors || []).map((street, i) => ({
+    street,
+    lobby: { x: lobby7Doorway.x, z: lobby7Doorway.centers[lobby7Doorway.centers.length - 1 - i],
+      ux: 1, uz: 0, floor: 0, width: lobby7Doorway.width },
+  }));
   buildNorthCampusBuildings(world);
   computingBuilding = buildComputingBuilding(world);
   buildVassarBuildingSite(world);
@@ -659,6 +666,8 @@ function updatePlayer(dt) {
     for (let i = 0; i < steps; i++) {
       const pos = { x: player.x + player.vx * step, z: player.z + player.vz * step };
       if (player.climbing && player.wall) { pos.x -= player.wall.nx * 0.6 * step; pos.z -= player.wall.nz * 0.6 * step; }
+      if (m > 0.001 && player.onGround && !player.climbing && !player.swimming && !inp.jumpPressed && !pull
+        && walkThroughLobby7(pos)) return;
       const contact = collidePlayer(pos, 0.34);
       hit = contact.wall || hit;
       for (const wall of [contact.vehicle, pull && contact.wall]) {
@@ -873,12 +882,60 @@ const corridorStarts = {
   sprint: [0.6, 0, Math.PI / 2],
   mithenge: [150, 1.15, -Math.PI / 2],
 };
+function walkThroughLobby7(pos) {
+  // The capsule reaches a solid facade before its center reaches the sill.
+  const threshold = 0.5;
+  for (const { street, lobby } of lobby7Passages) {
+    const from = inside ? lobby : street, to = inside ? street : lobby;
+    if (Math.abs(player.y - from.floor) > 0.4) continue;
+    const x = player.x - from.x, z = player.z - from.z;
+    const depth = x * from.ux + z * from.uz;
+    const dx = pos.x - player.x, dz = pos.z - player.z;
+    const toward = -(dx * from.ux + dz * from.uz);
+    if (depth < 0 || toward <= 0.00001 || depth - toward > threshold) continue;
+    const side = -x * from.uz + z * from.ux, slide = -dx * from.uz + dz * from.ux;
+    const fraction = clamp((depth - threshold) / toward, 0, 1);
+    // Leave space on either side for the player radius and the propped leaf.
+    const clearance = Math.min(from.width, to.width) / 2 - 0.34 - 0.10;
+    if (Math.abs(side + slide * fraction) > clearance) continue;
+
+    // Rotate the whole frame, including the camera and velocity. The two local
+    // normals point away from each other, so their lateral axes also reverse.
+    const turn = Math.atan2(-to.ux, -to.uz) - Math.atan2(from.ux, from.uz);
+    const across = -clamp(side + slide, -clearance, clearance);
+    const forward = 0.62 + toward * (1 - fraction);
+    if (inside) exitInterior(); else openInterior();
+    player.x = to.x + to.ux * forward - to.uz * across;
+    player.z = to.z + to.uz * forward + to.ux * across;
+    player.y = to.floor;
+    const { vx, vz } = player;
+    player.vx = vx * Math.cos(turn) + vz * Math.sin(turn);
+    player.vz = vz * Math.cos(turn) - vx * Math.sin(turn);
+    player.heading += turn;
+    player.prevHeading = player.heading;
+    cam.yaw += turn;
+    player.wall = null; player.wallT = -1; player.vy = 0;
+    player.jumps = player.airT = 0;
+    person.walkFeet = null;
+    person.root.position.set(player.x, player.y, player.z);
+    person.root.rotation.y = player.heading;
+    return true;
+  }
+  return false;
+}
+function openInterior() {
+  if (!corridor) { corridor = new Corridor(renderer); rats.attachInterior(corridor.scene); }
+  setInside(true);
+}
+function exitInterior() {
+  if (run && run.kind === 'sprint') endRun(false, 'You left the corridor. That run is over.');
+  setInside(false);
+}
 function enterCorridor(where = 'lobby7') {
   const start = corridorStarts[where];
   if (!start) return;
   if (player.riding) dismount();
-  if (!corridor) { corridor = new Corridor(renderer); rats.attachInterior(corridor.scene); }
-  setInside(true);
+  openInterior();
   [player.x, player.z, player.heading] = start;
   player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
   resetPlayerStride();
@@ -886,8 +943,7 @@ function enterCorridor(where = 'lobby7') {
   toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
 }
 function leaveCorridor(where) {
-  if (run && run.kind === 'sprint') endRun(false, 'You left the corridor. That run is over.');
-  setInside(false);
+  exitInterior();
   const e = where === 'east' ? exits.east : landmarks[where];
   if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
 }
@@ -1640,7 +1696,7 @@ const TIPS = [
   ['look', 'Look around: click the view, then move the mouse', 'Look around by dragging the right side'],
   ['climb', 'Climb a building: hold Space while walking into a wall', 'Hold Jump while moving into a wall to climb'],
   ['bike', 'Ride a bike: press B, then E', 'Tap Bike, then Action to ride'],
-  ['corridor', 'Walk the Infinite Corridor: enter at Lobby 7 on Mass Ave'],
+  ['corridor', 'Walk through the open Lobby 7 doors on Mass Ave'],
   ['activity', 'Start an activity: press J', 'Open Activities with the flag button'],
   ['rat', 'Find a Brass Rat hidden on campus'],
 ];

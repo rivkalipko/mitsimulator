@@ -5,6 +5,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const stone = color => new THREE.MeshStandardMaterial({ color, roughness: .65 });
 const TAU = Math.PI * 2;
 
+export const lobby7Doorway = { x: -12, centers: [-4.75, 0, 4.75], width: 2.4, height: 3.6 };
+const westBayWidth = 4.51, westBayHeight = 14.35;
+
 const lobbyColumns=[[-6.75,-6.6],[-6.75,6.6],[16.75,-6.6],[16.75,6.6]];
 // Each clipped corner carries one of the four empty statue pedestals.
 const cornerCut=3.45, plinthWidth=1.76, plinthDepth=1.12, plinthHeight=1.37;
@@ -204,7 +207,8 @@ function inscription(line) {
 // Original pane artwork remains translucent to the changing daylight material behind it.
 function glasswork(memorial) {
   return art(256,768,(g,w,h) => {
-    const doorW = memorial ? 104 : 112, dx=(w-doorW)/2, dy=h*.70;
+    const doorW = memorial ? 104 : w*lobby7Doorway.width/westBayWidth;
+    const dx=(w-doorW)/2, dy=memorial ? h*.70 : h*(1-lobby7Doorway.height/westBayHeight);
     g.fillStyle = '#35403a';
     for(let i=0;i<=4;i++) g.fillRect(i*w/4-1.6,0,3.2,h);
     for(let j=0;j<=9;j++) g.fillRect(0,j*h/9-2,w,j%3===0?5:3);
@@ -215,17 +219,55 @@ function glasswork(memorial) {
         g.beginPath();g.moveTo(x,y);g.lineTo(x+64,y+85);g.moveTo(x+64,y);g.lineTo(x,y+85);g.stroke();
       }
     }
-    g.fillStyle='#293932';g.fillRect(dx,dy,doorW,h-dy);g.fillRect(dx-7,dy-13,doorW+14,15);
+    g.fillStyle='#293932';
+    if (memorial) g.fillRect(dx,dy,doorW,h-dy);
+    else g.clearRect(dx,dy,doorW,h-dy);
+    g.fillRect(dx-7,dy-13,doorW+14,15);
     for(let i=0;i<5;i++) {
       g.beginPath();g.moveTo(dx+i*doorW/4-4,dy-11);g.lineTo(dx+i*doorW/4,dy-27-(i%2)*6);g.lineTo(dx+i*doorW/4+4,dy-11);g.fill();
     }
-    for (const k of [0,1]) {
-      const x=dx+7+k*doorW/2;
-      g.clearRect(x,dy+12,doorW/2-14,h*.18);
-      g.fillStyle='#432f23';g.fillRect(x,dy+h*.205,doorW/2-14,h*.08);
+    if (memorial) {
+      for (const k of [0,1]) {
+        const x=dx+7+k*doorW/2;
+        g.clearRect(x,dy+12,doorW/2-14,h*.18);
+        g.fillStyle='#432f23';g.fillRect(x,dy+h*.205,doorW/2-14,h*.08);
+      }
     }
     g.fillStyle='#344137';g.fillRect(0,h-36,dx,36);g.fillRect(dx+doorW,h-36,dx,36);
   },true);
+}
+
+function openWestDoors(b, bronze, wood) {
+  const { x, centers, width, height } = lobby7Doorway;
+  // The outdoor panorama starts below the Mass Ave steps. Continue the sill
+  // over the 3.8 m landing to the ten stone treads visible from the doorway.
+  const landing=stone('#c9c1ae'), tread=stone('#ddd6c5');
+  b.box(landing,x-1.9,-.11,0,3.8,.22,25);
+  for (let i=0; i<10; i++) {
+    b.box(i%2?tread:landing,x-3.8-(i+.5)*.42,-(i+.5)*.22,0,.42,.22,25-i*.1);
+  }
+  const pane = new THREE.MeshStandardMaterial({color: '#aac2bf', transparent: true, opacity: .14, depthWrite: false, roughness: .24});
+  const pull = stone('#756852'), swing = THREE.MathUtils.degToRad(85);
+  const length = width/2 - .035;
+  for (const center of centers) {
+    b.box(bronze,x,height+.045,center,.16,.09,width+.18);
+    for (const side of [-1,1]) {
+      const hingeZ=center + side*width/2, dx=-Math.sin(swing), dz=-side*Math.cos(swing);
+      b.box(bronze,x,height/2,hingeZ+side*.045,.16,height,.09);
+      // The paired doors swing out under the Mass Ave portico. A leaf's local
+      // Z axis runs from its hinge to its latch; its X axis is the face normal.
+      const yaw=Math.atan2(dx,dz);
+      const piece = (mat, along, y, span, h, thickness, face=0) => {
+        b.part(mat,new THREE.BoxGeometry(thickness,h,span),x+dx*along+dz*face,y,hingeZ+dz*along-dx*face,yaw);
+      };
+      for (const along of [.045,length-.045]) piece(bronze,along,height/2,.09,height-.04,.074);
+      piece(wood,length/2,.41,length,.77,.052);
+      piece(bronze,length/2,.79,length,.085,.08);
+      piece(pane,length/2,(height+.72)/2,length-.16,height-.88,.014);
+      piece(bronze,length/2,height-.065,length,.09,.077);
+      for (const face of [-.068,.068]) piece(pull,length/2,1.02,length*.72,.043,.071,face);
+    }
+  }
 }
 
 // Eight sloping sectors bend upward toward a small glazed opening.
@@ -319,7 +361,13 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
   }
   function windowBay(b, mat, x, z, w, h, west) {
     const ry=west?Math.PI/2:Math.PI, dx=west?.032:0, dz=west?0:-.032;
-    panel(windows.views[west ? 0 : 1].material,w,h,x,h/2,z,ry);
+    const backdrop=panel(windows.views[west ? 0 : 1].material,w,h,x,h/2,z,ry);
+    if (west) {
+      // The projected street is behind the propped leaves, even though its
+      // projection surface is at the window for the parallax calculation.
+      backdrop.material.depthWrite=false;
+      backdrop.renderOrder=-1;
+    }
     panel(mat,w,h,x+dx,h/2,z+dz,ry);
     for(const s of [-1,1]) b.box(bronze,x+(west?dx:s*w/2),h/2,z+(west?s*w/2:dz),west?.14:.09,h,west?.09:.14);
   }
@@ -364,9 +412,11 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
       face(trim,plinthWidth,.09,plinthDepth,plinthHeight-.045,plinthDepth);
     }
     wallWithBays(22,false,-11,11,21,[[-W/2,W/2]],H,-1);
-    wallWithBays(-12,false,-11,11,21,[-4.75,0,4.75].map(z=>[z-2.255,z+2.255]),14.35,1);
+    const { x: westX, centers } = lobby7Doorway;
+    wallWithBays(westX,false,-11,11,21,centers.map(z=>[z-westBayWidth/2,z+westBayWidth/2]),westBayHeight,1);
     const doorGlass=glasswork(false);
-    for (const z of [-4.75,0,4.75]) windowBay(b,doorGlass,-11.984,z,4.51,14.35,true);
+    for (const z of centers) windowBay(b,doorGlass,westX+.016,z,westBayWidth,westBayHeight,true);
+    openWestDoors(b,bronze,dark);
     const profile=shaft.map(([y,r])=>new THREE.Vector2(r,y));
     for (const [x,z] of lobbyColumns) {
       b.part(stoneWall,new THREE.LatheGeometry(profile,48),x,0,z);
