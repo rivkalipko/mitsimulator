@@ -282,12 +282,16 @@ async function boot(hot) {
   do {
     width = canvas.width;
     height = canvas.height;
+    if (!h?.playing) {
+      // At dusk the aerial view and the street use different light counts.
+      // Exercise the title-to-ground shadow pass in the same order as Play.
+      renderScene(0, 'title');
+    }
     renderScene(0, 'play');
     await R3.waitForGpu();
     if (!h?.playing) {
       setLoad(0.99, 'Drawing the title view…');
       await paintLoad();
-      updateCamera(0, 'title');
       renderScene(0, 'title');
       await R3.waitForGpu();
     }
@@ -1779,6 +1783,8 @@ document.addEventListener('visibilitychange', () => {
   perf.t = 0; perf.frames = 0;
 });
 function renderScene(dt, view) {
+  if (harpoon.shot) cam.lastLook = time;
+  updateCamera(dt, view);
   if (!inside) {
     crowd.update(dt, player);
     traffic.update(dt, view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
@@ -1791,8 +1797,6 @@ function renderScene(dt, view) {
   } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
   animateMarkers(time, view);
-  if (harpoon.shot) cam.lastLook = time;
-  updateCamera(dt, view);
   const harpoonVisible = state === 'play' && harpoon.equipped;
   if (harpoonVisible) {
     if (harpoonQueued) {
