@@ -1,0 +1,477 @@
+// Architectural details of the two rooms along the Infinite, in corridor coordinates.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const stone = color => new THREE.MeshStandardMaterial({ color, roughness: .65 });
+const TAU = Math.PI * 2;
+
+const lobbyColumns=[[-6.75,-6.6],[-6.75,6.6],[16.75,-6.6],[16.75,6.6]];
+// Each clipped corner carries one of the four empty statue pedestals.
+const cornerCut=3.45, plinthWidth=1.76, plinthDepth=1.12, plinthHeight=1.37;
+const lobbyCorners=[];
+for(const sx of [-1,1]) for(const sz of [-1,1]) {
+  const nx=sx*Math.SQRT1_2,nz=sz*Math.SQRT1_2;
+  lobbyCorners.push({x:(sx>0?-12:22)+sx*cornerCut/2,z:sz*(-11+cornerCut/2),nx,nz,angle:Math.atan2(nx,nz)});
+}
+
+// Profile in height/radius pairs: base moldings, tapered shaft, neck and capital.
+const shaft=[[0,1.04],[.29,1.04],[.34,1.02],[.39,.96],[.43,.96],
+  [.46,.985],[.51,.985],[.54,.93],[.57,.92],[.61,.885],[.64,.85],
+  [.69,.85],[.72,.816],[14.13,.72],[14.18,.83],[14.25,.83],
+  [14.31,.90],[14.46,.92],[14.52,.88]];
+const capTop=14.89,capHalfX=.975,capHalfZ=.89;
+
+export function lobbyFixtureTop(x,y,z) {
+  if(y>=plinthHeight-.04) for(const corner of lobbyCorners) {
+    const dx=x-corner.x,dz=z-corner.z;
+    const face=dx*corner.nx+dz*corner.nz,side=dx*corner.nz-dz*corner.nx;
+    if(face>=0 && face<=plinthDepth && Math.abs(side)<=plinthWidth/2)return plinthHeight;
+  }
+  if(y<capTop-.04)return 0;
+  return lobbyColumns.some(([cx,cz])=>Math.abs(x-cx)<=capHalfX && Math.abs(z-cz)<=capHalfZ)?capTop:0;
+}
+
+// A character capsule occupies its entire height; a camera sample is a single point.
+export function lobbyFixtureAt(x,y,z,height=0,pad=0) {
+  if (y<15.2) for(const corner of lobbyCorners) {
+    const {nx,nz}=corner,dx=x-corner.x,dz=z-corner.z;
+    const face=dx*nx+dz*nz,side=dx*nz-dz*nx;
+    if(Math.abs(side)>cornerCut/Math.SQRT2+pad)continue;
+    if(face<pad) return {x:x+(pad-face)*nx,z:z+(pad-face)*nz,nx,nz,top:15.2};
+    if(y>=plinthHeight-.02 || y+height<0)continue;
+    const sideOverlap=plinthWidth/2+pad-Math.abs(side),faceOverlap=plinthDepth+pad-face;
+    if(sideOverlap<=0 || faceOverlap<=0)continue;
+    if(faceOverlap<=sideOverlap) return {x:x+faceOverlap*nx,z:z+faceOverlap*nz,nx,nz,top:plinthHeight};
+    const sign=Math.sign(side)||1;
+    return {x:x+sideOverlap*nz*sign,z:z-sideOverlap*nx*sign,nx:nz*sign,nz:-nx*sign,top:plinthHeight};
+  }
+  if(y>capTop || y+height<0)return null;
+  for(const [cx,cz] of lobbyColumns) {
+    const dx=x-cx,dz=z-cz;
+    if(Math.abs(dx)>1.04+pad || Math.abs(dz)>1.04+pad)continue;
+    const distance=Math.hypot(dx,dz),nx=distance?dx/distance:1,nz=distance?dz/distance:0;
+    let radius=0;
+    for(let i=1;i<shaft.length;i++) {
+      const [a,r0]=shaft[i-1],[b,r1]=shaft[i];
+      if(y>b || y+height<a)continue;
+      const lo=Math.max(y,a),hi=Math.min(y+height,b);
+      radius=Math.max(radius,r0+(r1-r0)*((r1>r0?hi:lo)-a)/(b-a));
+    }
+    if(radius && distance<radius+pad) return {x:cx+(radius+pad)*nx,z:cz+(radius+pad)*nz,nx,nz,top:capTop};
+    if(y+height<14.52)continue;
+    const gapX=capHalfX+pad-Math.abs(dx),gapZ=capHalfZ+pad-Math.abs(dz);
+    if(gapX<=0||gapZ<=0)continue;
+    if(gapX<gapZ) { const sign=Math.sign(dx)||1;return {x:x+sign*gapX,z,nx:sign,nz:0,top:capTop}; }
+    const sign=Math.sign(dz)||1;return {x,z:z+sign*gapZ,nx:0,nz:sign,top:capTop};
+  }
+  return null;
+}
+
+function art(w, h, paint, cutout = false) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  paint(c.getContext('2d'), w, h);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map, roughness: .65, alphaTest: cutout ? .36 : 0 });
+}
+
+// One static mesh per finish per room. Thin moldings and rails share draw calls.
+class Masonry {
+  constructor(scene) { this.scene = scene; this.parts = new Map(); }
+  part(m, geometry, x, y, z, ry = 0, rx = 0) {
+    geometry.rotateX(rx); geometry.rotateY(ry); geometry.translate(x, y, z);
+    if (!this.parts.has(m)) this.parts.set(m, []);
+    this.parts.get(m).push(geometry);
+  }
+  box(m, x, y, z, w, h, d) { this.part(m, new THREE.BoxGeometry(w,h,d), x,y,z); }
+  cylinder(m, x, y, z, rTop, rBase, h, sides = 24) {
+    this.part(m, new THREE.CylinderGeometry(rTop,rBase,h,sides), x,y,z);
+  }
+  finish() {
+    for (const [mat, parts] of this.parts) {
+      const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      parts.forEach(g => g.dispose());
+    }
+  }
+}
+
+function travertine() {
+  const mat=art(512,512,(g,w,h) => {
+    g.fillStyle='#d7c7ae';g.fillRect(0,0,w,h);
+    let n=27;
+    const rand=()=>(n=n*16807%2147483647)/2147483647;
+    for(let row=0;row<4;row++)for(let col=-1;col<2;col++) {
+      const x=col*256+(row%2)*128,y=row*128;
+      g.fillStyle=['#d3c2a8','#d7c8b0','#d6c6ad','#d5c4aa'][Math.floor(rand()*4)];
+      g.fillRect(x,y,256,128);g.fillStyle='#c4b398';g.fillRect(x,y,256,1.3);g.fillRect(x,y,1.1,128);
+    }
+    for(let i=0;i<4900;i++) {
+      g.fillStyle=rand()<.37?'rgba(112,87,62,.07)':'rgba(255,249,227,.11)';
+      g.fillRect(rand()*w,rand()*h,1+rand()**3*19,1);
+    }
+  });
+  mat.map.wrapS=mat.map.wrapT=THREE.RepeatWrapping;
+  return mat;
+}
+
+function lobbyFloor(memorial = false) {
+  const m = art(512,512,(g,w,h) => {
+    g.fillStyle = memorial ? '#afa89d' : '#cfbfaa'; g.fillRect(0,0,w,h);
+    let s = 31;
+    const rand = () => (s = s * 16807 % 2147483647) / 2147483647;
+    const slabs = memorial ? ['#c2bcb1','#c7c1b8','#bfb9b0','#c3bdb4'] : ['#d8cbb8','#ded0bb','#d3c4af','#d6cab8'];
+    for (let j=0;j<4;j++) for(let i=0;i<4;i++) {
+      g.fillStyle = slabs[Math.floor(rand()*slabs.length)];
+      g.fillRect(i*128+1,j*128+1,127,127);
+    }
+    for(let i=0;i<3300;i++) {
+      g.fillStyle = rand()<.55?'rgba(124,103,78,.045)':'rgba(255,252,233,.12)';
+      g.fillRect(rand()*w,rand()*h,1+rand()*8,1);
+    }
+    if (!memorial) {
+      g.fillStyle = '#ae8c79'; g.fillRect(0,0,12,h); g.fillRect(0,0,w,12);
+      g.fillStyle = '#c7a895'; g.fillRect(12,0,2,h); g.fillRect(0,12,w,2);
+    }
+  });
+  m.map.wrapS = m.map.wrapT = THREE.RepeatWrapping;
+  m.roughness = .22;
+  return m;
+}
+
+// Reflection of Memorial Lobby's three glazed bays on the polished gray stone.
+// The grille softens with distance and the highlight follows the outdoor light.
+function memorialFloor(daylight) {
+  const mat = lobbyFloor(true);
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.daylight = { value: daylight.color };
+    shader.vertexShader = 'varying vec3 floorPosition;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\nfloorPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = 'varying vec3 floorPosition; uniform vec3 daylight;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 ray = reflect(normalize(floorPosition - cameraPosition), vec3(0., 1., 0.));
+      if (ray.z > .02) {
+        float t = (14. - floorPosition.z) / ray.z;
+        vec2 hit = floorPosition.xy + t * ray.xy;
+        float center = 111. + 8.4 * clamp(floor((hit.x - 111.) / 8.4 + .5), -1., 1.);
+        vec2 p = vec2(hit.x - center, hit.y);
+        float blur = .09 + .014 * t;
+        float edge = max(abs(p.x) - 3.76, abs(p.y - 6.16) - 6.16);
+        float opening = 1. - smoothstep(-blur, blur, edge);
+        vec2 bar = abs(fract(vec2((p.x + 3.76)/1.88, p.y/1.37) + .5) - .5);
+        float grille = smoothstep(0., blur, min(bar.x * 1.88, bar.y * 1.37));
+        float grazing = pow(1. - abs(ray.y), 2.);
+        outgoingLight += daylight * (.04 + .35 * grazing) * opening * (.48 + .52 * grille);
+      }
+      #include <opaque_fragment>`);
+  };
+  return mat;
+}
+
+function galleryRail() {
+  return art(512,96,(g,w,h) => {
+    g.strokeStyle='#273e38'; g.lineWidth=4;
+    for(let row=0;row<5;row++) for(let x=-32+(row%2)*16;x<w+32;x+=32) {
+      g.beginPath(); g.arc(x,row*20+18,16,Math.PI,TAU); g.stroke();
+    }
+    g.fillStyle='#273b34'; for(let x=0;x<w;x+=64)g.fillRect(x,0,4,h);
+    g.fillRect(0,0,w,6); g.fillRect(0,h-7,w,7);
+  },true);
+}
+
+function clockPanel() {
+  return art(512,144,(g,w,h) => {
+    g.fillStyle='#282e29';g.fillRect(0,0,w,h);g.strokeStyle='#647166';g.lineWidth=5;
+    for(let x=-80;x<w+100;x+=39) {
+      g.beginPath();g.moveTo(x,0);g.lineTo(x+74,h);g.moveTo(x,h);g.lineTo(x+74,0);g.stroke();
+    }
+    g.fillStyle='#3e453c';g.fillRect(187,6,138,132);g.strokeStyle='#b3a47f';g.lineWidth=2;
+    for(let j=0;j<12;j++) {
+      const a=j*TAU/12;
+      g.beginPath();g.moveTo(256+51*Math.sin(a),72-51*Math.cos(a));g.lineTo(256+58*Math.sin(a),72-58*Math.cos(a));g.stroke();
+    }
+    g.lineWidth=5;g.beginPath();g.moveTo(217,97);g.lineTo(256,72);g.lineTo(275,58);g.stroke();
+  });
+}
+
+function inscription(line) {
+  return art(1024,72,(g,w,h) => {
+    g.fillStyle='#806b50'; g.textAlign='center'; g.textBaseline='middle';
+    g.font='40px Georgia, serif';g.fillText(line,w/2,h/2,w-15);
+  },true);
+}
+
+// Original pane artwork remains translucent to the changing daylight material behind it.
+function glasswork(memorial) {
+  return art(256,768,(g,w,h) => {
+    const doorW = memorial ? 104 : 112, dx=(w-doorW)/2, dy=h*.70;
+    g.fillStyle = '#35403a';
+    for(let i=0;i<=4;i++) g.fillRect(i*w/4-1.6,0,3.2,h);
+    for(let j=0;j<=9;j++) g.fillRect(0,j*h/9-2,w,j%3===0?5:3);
+    if(!memorial) {
+      g.strokeStyle='#48534a';g.lineWidth=2;
+      for(let i=0;i<4;i++)for(let j=0;j<6;j++) {
+        const x=i*64,y=j*85;g.beginPath();g.arc(x+32,y+42,13,0,TAU);g.stroke();
+        g.beginPath();g.moveTo(x,y);g.lineTo(x+64,y+85);g.moveTo(x+64,y);g.lineTo(x,y+85);g.stroke();
+      }
+    }
+    g.fillStyle='#293932';g.fillRect(dx,dy,doorW,h-dy);g.fillRect(dx-7,dy-13,doorW+14,15);
+    for(let i=0;i<5;i++) {
+      g.beginPath();g.moveTo(dx+i*doorW/4-4,dy-11);g.lineTo(dx+i*doorW/4,dy-27-(i%2)*6);g.lineTo(dx+i*doorW/4+4,dy-11);g.fill();
+    }
+    for (const k of [0,1]) {
+      const x=dx+7+k*doorW/2;
+      g.clearRect(x,dy+12,doorW/2-14,h*.18);
+      g.fillStyle='#432f23';g.fillRect(x,dy+h*.205,doorW/2-14,h*.08);
+    }
+    g.fillStyle='#344137';g.fillRect(0,h-36,dx,36);g.fillRect(dx+doorW,h-36,dx,36);
+  },true);
+}
+
+// Eight sloping sectors bend upward toward a small glazed opening.
+function domeTexture() {
+  return art(512,384,(g,w,h) => {
+    g.fillStyle='#ddc9a6';g.fillRect(0,0,w,h);
+    const octagon=(cx,cy,rx,ry,color) => {
+      g.fillStyle=color;g.beginPath();
+      for(let i=0;i<8;i++){const a=(i+.5)*TAU/8;const x=cx+rx*Math.cos(a),y=cy+ry*Math.sin(a);if(i===0)g.moveTo(x,y);else g.lineTo(x,y);}
+      g.closePath();g.fill();
+    };
+    for(let row=0;row<3;row++) {
+      const n=row+2;
+      for(let k=0;k<n;k++) {
+        const x=(k+.5)*w/n,y=(row+.5)*h/3,rx=w/n*.48,ry=h/6*.94;
+        octagon(x,y,rx,ry,'#eddbbb');octagon(x,y-2,rx*.91,ry*.88,'#bba789');
+        octagon(x,y+1,rx*.83,ry*.77,'#e4d2b2');octagon(x,y-2,rx*.64,ry*.58,'#c8b497');
+        octagon(x,y+1,rx*.58,ry*.50,'#d9c7a7');
+      }
+    }
+  });
+}
+function dome(b, rim, glazing, frieze) {
+  const material=domeTexture();
+  material.emissive.set(0xefdcb7); material.emissiveMap=material.map; material.emissiveIntensity=.41;
+  const ring=(rx,rz,y)=>Array.from({length:8},(_,k)=>{
+    const a=(k+.5)*TAU/8;return new THREE.Vector3(5+rx*Math.cos(a),y,rz*Math.sin(a));
+  });
+  const bottom=ring(16,10.65,15.76), middle=ring(10.6,7.05,18.8), top=ring(2.22,1.55,20.77);
+  function surface(vertices, uv, mat) {
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices.flatMap(p=>p.toArray()),3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();b.part(mat,geo,0,0,0);
+  }
+  const edges = bottom.map(v=>new THREE.Vector3(5+(v.x-5)*1.12,15.20,v.z*1.115));
+  material.side=THREE.DoubleSide;rim.side=THREE.DoubleSide;frieze.side=THREE.DoubleSide;
+  for(let k=0;k<8;k++) {
+    const j=(k+1)%8;
+    for(const [a,c,y1,y2] of [[bottom,middle,0,.38],[middle,top,.38,1]]) {
+      // Subdivide in both directions so neither half of a trapezoid shears the coffers.
+      const grid=new THREE.PlaneGeometry(1,1,8,8),uv=grid.attributes.uv,pos=grid.attributes.position;
+      const inner=new THREE.Vector3(),outer=new THREE.Vector3();
+      for(let i=0;i<uv.count;i++) {
+        const u=uv.getX(i),v=uv.getY(i);
+        outer.lerpVectors(a[k],a[j],u);inner.lerpVectors(c[k],c[j],u);outer.lerp(inner,v);
+        pos.setXYZ(i,outer.x,outer.y,outer.z);uv.setXY(i,u,y1+(y2-y1)*v);
+      }
+      grid.computeVertexNormals();b.part(material,grid,0,0,0);
+    }
+    surface([edges[k],edges[j],bottom[j],bottom[k]],[0,0,1,0,1,1,0,1],rim);
+  }
+  // A flat soffit fills the irregular corners outside the octagonal opening.
+  const shape=new THREE.Shape(); shape.moveTo(-12,-11);shape.lineTo(22,-11);shape.lineTo(22,11);shape.lineTo(-12,11);shape.closePath();
+  const hole=new THREE.Path(); edges.forEach((v,i)=>i?hole.lineTo(v.x,v.z):hole.moveTo(v.x,v.z));hole.closePath();shape.holes.push(hole);
+  const soffit=new THREE.ShapeGeometry(shape);soffit.rotateX(Math.PI/2);b.part(frieze,soffit,0,15.20,0);
+  const sky=new THREE.CircleGeometry(1,8,Math.PI/8);sky.scale(2.22,1.55,1);b.part(glazing,sky,5,20.77,0,0,Math.PI/2);
+  const tracery=art(256,256,(g,w,h)=>{
+    g.translate(w/2,h/2);g.lineWidth=4;g.strokeStyle='#7d998a';
+    for(let i=0;i<12;i++) {
+      const angle=TAU*i/12;
+      g.beginPath();g.moveTo(23*Math.sin(angle),23*Math.cos(angle));
+      g.lineTo(119*Math.sin(angle),119*Math.cos(angle));g.stroke();
+    }
+    for(const [r,color] of [[112,'#a2b6a2'],[91,'#7d9b96'],[65,'#a8b29e'],[23,'#a2956d']]) {
+      g.strokeStyle=color;g.lineWidth=5;g.beginPath();g.arc(0,0,r,0,TAU);g.stroke();
+    }
+  },true);
+  b.part(tracery,new THREE.PlaneGeometry(4.12,2.91),5,20.735,0,0,Math.PI/2);
+}
+
+export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,lightM,W,H}) {
+  const marble=lobbyFloor(), slabs=travertine(), stoneWall=stone('#d8c6ac'), trim=stone('#e6d5b9'), bronze=stone('#334138');
+  const recess=stone('#9e805c'), rail=galleryRail(), dark=stone('#453e31');
+  const panel=(mat,w,h,x,y,z,ry=0)=>add(new THREE.PlaneGeometry(w,h),mat,x,y,z,ry,0,false);
+  // Leave the center of both end walls open up to the existing corridor lintel.
+  // A window or portal has real stone jambs and an overhead lintel.
+  function wallWithBays(at, alongX, lower, upper, height, bays, openingHeight, dir) {
+    const wall=alongX?wallX:wallZ;
+    let left=lower;
+    for(const [lo,hi] of bays) {
+      wall(left,lo,at,dir,height,slabs);
+      const geo=new THREE.PlaneGeometry(hi-lo,height-openingHeight);
+      const uv=geo.attributes.uv;
+      for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*(hi-lo)/3.9,uv.getY(i)*(height-openingHeight)/3.9);
+      const mid=(lo+hi)/2,ry=alongX?(dir>0?0:Math.PI):dir*Math.PI/2;
+      add(geo,slabs,alongX?mid:at,(height+openingHeight)/2,alongX?at:mid,ry,0,false);
+      left=hi;
+    }
+    wall(left,upper,at,dir,height,slabs);
+  }
+  function windowBay(b, mat, x, z, w, h, west) {
+    const ry=west?Math.PI/2:Math.PI, dx=west?.032:0, dz=west?0:-.032;
+    panel(windows.views[west ? 0 : 1].material,w,h,x,h/2,z,ry);
+    panel(mat,w,h,x+dx,h/2,z+dz,ry);
+    for(const s of [-1,1]) b.box(bronze,x+(west?dx:s*w/2),h/2,z+(west?s*w/2:dz),west?.14:.09,h,west?.09:.14);
+  }
+  {
+    const b=new Masonry(scene);
+    floor(-12,22,-11,11,0,marble);ceil(-12,22,-11,11,21);
+    const sideDoor=art(192,384,(g,w,h)=>{
+      g.fillStyle='#36463b';g.fillRect(0,0,w,h);
+      const glass=g.createLinearGradient(0,0,w,300);
+      glass.addColorStop(0,'#8f8a73');glass.addColorStop(.47,'#d0bb91');glass.addColorStop(1,'#686b59');
+      for(const x of [7,99]) {
+        g.fillStyle=glass;g.fillRect(x,80,86,185);g.fillStyle='#344935';g.fillRect(x,269,86,6);
+        g.fillStyle='#49382b';g.fillRect(x,279,86,96);
+      }
+      g.fillStyle='#252e28';g.fillRect(0,0,w,68);g.strokeStyle='#69766a';g.lineWidth=2.5;
+      for(let x=-40;x<w+40;x+=21) {
+        g.beginPath();g.moveTo(x,0);g.lineTo(x+31,68);g.moveTo(x,68);g.lineTo(x+31,0);g.stroke();
+      }
+      g.fillStyle='#c3bfa9';g.fillRect(78,206,4,35);g.fillRect(110,206,4,35);
+    });
+    for(const side of [-1,1]) {
+      const z=side*11,angle=side>0?Math.PI:0,doorXs=[-5.45,15.45],width=1.78,h=3.5;
+      wallWithBays(z,true,-12,22,21,doorXs.map(x=>[x-width/2,x+width/2]),h,-side);
+      for(const x of doorXs) {
+        for(const edge of [-1,1])b.box(trim,x+edge*(width/2+.055),h/2,z+side*.16,.13,h,.40);
+        b.box(trim,x,h+.07,z+side*.16,width+.24,.14,.40);
+        b.box(stoneWall,x,.015,z+side*.16,width,.03,.39);
+        panel(sideDoor,width,h,x,h/2,z+side*.34,angle);
+      }
+    }
+    for(const corner of lobbyCorners) {
+      const {x,z,nx,nz,angle}=corner;
+      const face=(mat,w,h,depth,y,projection)=>{
+        b.part(mat,new THREE.BoxGeometry(w,h,depth),x+nx*(projection-depth/2),y,z+nz*(projection-depth/2),angle);
+      };
+      // The corner wall continues up behind the horizontal gallery decks.
+      face(stoneWall,cornerCut*Math.SQRT2+.10,15.35,.18,7.675,0);
+      face(trim,plinthWidth,.20,plinthDepth,.10,plinthDepth);
+      face(stoneWall,plinthWidth-.10,.15,plinthDepth-.06,.275,plinthDepth-.06);
+      face(stoneWall,plinthWidth-.19,.84,plinthDepth-.12,.77,plinthDepth-.12);
+      face(trim,plinthWidth-.08,.09,plinthDepth-.06,1.235,plinthDepth-.06);
+      face(trim,plinthWidth,.09,plinthDepth,plinthHeight-.045,plinthDepth);
+    }
+    wallWithBays(22,false,-11,11,21,[[-W/2,W/2]],H,-1);
+    wallWithBays(-12,false,-11,11,21,[-4.75,0,4.75].map(z=>[z-2.255,z+2.255]),14.35,1);
+    const doorGlass=glasswork(false);
+    for (const z of [-4.75,0,4.75]) windowBay(b,doorGlass,-11.984,z,4.51,14.35,true);
+    const profile=shaft.map(([y,r])=>new THREE.Vector2(r,y));
+    for (const [x,z] of lobbyColumns) {
+      b.part(stoneWall,new THREE.LatheGeometry(profile,48),x,0,z);
+      b.box(trim,x,capTop-.185,z,2*capHalfX,.37,2*capHalfZ);
+      for(const s of [-1,1]) {
+        const scroll=new THREE.TorusGeometry(.22,.075,8,20);
+        b.part(trim,scroll,x+s*.68,14.53,z+.73);
+        b.part(trim,new THREE.TorusGeometry(.22,.075,8,20),x+s*.68,14.53,z-.73);
+      }
+    }
+    for(const zSign of [-1,1]) {
+      const z=zSign*11, rot=zSign>0?Math.PI:0;
+      for(const y of [4.94,9.49]) {
+        b.box(recess,5,y+1.43,z-zSign*.03,30,2.9,.06);
+        for(const x of [-10,-5,0,5,10,15,20]) b.box(trim,x,y+2.1,z-zSign*.62,.43,4.2,1.25);
+        b.box(trim,5,y+4.09,z-zSign*.72,31,.26,1.44);
+        b.box(trim,5,y-.09,z-zSign*.72,31,.27,1.45);
+        b.box(bronze,5,y+.05,z-zSign*1.42,31,.21,.12);
+        b.box(bronze,5,y+1.13,z-zSign*1.42,31,.10,.13);
+        for(const x of [-7.5,-2.5,2.5,7.5,12.5,17.5]) panel(rail,5,1.05,x,y+.59,z-zSign*1.44,rot);
+      }
+    }
+    for(const y of [4.94,9.49]) {
+      b.box(recess,21.95,y+1.44,0,.09,2.9,18.9);
+      for(const z of [-9.45,-3.15,3.15,9.45]) b.box(trim,21.40,y+2.04,z,1.20,4.08,.45);
+      b.box(trim,21.32,y+4.09,0,1.38,.26,19.3);
+      b.box(trim,21.32,y-.11,0,1.38,.27,19.3);
+      for(const z of [-6.4,0,6.4]) panel(rail,6.4,1.05,20.62,y+.58,z,-Math.PI/2);
+      b.box(bronze,20.62,y+.04,0,.12,.20,19.3);
+      b.box(bronze,20.62,y+1.12,0,.11,.10,19.3);
+    }
+    for(const z of [-W/2-.075,W/2+.075])b.box(bronze,21.94,H/2,z,.17,H,.15);
+    b.box(bronze,21.90,H+.085,0,.19,.17,W+.3);
+    panel(clockPanel(),W+.22,.81,21.85,H+.57,0,-Math.PI/2);
+    for (const s of [-1,1]) {
+      b.box(trim,5,14.99,s*10.75,34,.91,.5);
+      panel(inscription(s>0?'THE ARTS AGRICVLTVRE AND COMMERCE':'AND DEVELOPMENT OF SCIENCE'),25,.74,5,14.99,s*10.47,s>0?Math.PI:0);
+    }
+    dome(b,trim,windowM,stoneWall);
+    b.finish();
+  }
+  {
+    const b=new Masonry(scene), sage=stone('#b8baad'), pew=stone('#465c48');
+    sage.emissive.set('#879086');sage.emissiveIntensity=.48;
+    floor(98,124,-6,14,0,memorialFloor(windowM));ceil(98,124,-6,14,15);
+    wallX(98,124,-6,1,15,slabs);
+    wallWithBays(14,true,98,124,15,[102.6,111,119.4].map(x=>[x-3.765,x+3.765]),12.32,-1);
+    for(const [x,dir] of [[98,1],[124,-1]]) wallWithBays(x,false,-6,14,15,[[-W/2,W/2]],H,dir);
+    const glass=glasswork(true);
+    for(const x of [102.6,111,119.4]) {
+      windowBay(b,glass,x,13.982,7.53,12.32,false);
+      b.box(dark,x,.01,12,3.9,.018,2.55);
+    }
+    for(const x of [98.29,106.8,115.2,123.7]) {
+      b.box(trim,x,6.35,13.68,.84,12.7,.64);b.box(trim,x,.25,13.61,1.02,.5,.78);
+    }
+    // Coffers on the high ceiling, framed by a broad ledge around the room.
+    for(let i=0;i<5;i++)for(let j=0;j<4;j++) {
+      const x=100.6+i*5.2,z=-3.5+j*5;
+      b.box(trim,x,14.76,z,4.80,.14,4.55);b.box(recess,x,14.65,z,4.38,.09,4.14);
+      b.box(sage,x,14.59,z,4.10,.05,3.88);
+    }
+    for(const s of [-1,1]) {
+      const z=4+s*9.78;
+      for(const [y,depth] of [[12.47,.35],[12.65,.48],[13.24,.34],[13.42,.52]])
+        b.box(trim,111,y,z,26,.15,depth);
+    }
+    const globe=lightM, bronzeBowl=stone('#5b5038');
+    for(const x of [103.2,111,118.8]) {
+      b.cylinder(bronzeBowl,x,11.96,4,.035,.035,5.63,8);
+      b.cylinder(bronzeBowl,x,9.16,4,1.0,.56,.39);
+      for(let k=0;k<10;k++) {
+        const a=TAU*k/10;
+        b.part(globe,new THREE.SphereGeometry(.136,10,8),x+.90*Math.cos(a),9.38,4+.90*Math.sin(a));
+      }
+    }
+    for(const x of [100.9,106.0,116.0,121.1]) {
+      b.box(pew,x,.47,-5.57,3.7,.14,.78);b.box(pew,x,.86,-5.86,3.7,.78,.16);
+      for(const s of [-1,1]) b.box(pew,x+s*1.69,.23,-5.55,.13,.47,.66);
+    }
+    for(const [x,dir] of [[98,1],[124,-1]]) {
+      const face=x+dir*.045,rot=dir*Math.PI/2;
+      panel(inscription('IN MEMORY OF'),7.4,.62,face,5.36,7,rot);
+      // Incised honor rolls, kept as fine lettering at this viewing scale.
+      const rolls=art(896,256,(g,w,h)=>{
+        g.fillStyle='#aa9470';const entries=[.58,.84,.68,.90,.63,.76,.85,.70];
+        for(let col=0;col<5;col++)for(let row=0;row<18;row++) {
+          const len=entries[(row*3+col)%entries.length]*115;
+          for(let l=0;l<len;l+=6)g.fillRect(22+col*175+l,6+row*13,4.5,4.4);
+        }
+      },true);
+      panel(rolls,7.7,2.13,face,3.75,7,rot);
+      b.box(trim,x+dir*.12,6.23,4,.31,.21,20);
+      b.box(recess,x+dir*.10,8.46,0,.13,3.74,4.18);
+      for(const z of [-2.12,2.12]) {
+        b.cylinder(trim,x+dir*.23,8.44,z,.14,.17,3.8,16);
+        b.box(trim,x+dir*.24,10.36,z,.54,.14,.50);
+      }
+      b.box(trim,x+dir*.24,10.53,0,.52,.23,4.85);
+      panel(rail,4.15,.90,x+dir*.38,7.17,0,rot);
+    }
+    // This display case contains the existing Lobby 10 collectible.
+    b.box(dark,111,.50,-3.8,4,1,1.2);
+    const caseGlass=new THREE.MeshStandardMaterial({color:0xcfe0ea,roughness:.08,transparent:true,opacity:.28,depthWrite:false});
+    add(new THREE.BoxGeometry(3.8,.9,1),caseGlass,111,1.45,-3.8,0,0,false);
+    b.finish();
+  }
+}

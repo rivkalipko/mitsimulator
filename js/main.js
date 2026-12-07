@@ -1374,7 +1374,7 @@ function drawMinimap() {
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
 function openMap() {
   if (state !== 'play') return;
-  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Lobby 10 or the Building 8 doors.'); return; }
+  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
@@ -1824,6 +1824,7 @@ function renderScene(dt, view) {
     R3.setSun(sd, inside ? 0 : low * facing * 0.85, _c3a.setRGB(1.0, 0.8 + 0.12 * THREE.MathUtils.smoothstep(e, 2, 20), 0.55 + 0.2 * THREE.MathUtils.smoothstep(e, 2, 20)));
   }
   windTime.value = time;
+  if (inside) corridor.windows.update(renderer, scene, landmarks, gameMinutes, weatherKind());
   R3.setScene(inside ? corridor.scene : scene);
   if (state === 'play') {
     audioT -= dt;
