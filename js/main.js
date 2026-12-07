@@ -220,6 +220,7 @@ async function boot(hot) {
   setLoad(0.96, 'Getting the campus ready…');
   await paintLoad();
   sky = new Sky(scene, renderer);
+  await R3.prepareEffects();
   applyQuality();
   crowd = new Crowd(scene, world, 96);
   traffic = new Traffic(scene, world, 90);
@@ -269,11 +270,35 @@ async function boot(hot) {
   cam.yaw = h ? h.yaw : spawn.heading + Math.PI;
   if (progress.hacks.length) placeHack(progress.hacks[progress.hacks.length - 1]);
 
-  if (h && h.playing) startPlay(); else { state = 'title'; $('title').hidden = false; }
-  resize();
+  setLoad(0.98, 'Drawing the starting view…');
+  await paintLoad();
+  if (settings.sound) sfx.prepare();
+  person.root.position.set(player.x, player.y, player.z);
+  person.root.rotation.y = player.heading;
+  animatePerson(person, 0, { speed: 0, mode: 'idle' });
+  // Submit the same camera, terrain, lights and post-processing as the first playable frame.
+  // Keep input and game progress inactive until the graphics driver has finished the work.
+  let width, height;
+  do {
+    width = canvas.width;
+    height = canvas.height;
+    renderScene(0, 'play');
+    await R3.waitForGpu();
+    if (!h?.playing) {
+      setLoad(0.99, 'Drawing the title view…');
+      await paintLoad();
+      updateCamera(0, 'title');
+      renderScene(0, 'title');
+      await R3.waitForGpu();
+    }
+  } while (width !== canvas.width || height !== canvas.height);
+
+  state = 'title';
+  if (h?.playing) startPlay(); else $('title').hidden = false;
   canvas.inert = false;
   setLoad(1, 'Ready to play');
   $('loading').hidden = true;
+  requestAnimationFrame(loop);
 }
 
 function findOpenSpot(x, z) {
@@ -928,10 +953,10 @@ function makeMarker(color, icon) {
   scene.add(g); markers.add(g); return g;
 }
 const markers = new Set();
-function animateMarkers(t) {
+function animateMarkers(t, view) {
   for (const m of markers) {
     if (!m.parent) { markers.delete(m); continue; }
-    m.visible = state === 'play' && !photo && (!m.userData.act || !run);
+    m.visible = view === 'play' && !photo && (!m.userData.act || !run);
     const gem = m.userData.gem; if (gem) { gem.rotation.y = t * 1.6; gem.position.y = (m.userData.icon ? 3.2 : 2.6) + Math.sin(t * 2.2) * 0.18; }
     m.children[0].material.opacity = 0.75 + Math.sin(t * 3) * 0.25;
     const dcam = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
@@ -1528,7 +1553,7 @@ function renderPanel() {
       $('set-north').onchange = (e) => { settings.northUp = e.target.checked; saveSettings(); };
       $('set-help').onchange = (e) => { settings.help = e.target.checked; $('help').hidden = !settings.help; saveSettings(); };
       $('set-volume').value = String(settings.volume); $('set-season').value = settings.season || 'auto';
-      $('set-sound').onchange = (e) => { settings.sound = e.target.checked; saveSettings(); sfx.start(); sfx.setEnabled(settings.sound, settings.volume); };
+      $('set-sound').onchange = (e) => { settings.sound = e.target.checked; saveSettings(); sfx.setEnabled(settings.sound, settings.volume); if (settings.sound) sfx.start(); };
       $('set-volume').onchange = (e) => { settings.volume = +e.target.value; saveSettings(); sfx.setEnabled(settings.sound, settings.volume); };
       $('set-season').onchange = (e) => { settings.season = e.target.value; saveSettings(); toast('Season', 'Reload the page to see the new season.'); };
       $('set-fps').onchange = (e) => { settings.fps = e.target.checked; $('fps').hidden = !settings.fps; saveSettings(); };
@@ -1651,8 +1676,9 @@ function autoQuality(dt) {
   } else perf.checked = true;
 }
 function startPlay() {
+  if (state !== 'title') return;
   state = 'play'; $('title').hidden = true; $('hud').hidden = false;
-  sfx.start(); sfx.setEnabled(settings.sound, settings.volume);
+  sfx.setEnabled(settings.sound, settings.volume); if (settings.sound) sfx.start();
   $('help').hidden = !settings.help; $('fps').hidden = !settings.fps;
   if (touch.active) showTouch();
   cam.cur = cam.dist; updateClock(); updateLocation(); resize();
@@ -1695,18 +1721,18 @@ function cameraPointBlocked(space, distance) {
   const x = head.x + camDir.x * distance, y = head.y + camDir.y * distance, z = head.z + camDir.z * distance;
   return space.solidAt(x, y, z) || y < space.groundAt(x, z, y) + 0.25;
 }
-function updateCamera(dt) {
+function updateCamera(dt, view) {
   if (debugCam) { camera.position.set(debugCam[0], debugCam[1], debugCam[2]); camera.lookAt(debugCam[3], debugCam[4], debugCam[5]); return; }
   if (debugTrack) { const [o, ang, d, h] = debugTrack; const r = o.root || o; const a = r.rotation.y + ang; camera.position.set(r.position.x + Math.sin(a) * d, r.position.y + h, r.position.z + Math.cos(a) * d); camera.lookAt(r.position.x, r.position.y + 0.9, r.position.z); return; }
   if (debugFollow) { const [ang, d, h] = debugFollow; const a = player.heading + ang; camera.position.set(player.x + Math.sin(a) * d, player.y + h, player.z + Math.cos(a) * d); camera.lookAt(player.x, player.y + 0.95, player.z); return; }
-  if (state === 'title' || state === 'loading') {
+  if (view === 'title') {
     if (!flyover) flyover = buildFlyover();
     const u = (time * 0.0125) % 1;
     camera.position.copy(flyover.pos.getPointAt(u));
     camera.lookAt(flyover.look.getPointAt(u));
     return;
   }
-  if (state === 'customize') {
+  if (view === 'customize') {
     const a = player.heading + Math.sin(time * 0.4) * 0.5;
     camera.position.set(player.x + Math.sin(a) * 3.1, player.y + 1.45, player.z + Math.cos(a) * 3.1);
     camera.lookAt(player.x, player.y + 1.05, player.z); return;
@@ -1752,29 +1778,21 @@ document.addEventListener('visibilitychange', () => {
   fpsAcc = 0; fpsN = 0;
   perf.t = 0; perf.frames = 0;
 });
-function loop(t) {
-  requestAnimationFrame(loop);
-  const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
-  const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
-  if (!world || !sky) return;
-  if (settings.time === 'live') gameMinutes += dt / 60;
-  else if (settings.time === 'cycle') gameMinutes += dt;
-  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
-  else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
+function renderScene(dt, view) {
   if (!inside) {
     crowd.update(dt, player);
-    traffic.update(dt, state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
-    cyclists?.update(dt, state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
+    traffic.update(dt, view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
+    cyclists?.update(dt, view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
     boats.update(dt, time);
     street.update(time);
-    if (state === 'play') geese.update(dt, player, sfx);
-    const amb = state === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
+    if (view === 'play') geese.update(dt, player, sfx);
+    const amb = view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
     birds?.update(dt, time, amb, nightLevel); squirrels?.update(dt, amb);
   } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
-  animateMarkers(time);
+  animateMarkers(time, view);
   if (harpoon.shot) cam.lastLook = time;
-  updateCamera(dt);
+  updateCamera(dt, view);
   const harpoonVisible = state === 'play' && harpoon.equipped;
   if (harpoonVisible) {
     if (harpoonQueued) {
@@ -1787,7 +1805,7 @@ function loop(t) {
     updateHarpoonFeedback();
   }
   harpoon.draw(player, camera, cam.fp, harpoonVisible);
-  if (state === 'play' || state === 'customize') skyFocus.set(player.x, player.y, player.z);
+  if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
   world.setNight(night); nightLevel = night;
@@ -1820,9 +1838,24 @@ function loop(t) {
     if (!inside || corridor.mithenge < 0.1) mithengeSounded = false;
   }
   if (inside) R3.setExposure(1.0);
-  if (grass && grass.mesh.visible && !inside) grass.update(camera.position.x * 0.3 + (state === 'play' ? player.x : camera.position.x) * 0.7, camera.position.z * 0.3 + (state === 'play' ? player.z : camera.position.z) * 0.7);
-  if (!inside) trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
+  // The distant title flyover can reuse the close-up vegetation already placed at spawn.
+  if (!inside && view !== 'title') {
+    const center = view === 'play' ? player : camera.position;
+    if (grass.mesh.visible) grass.update(camera.position.x * 0.3 + center.x * 0.7, camera.position.z * 0.3 + center.z * 0.7);
+    trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
+  }
   R3.render(dt);
+}
+
+function loop(t) {
+  requestAnimationFrame(loop);
+  const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
+  const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
+  if (settings.time === 'live') gameMinutes += dt / 60;
+  else if (settings.time === 'cycle') gameMinutes += dt;
+  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
+  else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
+  renderScene(dt, state);
   updateToast(dt);
   if (state === 'play') {
     if (!photo) {
@@ -1851,7 +1884,6 @@ function loop(t) {
   pressed.clear(); touch.jumpPressed = false;
   slowT += dt; if (slowT > 2 && state === 'play') { slowT = 0; snapshotState(); }
 }
-requestAnimationFrame(loop);
 
 // keep the player where they were if the page is updated while open
 let lastSnap = null;

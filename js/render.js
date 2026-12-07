@@ -30,6 +30,16 @@ export class Renderer {
     this.quality = 'high';
     this.composer = null;
   }
+  async prepareEffects() {
+    // The default SMAA constructor loads these lookup images after setup.
+    // Decode them first so that the loading screen can draw the complete effect.
+    this.smaaImages = await Promise.all([SMAAEffect.searchImageDataURL, SMAAEffect.areaImageDataURL].map(async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return image;
+    }));
+  }
   setup(scene, camera, quality) {
     this.scene = scene; this.camera = camera; this.quality = quality;
     if (this.composer) this.composer.dispose();
@@ -76,7 +86,9 @@ export class Renderer {
     this.grade = new HueSaturationEffect({ saturation: 0.08 });
     this.contrast = new BrightnessContrastEffect({ contrast: 0.04 });
     composer.addPass(this.godRays ? new EffectPass(camera, this.godRays, this.bloom, this.grade, this.contrast, this.vignette, this.tone) : new EffectPass(camera, this.bloom, this.grade, this.contrast, this.vignette, this.tone));
-    composer.addPass(new EffectPass(camera, new SMAAEffect({ preset: quality === 'high' ? SMAAPreset.HIGH : SMAAPreset.MEDIUM })));
+    const preset = quality === 'high' ? SMAAPreset.HIGH : SMAAPreset.MEDIUM;
+    const smaa = this.smaaImages ? new SMAAEffect(...this.smaaImages, preset) : new SMAAEffect({ preset });
+    composer.addPass(new EffectPass(camera, smaa));
     this.composer = composer; this.current = scene;
     this.resize(true);
   }
@@ -114,5 +126,29 @@ export class Renderer {
     this.r.shadowMap.needsUpdate = this.r.shadowMap.enabled;
     if (this.composer) this.composer.render(dt);
     else this.r.render(this.scene, this.camera);
+  }
+  async waitForGpu() {
+    const gl = this.r.getContext();
+    const contextLost = 'WebGL context lost while preparing the first frame';
+    if (gl.isContextLost()) throw new Error(contextLost);
+    const fence = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) {
+      // WebGL 1 has no GPU fences.
+      gl.finish();
+      if (gl.isContextLost()) throw new Error(contextLost);
+      return;
+    }
+    gl.flush();
+    try {
+      for (;;) {
+        if (gl.isContextLost()) throw new Error(contextLost);
+        const status = gl.clientWaitSync(fence, 0, 0);
+        if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) return;
+        if (status !== gl.TIMEOUT_EXPIRED) throw new Error('WebGL could not confirm the first frame was drawn');
+        await new Promise(requestAnimationFrame);
+      }
+    } finally {
+      gl.deleteSync(fence);
+    }
   }
 }

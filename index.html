@@ -244,6 +244,12 @@ input[type="text"] { width: 100%; }
 @media (pointer: coarse) and (max-height: 430px) {
   .tbtn.harpoon-touch { right: calc(var(--gxr) + 326px); bottom: max(18px, env(safe-area-inset-bottom, 0px)); }
 }
+@media (max-height: 580px) {
+  #title { overflow-y: auto; gap: 12px; padding-top: max(12px, env(safe-area-inset-top, 0px)); }
+  .title-block { gap: 9px; margin-block: auto; }
+  .wordmark .w1 { font-size: clamp(46px, 17vh, 98px); }
+  .wordmark .w2 { font-size: clamp(24px, 8vh, 46px); }
+}
 @media (pointer: coarse) and (max-height: 430px) and (max-width: 720px) {
   .tbtn.harpoon-touch { right: calc(var(--gxr) + 136px); bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 140px); }
 }

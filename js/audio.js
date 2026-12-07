@@ -1,18 +1,40 @@
 // Procedural sound: ambient beds, footsteps, birds, traffic, splashes and UI chimes. No audio files.
 export class Sound {
   constructor() { this.ctx = null; this.enabled = true; this.volume = 0.6; this.t = 0; this.nextBird = 2; }
+  prepare() {
+    if (this.preparedContext || this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    // Opening the device can block for a full frame or more. Leave sources silent
+    // until Play, which also supplies the activation needed by autoplay policies.
+    try { this.preparedContext = new AC(); } catch { return; }
+    const sampleRate = 48000, length = sampleRate * 3;
+    const white = new Float32Array(length), brown = new Float32Array(length);
+    let last = 0;
+    for (let i = 0; i < length; i++) {
+      white[i] = Math.random() * 2 - 1;
+      last = (last + 0.02 * white[i]) / 1.02;
+      brown[i] = last * 3.5;
+    }
+    this.noise = { sampleRate, white, brown };
+  }
   start() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
-    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    const ctx = new AC(); this.ctx = ctx;
+    if (!this.enabled) return;
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
+    this.prepare();
+    const ctx = this.preparedContext;
+    if (!ctx) return;
+    this.ctx = ctx;
+    this.preparedContext = null;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     this.master = ctx.createGain(); this.master.gain.value = this.enabled ? this.volume : 0;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3;
     this.master.connect(comp); comp.connect(ctx.destination);
-    const len = ctx.sampleRate * 3;
-    const white = ctx.createBuffer(1, len, ctx.sampleRate), brown = ctx.createBuffer(1, len, ctx.sampleRate);
-    const w = white.getChannelData(0), b = brown.getChannelData(0); let last = 0;
-    for (let i = 0; i < len; i++) { w[i] = Math.random() * 2 - 1; last = (last + 0.02 * w[i]) / 1.02; b[i] = last * 3.5; }
+    const noise = this.noise;
+    const white = ctx.createBuffer(1, noise.white.length, noise.sampleRate), brown = ctx.createBuffer(1, noise.brown.length, noise.sampleRate);
+    white.getChannelData(0).set(noise.white); brown.getChannelData(0).set(noise.brown);
     this.white = white; this.brown = brown;
+    this.noise = null;
     const bed = (buf, type, freq, q = 0.7) => {
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.loopStart = 0; src.loopEnd = 3;
       const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
