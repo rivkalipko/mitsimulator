@@ -31,6 +31,22 @@ function faceList(ring) {
   return faces;
 }
 
+// A neighbouring volume at the centre of a wall may cover only one corner
+// or end several storeys below the roof. Clip only their common height.
+function sharedWallTop(world, part, f) {
+  let coveredTo = part.top;
+  for (const u of [Math.min(.04, f.length * .1), f.length / 2, f.length - Math.min(.04, f.length * .1)]) {
+    const [x,,z] = f.at(u, .025);
+    let h = part.base;
+    for (const other of world.cands(x, z)) {
+      if (other !== part && other.ref === part.ref && !other.duplicate &&
+          other.base <= part.base + .025 && world.inside(other, x, z)) h = Math.max(h, world.roofAt(other, x, z));
+    }
+    coveredTo = Math.min(coveredTo, h);
+  }
+  return coveredTo;
+}
+
 function quad(acc, a, b, c, d, tint, normal = null) {
   if (!normal) {
     acc.tri(...a, ...b, ...c, tint);
@@ -509,10 +525,9 @@ function modelTunnel(world) {
       const lo = 0.06, hi = f.length - 0.06;
       const angle = f.angle;
       const tint = type === 'control' ? brick : type === 'acoustic' ? charcoal : type === 'tunnel-penthouse' ? color('#c8ccca') : color('#868c89');
-      const middle = f.at(f.length / 2, 0.22);
-      const neighbor = world.solidAt(middle[0], (b.top + b.base) / 2, middle[2]);
-      if (neighbor?.ref === '17' && neighbor !== b) continue;
-      if (type !== 'control') pane(structure, f, 0, f.length, b.base, b.top, 0, tint);
+      const sharedTop = sharedWallTop(world, b, f);
+      if (sharedTop >= b.top - .005) continue;
+      if (type !== 'control') pane(structure, f, 0, f.length, sharedTop, b.top, 0, tint);
       band(trim, f, lo, hi, b.top + 0.10, 0.15, 0.005, 0.27, lintel);
       if (type === 'tunnel-penthouse' || type === 'acoustic') {
         const step = type === 'acoustic' ? 0.80 : 0.34;
@@ -836,7 +851,11 @@ function instituteGround(world, part, walls, glass, trim, f, high, streetside) {
     if (facadeOpeningClear(world,part,f.at,a,b,0.23,high - 0.22,0.054)) {
       glassStrip(glass,trim,f,a,b,0.23,high - 0.22,1.63,-0.054,door,metal);
     } else pane(walls,f,a,b,0.23,high - 0.22,0,gray);
+    // Join adjacent glazing modules with continuous sashes, including the end jambs.
+    const u = l * i / count;
+    pane(trim, f, Math.max(0, u - .066), Math.min(l, u + .066), .20, high - .20, -.03, metal);
   }
+  pane(trim, f, Math.max(0, l - .066), l, .20, high - .20, -.03, metal);
   pane(walls, f, 0, l, 0, 0.21, 0.006, gray);
   band(trim, f, 0, l, high - 0.11, 0.19, 0.061, 0.23, metal);
   for (let i = 1; i < count; i++) {
@@ -904,6 +923,7 @@ function modelInstitute(world) {
     const role = world.data.B[b.i]?.audit;
     if (role === 'institute-court-hood') {
       const underside = b.top - 0.19;
+      b.baseHeight = () => underside;
       plate(panels,b.ring,underside,b.top,aluminum);
       const front = frame(b.ring[2],b.ring[3],b.ring[4],b.ring[5],-1);
       band(trim,front,0,front.length,b.top - 0.075,0.058,0,0.055,color('#949d9e'));
@@ -913,6 +933,7 @@ function modelInstitute(world) {
       continue;
     }
     if (role === 'institute-shelter') {
+      b.baseHeight = () => 2.57;
       plate(panels,b.ring,2.57,2.68,color('#688482'));
       for (const f of faceList(b.ring)) {
         if (f.nz < -0.72) continue;
@@ -932,13 +953,14 @@ function modelInstitute(world) {
     addFlatPoly(panels, b.ring, null, b.top, entrance ? color('#888a83') : roof);
     for (const f of faceList(b.ring)) {
       const l = f.length;
-      if (l < 0.22) continue;
-      const center = f.at(l * 0.5, 0.28);
       const south = f.nz > 0.71, toMain = f.nz < -0.73;
       const top = b.top;
-      const midpoint = b.base + 0.53 * (top - b.base);
-      const neighbor = world.solidAt(center[0], midpoint, center[2]);
-      if (neighbor?.ref === '76' && neighbor !== b && neighbor.top >= b.top - 0.07) continue;
+      const neighborTop = sharedWallTop(world, b, f);
+      if (neighborTop >= top - .005) continue;
+      if (l < .30) {
+        pane(walls, f, 0, l, neighborTop, top, 0, limestone);
+        continue;
+      }
       if (entrance) {
         const outsideGallery = toMain && l > 9.9;
         instituteGround(world,b,walls,outsideGallery ? gallery : glass,trim,f,top,outsideGallery);
@@ -967,7 +989,6 @@ function modelInstitute(world) {
         }
         continue;
       }
-      const neighborTop = neighbor?.ref === '76' && neighbor !== b ? neighbor.top : 0;
       if (role === 'institute-north' && toMain && l > 4) {
         const base = 4.35;
         if (neighborTop < 4.0) instituteGround(world,b,walls,glass,trim,f,base,false);
@@ -977,9 +998,10 @@ function modelInstitute(world) {
       }
       const open = l > 5.5 && (south || role === 'institute-east' || (f.nx > 0.55 && f.nz > -0.55));
       if (open) {
-        const bottom = Math.max(4.53, neighborTop > 4.1 ? neighborTop + 0.06 : 0);
+        const bottom = Math.max(4.30, neighborTop);
         if (neighborTop < 4.20) instituteGround(world,b,walls,glass,trim,f,4.30,false);
         if (top - bottom > 6.1) instituteWindows(world,b,walls,glass,trim,f,bottom,top-0.81,'court');
+        else pane(walls, f, 0, l, bottom, top - .9, 0, limestone);
         pane(walls, f, 0, l, top - 0.9, top, 0.012, limestone);
       } else {
         pane(walls, f, 0, l, Math.max(0,neighborTop - 0.04), top, 0, limestone);

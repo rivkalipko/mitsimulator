@@ -53,32 +53,40 @@ export function prepareWestBuildingAudit(data) {
     b.n = ref + ' Graduate Junction';
     additions.push(part(tower, towerTop, mainTop, b), part(penthouse, penthouseTop, towerTop, b));
   }
-  for (const [ref, source, annexBase] of [['NW86',sidneyPacific,16.26],['W97',theaterArts,6.86]]) {
+  // The small Simmons east canopy hangs from the soffit of the adjacent upper bay.
+  // Its surveyed rear edge only touched that bay along a line in the map export.
+  const simmonsCanopy = rows.find(b => b.k === 'roof' && b.p[0] === -716.7 && b.p[1] === 248.4);
+  if (simmonsCanopy && !simmonsCanopy.part) {
+    simmonsCanopy.part = 1;
+    simmonsCanopy.ref = 'W79';
+    simmonsCanopy.h = 3.25;
+    for (const i of [0, 2, 8]) {
+      simmonsCanopy.p[i] -= 0.18 * 0.835;
+      simmonsCanopy.p[i + 1] += 0.18 * 0.55;
+    }
+  }
+  for (const [ref, source] of [['NW86',sidneyPacific],['W97',theaterArts]]) {
     const i = rows.findIndex((item) => item.ref === ref);
     if (i < 0 || rows[i].part) continue;
     const old = rows[i];
     let first = true;
     for (const t of source) {
       if (t.a < 16) continue;
-      const aboveRoof = t.a < (ref === 'NW86' ? 200 : 120);
-      let supportX = t.p[0], supportZ = t.p[1];
-      if (aboveRoof && ref === 'W97') {
-        // The rectangular roof blocks start at a corner on the higher roof seam.
-        // Use their centers to select the roof that actually supports each block.
-        supportX = supportZ = 0;
-        for (let i = 0; i < t.p.length; i += 2) {
-          supportX += t.p[i];
-          supportZ += t.p[i + 1];
+      const theaterBlock = ref === 'W97' && t.a < 120;
+      // The Sidney Pacific wall bases come from the vertical faces of the municipal model.
+      let base = t.m ?? 0;
+      if (theaterBlock) {
+        let supportX = 0, supportZ = 0;
+        for (let j = 0; j < t.p.length; j += 2) {
+          supportX += t.p[j];
+          supportZ += t.p[j + 1];
         }
         const corners = t.p.length / 2;
-        supportX /= corners;
-        supportZ /= corners;
+        base = Math.max(0,...source.filter((roof) => roof.a >= 120 && roof.y < t.y - 0.5
+          && pip(supportX / corners, supportZ / corners, roof.p)).map((roof) => roof.y)) || 6.86;
       }
-      const maxBelow = Math.max(0,...source.filter((roof) => roof.a >= (ref === 'NW86' ? 200 : 120) && roof.y < t.y - 0.5
-        && pip(supportX, supportZ, roof.p)).map((roof) => roof.y));
-      const base = aboveRoof ? (maxBelow || (ref === 'NW86' && t.y > 30 ? 27.6 : annexBase)) : 0;
       if (t.y < base + 0.51) continue;
-      const ring = ref === 'W97' && aboveRoof && base < theaterRaisedRoof.y ? fitTheaterRoofJoint(t.p) : t.p;
+      const ring = theaterBlock && base < theaterRaisedRoof.y ? fitTheaterRoofJoint(t.p) : t.p;
       const b = part(ring, t.y, base, old, t.o);
       if (first) rows[i] = b;
       else additions.push(b);

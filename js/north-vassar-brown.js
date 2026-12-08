@@ -66,7 +66,10 @@ function facade(structure, trim, panes, edge, side, end, height) {
   const inset = edge - side * 0.70;
   const rear = edge - side * 0.8;
   const beam = (a, b, y0, y1, color) => box(structure, a, b, Math.min(edge, rear), Math.max(edge, rear), y0, y1, color);
-  beam(start, end, soffit, bandTop, concrete);
+  // The continuous soffit below the block also forms the underside of this beam.
+  const lintel = outline(start, end, Math.min(edge, rear), Math.max(edge, rear));
+  addWalls(structure, lintel, soffit, bandTop, concrete, 1);
+  addFlatPoly(structure, lintel, null, bandTop, concrete);
   for (let row = 0; row < 5; row++) {
     const y0 = bandTop + row * pitch;
     const y1 = y0 + pitch - (row === 4 ? 0.50 : 0.57);
@@ -121,9 +124,11 @@ function splayedPier(world, structure, u, d) {
 
 function entrance(trim, panes, a, b, edge, side) {
   const width = b - a, mid = (a + b) / 2;
+  box(trim, a, b, edge - .045, edge + .045, 3.38, soffit, spandrel);
+  box(trim, a, b, edge - .035, edge + .035, .08, .21, finish);
   for (let i = 0; i < 8; i++) {
     const u = a + width * i / 8;
-    wall(panes, u + 0.037, u + width / 8 - 0.037, edge, 0.22, 3.32, lobbyGlass, side);
+    wall(panes, u + 0.025, u + width / 8 - 0.025, edge, 0.22, 3.33, lobbyGlass, side);
     box(trim, u - 0.027, u + 0.027, edge - 0.033, edge + 0.033, 0.13, 3.40, wood);
   }
   box(trim, b - 0.04, b + 0.018, edge - 0.033, edge + 0.033, 0.13, 3.40, wood);
@@ -134,8 +139,8 @@ function entrance(trim, panes, a, b, edge, side) {
     return point(mid + radius * Math.cos(t), edge + side * (0.09 + radius * Math.sin(t)), y);
   };
   for (let i = 0; i < pieces; i++) {
-    const low = vestibulePoint(i, 0.15), high = vestibulePoint(i, 2.63);
-    const nextLow = vestibulePoint(i + 1, 0.15), nextHigh = vestibulePoint(i + 1, 2.63);
+    const low = vestibulePoint(i, 0.15), high = vestibulePoint(i, 2.60);
+    const nextLow = vestibulePoint(i + 1, 0.15), nextHigh = vestibulePoint(i + 1, 2.60);
     if (side > 0) panes.quad(nextLow, low, high, nextHigh, lobbyGlass.clone().multiplyScalar(0.93 + i % 3 * 0.03));
     else panes.quad(low, nextLow, nextHigh, high, lobbyGlass.clone().multiplyScalar(0.93 + i % 3 * 0.03));
     addBox(trim, low[0], 1.38, low[2], 0.047, 2.48, 0.047, 0, C('#a7aca7'));

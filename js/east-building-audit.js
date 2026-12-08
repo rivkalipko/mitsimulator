@@ -28,6 +28,10 @@ const mediaCylinder = mediaRing(Array.from({length: 48}, (_, i) => {
 const mediaSkylight = mediaRing([[14.8,7.05],[27.1,7.05],[27.1,17.8],[14.8,17.8]]);
 const mediaBackRoof = [402.34,-107.01, 401.27,-106.53, 407.17,-93.41, 424.78,-101.23, 416.65,-119.41, 400.08,-112.04];
 const mediaMechanical = [397.53,-117.73, 382.18,-110.91, 386.98,-100.18, 402.34,-107.01];
+const whitakerWest = [[445.98,23.50,-193.56], [446.40,27.73,-198.01], [446.88,23.50,-202.51]];
+const whitakerEast = [[471.90,23.50,-203.58], [472.60,25.35,-204.89], [473.20,23.50,-206.17]];
+const whitakerSlopes = [[whitakerWest[0],whitakerEast[0],whitakerEast[1],whitakerWest[1]],
+  [whitakerEast[2],whitakerWest[2],whitakerWest[1],whitakerEast[1]]];
 const site4Tower = [560.27,-286.17, 551.96,-286.28, 544.58,-287.64, 538.0,-249.54, 537.36,-220.08,
   545.41,-219.97, 553.21,-218.34, 559.01,-247.69];
 const site4Mechanical = [555.67,-239.49, 547.81,-241.33, 545.48,-241.31, 545.29,-232.14,
@@ -106,6 +110,14 @@ export function prepareEastBuildingAudit(data) {
     if (piece.ref==='NE47' && piece.h===39.6) piece.h=43.125;
     if (piece.ref==='NE49' && piece.h===18) { piece.h=22.625;piece.n='NE49 600 Technology Square'; }
     if (piece.ref==='E70') piece.n='E70 Badger Building / One Broadway';
+  }
+  if (data.B.some(p=>p.eastAudit==='atrium') && !data.B.some(p=>p.eastAudit==='atrium glass')) {
+    for (const [a,b,c,d] of whitakerSlopes) for (const triangle of [[a,b,c],[a,c,d]]) {
+      const plane = new THREE.Plane().setFromCoplanarPoints(...triangle.map(p=>new THREE.Vector3(...p)));
+      data.B.push({ p:triangle.flatMap(([x,,z])=>[x,z]), m:23.50, h:Math.max(...triangle.map(p=>p[1])),
+        ref:'E25', n:'Whitaker atrium skylight', part:1, eastAudit:'atrium glass',
+        roofHeight:(x,z)=>-(plane.constant+plane.normal.x*x+plane.normal.z*z)/plane.normal.y });
+    }
   }
   const one = data.B.find((p)=>p.ref==='E70'&&p.h>90);
   if(one){
@@ -226,19 +238,10 @@ function cap(buffers, part, roofColor = grayRoof, trimColor = null, eaves = 0.21
   addFlatPoly(buffers.trim, outer, [Array.from(part.ring)], part.top + 0.13, trimColor);
 }
 
-function outsideFaces(world, parts) {
-  const members = new Set(parts);
-  return exposedFaces(world,parts,'').filter((f) => {
-    const atFace = xyz(f,(f.lo+f.hi)/2,(f.low+f.high)/2,0.29);
-    const neighbor = world.solidAt(...atFace);
-    return neighbor === f.part || !members.has(neighbor);
-  });
-}
-
-function mediaBand(b, f, a, z, screen, yMax = f.high, entry) {
+function mediaBand(world, b, f, a, z, screen, yMax = f.high, entry) {
   const hi = Math.min(f.high, yMax), low = f.low;
-  if (z - a < 0.19) return;
   plane(b.wall, f, a, z, low, hi, color('#899699'));
+  if (z - a < 0.19) return;
   const levels = [0.26, 4.51, 8.41, 12.30, 16.33, 20.33, 23.45, 27.35, 30.08];
   for (let k = 1; k < levels.length; k++) {
     const bottom = Math.max(low + 0.03, levels[k - 1] + 0.08), top = Math.min(hi - 0.04, levels[k] - 0.12);
@@ -256,10 +259,17 @@ function mediaBand(b, f, a, z, screen, yMax = f.high, entry) {
     } else glassPane(b, f, a + 0.028, z - 0.028, bottom, top, bays, tone, 0.022, k <= 1 ? 0.74 : 0.27, k === 1 ? 0.35 : 0.17);
     if (top < hi - 0.25) block(b.metal,f,(a+z)/2,top + 0.05,z-a,screen ? 0.13 : 0.075,0.13,0.097,silver);
   }
-  if (!screen || hi < 6) return;
   const y0 = Math.max(low,4.64), y1 = hi - 0.03;
+  if (!screen || y1 - y0 < 0.15 || z - a < 0.48) return;
   plane(b.screen, f, a + 0.10, z - 0.10, y0, y1, color('#a4aeaf'), 0.46);
-  for (const u of [a + 0.07,z - 0.07]) block(b.metal,f,u,(y0+y1)/2,0.21,y1-y0,0.32,0.45,seam);
+  for (const u of [a + 0.10,z - 0.10]) {
+    block(b.metal,f,u,(y0+y1)/2,0.13,y1-y0,0.13,0.44,seam);
+    for (const level of [y0+0.06,...levels.filter(h=>h>y0+0.18 && h<y1-0.18),y1-0.06]) {
+      block(b.metal,f,u,level,0.11,0.095,0.45,0.21,seam);
+    }
+  }
+  const [ax,,az] = xyz(f,a+0.10,y0,0.44), [bx,,bz] = xyz(f,z-0.10,y0,0.44);
+  world.addRail(ax,az,bx,bz,y0,y1,0.13);
 }
 
 function buildMedia(world, group) {
@@ -269,7 +279,7 @@ function buildMedia(world, group) {
   b.screen = new Acc(true);
   const pale = color('#c2c8c7');
   const mediaEntry = (a,b) => ({ left:Math.min(a,b),right:Math.max(a,b),grade:mediaEntryHeight });
-  for (const f of outsideFaces(world,parts)) {
+  for (const f of exposedFaces(world,parts)) {
     const src = world.data.B[f.part.i];
     if (src.eastAudit === 'cylinder') {
       plane(b.metal, f,f.lo,f.hi,f.low,f.high,color('#a4adaf').multiplyScalar(0.94+0.07*hash1(f.x*1.1+f.z)));
@@ -277,7 +287,7 @@ function buildMedia(world, group) {
       continue;
     }
     if (src.eastAudit === 'crown') {
-      mediaBand(b,f,f.lo,f.hi,false);
+      mediaBand(world,b,f,f.lo,f.hi,false);
       continue;
     }
     if (src.eastAudit === 'mechanical') {
@@ -295,7 +305,7 @@ function buildMedia(world, group) {
       const vRate = f.tx*mediaV[0]+f.tz*mediaV[1];
       const entry = frontReturn ? mediaEntry((3.68-baseV)/vRate, (7.22-baseV)/vRate) : null;
       if (shared) plane(b.metal, f,f.lo,f.hi,f.low,f.high,pale);
-      else mediaBand(b,f,f.lo,f.hi,true,f.high,entry);
+      else mediaBand(world,b,f,f.lo,f.hi,true,f.high,entry);
       continue;
     }
     const [u0] = mediaAlong(f.x, f.z);
@@ -312,7 +322,7 @@ function buildMedia(world, group) {
         }
       } else {
         const entry = umin===0 ? mediaEntry((0.67-u0)/sign, (4.91-u0)/sign) : null;
-        mediaBand(b,f,a,z,type === 'screen',type === 'screen' ? 22.98 : f.high,entry);
+        mediaBand(world,b,f,a,z,type === 'screen',type === 'screen' ? 22.98 : f.high,entry);
       }
     }
     block(b.metal,f,f.L/2,22.68,f.L,0.37,0.25,0.07,pale);
@@ -499,7 +509,7 @@ function buildSite4(world,group) {
   if (!parts.length) return;
   const b=newBuffers(world);
   const historic = { brick:'#996950',frame:'#a37f67',bay:4.7,storey:4.2,beam:0.22,pier:0.53,side:0.19,sill:0.82,arch:true };
-  for (const f of outsideFaces(world,parts)) {
+  for (const f of exposedFaces(world,parts)) {
     const src=world.data.B[f.part.i];
     if (src.eastAudit === 'roof plant') {
       plane(b.metal,f,f.lo,f.hi,f.low,f.high,color('#a1a39e'));
@@ -512,7 +522,7 @@ function buildSite4(world,group) {
       frameFacade(b,f,3.6,color('#789091'));
       continue;
     }
-    mediaBand(b,f,f.lo,f.hi,false);
+    mediaBand(world,b,f,f.lo,f.hi,false);
     const course = f.part.ref === 'E37' ? '#a6a398' : '#778080';
     const density = f.part.ref === 'E37' ? 0.375 : 1.18;
     for(let x=f.lo+0.22;x<f.hi-0.12;x+=density) block(b.metal,f,x,(f.low+f.high)/2,0.056,f.high-f.low-0.07,0.16,0.20,color(course));
@@ -548,7 +558,7 @@ function buildFactories(world,group) {
   const parts=['E17','E18','E19'].flatMap((ref) => world.byRef.get(ref)?.parts || []);
   if (!parts.length) return;
   const b = newBuffers(world);
-  for(const f of outsideFaces(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const profile = factoryProfiles[f.part.ref];
     if(f.part.base>10) {
       plane(b.brick,f,f.lo,f.hi,f.low,f.high,color(profile.brick).lerp(color('#8a8c86'),0.37));
@@ -607,7 +617,7 @@ function grayHouse(world,group) {
   const parts=world.byRef.get('E1')?.parts || [];
   if(!parts.length)return;
   const b=newBuffers(world);
-  const faces=outsideFaces(world,parts);
+  const faces=exposedFaces(world,parts);
   const front=faces.filter((f)=>f.part.base<0.1&&f.part.top>7&&f.nz>0.80&&f.L>20)
     .sort((a,z)=>z.hi-z.lo-a.hi+a.lo)[0];
   for(const f of faces){
@@ -714,7 +724,7 @@ function seniorHouse(world,group) {
   const parts=world.byRef.get('E2')?.parts || [];
   if(!parts.length)return;
   const b=newBuffers(world);
-  const facing=outsideFaces(world,parts);
+  const facing=exposedFaces(world,parts);
   const historicEntry=facing.find((f)=>f.part.top>19&&f.nz < -0.84&&f.L>12 && f.low<1);
   const brick=color('#b0a58d'), base=color('#a8a291');
   for(const f of facing){
@@ -878,7 +888,7 @@ function wiesner(world,group) {
   if(!parts.length)return;
   const b=newBuffers(world), panels=new Acc(true);
   const pale=color('#d8d9d5'), slate=color('#293a44');
-  for(const f of outsideFaces(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const service=f.part.base > 18;
     const low=f.part.top<10;
     plane(low?b.wall:panels,f,f.lo,f.hi,f.low,f.high,low?stone:pale);
@@ -891,8 +901,10 @@ function wiesner(world,group) {
       if(f.low>y0+0.07||f.high<y1-0.06)continue;
       const continuous=f.L<1.3;
       const a=continuous?f.lo:Math.max(f.lo,0.12),z=continuous?f.hi:Math.min(f.hi,f.L-0.11);
-      if(continuous)plane(b.glass,f,a+0.017,z-0.017,Math.max(y0,f.low+0.016),Math.min(y1,f.high-0.016),slate,0.031);
-      else glassPane(b,f,a,z,y0,y1,Math.max(1,Math.round((z-a)/1.8)),slate,0.054,0.27);
+      // Wrap the tinted ribbon across the little facets of the rounded corner.
+      // Only the long straight bays have window frames.
+      plane(b.glass,f,f.lo,f.hi,Math.max(y0,f.low),Math.min(y1,f.high),slate,0.007);
+      if(!continuous)glassPane(b,f,a,z,y0,y1,Math.max(1,Math.round((z-a)/1.8)),slate,0.054,0.27);
     }
   }
   for(const part of parts)cap(b,part,color('#c2c2bd'),part.top>16?pale:null,0.050);
@@ -916,7 +928,8 @@ function wiesner(world,group) {
     addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.top,concrete);
     addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.base,joint,false);
     addWalls(b.trim,gatewayRoof.ring,gatewayRoof.base,gatewayRoof.top,concrete,1);
-    addWalls(b.trim,gatewayPier.ring,gatewayPier.base,gatewayRoof.top,concrete,1);
+    addWalls(b.trim,gatewayPier.ring,gatewayPier.base,gatewayPier.top,concrete,1);
+    addFlatPoly(b.trim,gatewayPier.ring,null,gatewayPier.top,concrete);
     for(const y of [2.75,5.42,8.06,10.72]) {
       addWalls(b.trim,offsetRing(gatewayPier.ring,.006),y,y+.052,joint,1);
     }
@@ -934,7 +947,7 @@ function muckley(world,group) {
   if(!parts.length)return;
   const b=newBuffers(world);
   const brick=color('#895943');
-  for(const f of outsideFaces(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     if(f.part.base>10) {
       plane(b.metal,f,f.lo,f.hi,f.low,f.high,color('#788181'));
       for(let y=f.low+0.42;y<f.high-0.15;y+=0.19)plane(b.trim,f,f.lo,f.hi,y,y+0.038,grayRoof,0.039);
@@ -1057,7 +1070,7 @@ function eastOffices(world,group) {
   const parts=refs.flatMap((ref)=>world.byRef.get(ref)?.parts||[]);
   if(!parts.length)return;
   const b=newBuffers(world);
-  for(const f of outsideFaces(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const src=world.data.B[f.part.i];
     if (src.eastAudit==='roof plant') {
       plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#95988f'));
@@ -1088,11 +1101,16 @@ function eastOffices(world,group) {
 }
 
 function whitaker(world,group) {
-  const parts=['E23','E25'].flatMap((ref)=>world.byRef.get(ref)?.parts||[]);
+  const records=['E23','E25'].flatMap((ref)=>world.byRef.get(ref)?.parts||[]);
+  const parts=records.filter(part=>world.data.B[part.i].eastAudit!=='atrium glass');
+  for (const part of records) {
+    const src=world.data.B[part.i];
+    if (src.eastAudit==='atrium glass') part.roofHeight=src.roofHeight;
+  }
   if(!parts.length)return;
   const b=newBuffers(world);
   const atrium=parts.find((p)=>world.data.B[p.i].eastAudit==='atrium');
-  const faces=outsideFaces(world,parts);
+  const faces=exposedFaces(world,parts);
   let portholeWall = null;
   for(const f of faces){
     if(f.part===atrium){
@@ -1100,7 +1118,7 @@ function whitaker(world,group) {
         const m=(f.lo+f.hi)/2;
         const [gx,,gz] = xyz(f,m,0,0.25);
         const grade = Math.max(0.27,world.gradeAt(gx,gz));
-        mediaBand(b,f,f.lo,f.hi,false,f.high,{left:m-1.67,right:m+1.67,grade});
+        mediaBand(world,b,f,f.lo,f.hi,false,f.high,{left:m-1.67,right:m+1.67,grade});
         if (world.gradeAt(gx,gz)<0.20) entryApron(world,b,f,m,3.76,0.27,2,0.93);
       }else{
         plane(b.metal,f,f.lo,f.hi,f.low,f.high,color('#aaadaa'));
@@ -1138,13 +1156,9 @@ function whitaker(world,group) {
     if(part!==atrium)cap(b,part,color(part.ref==='E23'?'#c9c9c0':'#777a76'),color('#a37964'),0.07);
   }
   if(atrium){
-    const westLo=[445.98,23.50,-193.56],westHi=[446.88,23.50,-202.51];
-    const eastLo=[471.90,23.50,-203.58],eastHi=[473.20,23.50,-206.17];
-    const westRidge=[446.40,27.73,-198.01],eastRidge=[472.60,25.35,-204.89];
     const coord=(A,B,t)=>[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,A[2]+(B[2]-A[2])*t];
     const skylight=color('#87a7a6');
-    const faces=[[westLo,eastLo,eastRidge,westRidge],[eastHi,westHi,westRidge,eastRidge]];
-    for(const [a,d,e,h] of faces) {
+    for(const [a,d,e,h] of whitakerSlopes) {
       b.glass.tri(...a,...d,...e,skylight); b.glass.tri(...a,...e,...h,skylight);
       for(let k=0;k<=7;k++){
         const A=coord(a,d,k/7), B=coord(h,e,k/7);
@@ -1161,7 +1175,9 @@ function whitaker(world,group) {
         if(k===0||k===7)addBox(b.trim,c[0],c[1],c[2],0.07,0.09,0.07,angle,silver);
       }
     }
+    const [westLo,westRidge,westHi]=whitakerWest, [eastLo,eastRidge,eastHi]=whitakerEast;
     b.glass.tri(...westHi,...westLo,...westRidge,color('#a7bbb3'));
+    b.glass.tri(...eastLo,...eastHi,...eastRidge,color('#a7bbb3'));
   }
   if(portholeWall){
     const circle=new THREE.CircleGeometry(1.00,32), lip=new THREE.TorusGeometry(1.025,0.079,8,32);

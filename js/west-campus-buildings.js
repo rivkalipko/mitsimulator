@@ -31,42 +31,70 @@ export function mountWindowFrame(acc, f, a, b, low, high, front, color) {
     (front + back) / 2, front - back, color);
 }
 
-// Shared parts meet along footprint edges. Split at nearby corners and roof levels so a
-// projection's return is only drawn on the portion that is actually visible outdoors.
+// Clip facade panels against the actual neighboring footprints at each floor height.
+// Sampling just outside the wall distinguishes an attached wing from a narrow open joint.
 function exposedFaces(world, parts, ref) {
-  const result = [];
+  const faces = [];
+  const modeled = new Map(parts.map(p => [p.i, p]));
+  const neighbors = world.byRef.get(ref)?.parts.map(p => (p.i >= 0 && modeled.get(p.i)) || p) ?? parts;
+  const probe = 0.002;
   for (const part of parts) {
-    const ring = part.ring, n = ring.length, flipped = ringArea(ring) > 0;
-    for (let i = 0; i < n; i += 2) {
-      const j = (i + 2) % n;
-      const a = flipped ? j : i, b = flipped ? i : j;
-      const x = ring[a], z = ring[a + 1], dx = ring[b] - x, dz = ring[b + 1] - z;
-      const L = Math.hypot(dx, dz);
-      if (L < 0.18) continue;
-      const tx = dx / L, tz = dz / L, nx = -tz, nz = tx;
-      const breaks = [0, L], levels = [part.base, part.wallTop];
-      for (const o of parts) {
-        if (o === part || o.base >= part.wallTop || o.wallTop <= part.base ||
-          o.minx > Math.max(x, x + dx) + 0.4 || o.maxx < Math.min(x, x + dx) - 0.4 ||
-          o.minz > Math.max(z, z + dz) + 0.4 || o.maxz < Math.min(z, z + dz) - 0.4) continue;
-        for (const y of [o.base, o.wallTop]) if (y > part.base + 0.01 && y < part.wallTop - 0.01) levels.push(y);
-        for (let k = 0; k < o.ring.length; k += 2) {
-          const u = o.ring[k] - x, v = o.ring[k + 1] - z, t = u * tx + v * tz;
-          if (t > 0.12 && t < L - 0.12 && Math.abs(u * nx + v * nz) < 0.26) breaks.push(t);
+    if (part.duplicate) continue;
+    for (const ring of [part.ring, ...part.holes]) {
+      const flipped = (ringArea(ring) > 0) === (ring === part.ring);
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length;
+        const a = flipped ? j : i, b = flipped ? i : j;
+        const x = ring[a], z = ring[a + 1], dx = ring[b] - x, dz = ring[b + 1] - z;
+        const L = Math.hypot(dx, dz);
+        if (L < 0.001) continue;
+        const tx = dx / L, tz = dz / L, nx = -tz, nz = tx;
+        const breaks = [0, L], levels = [part.base, part.wallTop];
+        const blockers = neighbors.filter(o => o !== part && !o.duplicate && o.base < part.wallTop && o.wallTop > part.base &&
+          o.minx <= Math.max(x, x + dx) + probe && o.maxx >= Math.min(x, x + dx) - probe &&
+          o.minz <= Math.max(z, z + dz) + probe && o.maxz >= Math.min(z, z + dz) - probe);
+        for (const other of blockers) {
+          for (const y of [other.base, other.wallTop]) if (y > part.base && y < part.wallTop) levels.push(y);
+          for (const outline of [other.ring, ...other.holes]) {
+            for (let k = 0; k < outline.length; k += 2) {
+              const next = (k + 2) % outline.length;
+              const u = outline[k] - x, v = outline[k + 1] - z;
+              const ex = outline[next] - outline[k], ez = outline[next + 1] - outline[k + 1];
+              const across = ex * nx + ez * nz;
+              if (Math.abs(across) < 1e-9) continue;
+              const fraction = (probe - u * nx - v * nz) / across;
+              if (fraction < 0 || fraction > 1) continue;
+              const t = (u + fraction * ex) * tx + (v + fraction * ez) * tz;
+              if (t > 0 && t < L) breaks.push(t);
+            }
+          }
         }
-      }
-      levels.sort((a, b) => a - b); breaks.sort((a, b) => a - b);
-      for (let j = 1; j < breaks.length; j++) for (let k = 1; k < levels.length; k++) {
-        const lo = breaks[j - 1], hi = breaks[j], low = levels[k - 1], high = levels[k];
-        if (hi - lo < 0.06 || high - low < 0.035) continue;
-        const t = (lo + hi) / 2, y = (low + high) / 2;
-        const blocking = world.solidAt(x + tx * t + nx * 0.31, y, z + tz * t + nz * 0.31);
-        if (blocking?.ref === ref && blocking !== part) continue;
-        result.push({ x, z, tx, tz, nx, nz, L, offset: x * tx + z * tz, lo, hi, low, high, part });
+        levels.sort((a, b) => a - b);
+        breaks.sort((a, b) => a - b);
+        const offset = x * tx + z * tz;
+        for (let k = 1; k < levels.length; k++) {
+          const low = levels[k - 1], high = levels[k], y = (low + high) / 2;
+          if (high - low < 0.001) continue;
+          let previous;
+          for (let j = 1; j < breaks.length; j++) {
+            const lo = breaks[j - 1], hi = breaks[j], t = (lo + hi) / 2;
+            if (hi - lo < 0.001) continue;
+            const px = x + tx * t + nx * probe, pz = z + tz * t + nz * probe;
+            if (blockers.some(o => y > o.base && y < o.wallTop && world.inside(o, px, pz))) {
+              previous = null;
+              continue;
+            }
+            if (previous) previous.hi = hi;
+            else {
+              previous = { x, z, tx, tz, nx, nz, L, offset, lo, hi, low, high, part };
+              faces.push(previous);
+            }
+          }
+        }
       }
     }
   }
-  return result;
+  return faces;
 }
 
 function windowOpening(wall, glass, f, a, b, y0, y1, d, reveal, tint, accent = reveal) {

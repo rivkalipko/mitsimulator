@@ -300,7 +300,8 @@ function slopedWalk(world,m,site,a,b,width,yA,yB,color,handrail=white) {
 }
 
 function reschBoathouse(world,m,group) {
-  if (!world.byRef.has('W8')) return;
+  const hull = world.byRef.get('W8')?.parts.find(b => b.name === 'W8 Resch Boathouse');
+  if (!hull) return;
   const [u0,u1,v0,v1]=[0.78,35.58,0.62,32.85];
   const faces = [
     ['west',wallFrame(resch.point(u0,v0),resch.point(u0,v1))],
@@ -363,9 +364,16 @@ function reschBoathouse(world,m,group) {
       group.add(sign);
     }
   }
-  surface(world,m,reschRoof,reschTop-0.59,reschTop,white,false);
   const roofRise=rect(resch,5.68,30.7,5.82,28.05);
-  surface(world,m,roofRise,reschTop,reschTop+0.21,white,false);
+  // The eaves extend beyond the boathouse walls on all four sides.
+  hull.top = hull.wallTop = panelTop;
+  for (const [ring,base,top] of [[reschRoof,panelTop,reschTop],[roofRise,reschTop,reschTop+.21]]) {
+    surface(world,m,ring,base,top,white,false);
+    const xs=ring.filter((_,i)=>i%2===0), zs=ring.filter((_,i)=>i%2===1);
+    const minx=Math.min(...xs), maxx=Math.max(...xs), minz=Math.min(...zs), maxz=Math.max(...zs);
+    world.addBuilding({...hull, i:-1, ring, holes:[], base, top, wallTop:top, roof:'flat', part:true,
+      minx,maxx,minz,maxz,cx:(minx+maxx)/2,cz:(minz+maxz)/2,area:Math.abs(ringArea(ring))});
+  }
   for(let i=0;i<5;i++) box(m.glass,resch,16.4+i*1.24,17.53+i*1.24,13.05,18.6,reschTop+0.21,reschTop+0.28,boatGlass);
   for (const [umin,umax,vmin,vmax] of [[-3.30,u0,0.50,33.0],[u0,u1,32.85,35.20],[u1,37.00,14.2,31.8]]) {
     surface(world,m,rect(resch,umin,umax,vmin,vmax),balcony-0.23,balcony,white);

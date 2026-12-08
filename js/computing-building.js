@@ -477,6 +477,13 @@ function upperDecks({ structure, trim, roofCover, roofTerrace, officeGlow }) {
   const yTop = roof - 0.72;
   box(structure, atriumWest, atriumEast, v1 - 0.04, recess - 0.058, yTop - 0.17, yTop, slab);
   box(trim, atriumWest, atriumEast, recess - 0.072, recess + 0.04, yTop - 0.05, yTop + 0.11, palette.silver);
+  // Both sides of the Level 8 atrium look onto the setback terraces.
+  for (const u of [atriumWest, atriumEast]) {
+    box(structure, u - .035, u + .035, v1, recess, eighth, yTop - .16, palette.innerGlass);
+    for (const v of [v1, (v1 + recess) / 2, recess]) {
+      box(trim, u - .059, u + .059, v - .035, v + .035, eighth, yTop - .15, palette.frame);
+    }
+  }
   for (const [a, b] of [[0, atriumWest], [atriumEast, width]]) {
     for (let u = a + 0.42; u < b - 0.06; u += 0.86) {
       box(trim, u, u + 0.017, -6.36, -0.49, eighth + 0.012, eighth + 0.022, palette.ledge);

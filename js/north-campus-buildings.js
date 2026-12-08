@@ -448,6 +448,17 @@ function mainStreetFront(world, stone, trim, glass, roof) {
   // In plan the two projecting stone frames sit over triangular glazed recesses.
   const cap = color('#c6beb0');
   plate(roof, rectangle(f, 0, f.length, -0.47, 0.08), high + 0.18, 0.22, cap);
+  // The mapped upper lab stops at a sawtooth edge behind Main Street.
+  // Connect that edge to the photographed parapet and cut the two skylights
+  // into this roof membrane, keeping the rail portal open far below.
+  const returnRoof = [105.5,-330.4, 43.08,-335.43, 42.7,-334.9, 55.4,-316.3,
+    78,-331.4, 79.8,-331.1, 84,-330.6, 93.9,-315.6, 111.2,-321.7];
+  const top = 40, underside = high - .03, membrane = color('#a5a29a');
+  addFlatPoly(roof, returnRoof, photoRecesses, top, membrane);
+  addFlatPoly(roof, returnRoof, photoRecesses, underside, color('#888980'), false);
+  addWalls(roof, returnRoof, underside, top, cap, 1);
+  for (const opening of photoRecesses) addWalls(roof, opening, underside, top, cap, -1);
+  addSolid(world, returnRoof, underside, top, '', 'Building 46 Main Street roof');
   for (const marker of photoRecesses) {
     const [ax, az, bx, bz, tx, tz] = marker;
     addFlatPoly(glass, marker, null, high + 0.15, color('#56666c'));
@@ -715,14 +726,17 @@ function buildBrainAndCognitiveSciences(world, group) {
       continue;
     }
     if (src.fill) {
-      plate(roof, b.ring, b.top, 0.18, color('#aeaaa0'));
+      // The 21 cm spanning slab is thinner than the default minimum height
+      // for mapped solids. Match the roof and collision to the portal fascia.
+      if (b.base > 0) b.wallTop = b.top = src.h;
+      plate(roof, b.ring, b.top, b.base > 0 ? b.top - b.base : 0.18, color('#aeaaa0'));
       if (b.base > 0) continue;
       exposedFaces(b.ring, (f) => {
         const [ax, , az] = f.at(0, 0, 0), [bx, , bz] = f.at(f.length, 0, 0);
         if ([...albanyFront, mainFront].some((front) => Math.abs(frontDistance(front, ax, az) + 0.075) < 0.012 &&
             Math.abs(frontDistance(front, bx, bz) + 0.075) < 0.012)) return;
         curtainWall(glass, trim, f, 0, f.length, 0.028, 0.12, b.top - 0.15, false);
-        ashlarFace(stone, trim, f, 0, f.length, 0.003, 0.01, 0.12);
+        panel(stone, f, 0, f.length, 0.003, -0.02, 0.12, color('#aea79a'));
       });
       continue;
     }

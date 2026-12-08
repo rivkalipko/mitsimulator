@@ -731,12 +731,28 @@ export function buildLandmarks(scene, world) {
 
   // ---------------- Dickson cogeneration plant (Bldgs. 41-43): the stack is a truncated cone rising from the centre
   if (world.cogenStack) {
-    const b = world.cogenStack; const rb = Math.sqrt(b.area / Math.PI);
-    const g = new THREE.CylinderGeometry(rb * 0.62, rb * 1.08, b.top - b.base, 28, 1, false);
+    const b = world.cogenStack, radius = Math.sqrt(b.area / Math.PI);
+    const bottomR = radius * 1.08, topR = radius * .62, lipR = radius * .7;
+    const sides = 28, angle = 2 * Math.PI / sides;
+    const g = new THREE.CylinderGeometry(topR, bottomR, b.top - b.base, sides);
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xc9b996, roughness: 0.85 }));
+    m.name = 'Dickson plant tapered chimney shaft';
     m.position.set(b.cx, (b.top + b.base) / 2, b.cz); m.castShadow = m.receiveShadow = true; group.add(m);
-    const lip = new THREE.Mesh(new THREE.CylinderGeometry(rb * 0.7, rb * 0.7, 0.6, 28), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.6 }));
+    const lip = new THREE.Mesh(new THREE.CylinderGeometry(lipR, lipR, .6, sides), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.6 }));
+    lip.name = 'Dickson plant chimney rim'; lip.castShadow = lip.receiveShadow = true;
     lip.position.set(b.cx, b.top + 0.3, b.cz); group.add(lip);
+    const ring = r => Array.from({length:sides}, (_,i) =>
+      [b.cx + r * Math.sin(i * angle), b.cz + r * Math.cos(i * angle)]).flat();
+    // Project onto the closest actual polygon facet to match the rendered taper.
+    const roofHeight = (x,z) => {
+      const dx = x - b.cx, dz = z - b.cz;
+      const face = Math.floor(Math.atan2(dx,dz) / angle) + .5;
+      const r = (dx * Math.sin(face * angle) + dz * Math.cos(face * angle)) / Math.cos(angle / 2);
+      return THREE.MathUtils.lerp(b.base, b.top, THREE.MathUtils.clamp((bottomR-r)/(bottomR-topR), 0, 1));
+    };
+    world.removeBuildings(part => part === b);
+    synthetic(world, {ref:b.ref,name:b.name,ring:ring(bottomR),base:b.base,top:b.top,roofHeight});
+    synthetic(world, {ref:b.ref,name:b.name,ring:ring(lipR),base:b.top,top:b.top+.6});
   }
 
   // ---------------- Dickson cogeneration plant: the three-bay monumental glass front on Vassar Street, cut at the roofline by three circles
@@ -1411,8 +1427,12 @@ export function buildLandmarks(scene, world) {
         for (let k=1;k<boundaries.length;k++) {
           const t=boundaries[k-1], next=boundaries[k];
           if(next-t<1e-4)continue;
-          const [a,d]=section(t),[c,e]=section(next),base=yAt(s+(t+next)/2);
-          const inside=[(a[0]+c[0]+d[0]+e[0])/4,(top+base)/2,(a[1]+c[1]+d[1]+e[1])/4];
+          const [a,d]=section(t),[c,e]=section(next),landing=yAt(s+(t+next)/2);
+          const cx=(a[0]+c[0]+d[0]+e[0])/4, cz=(a[1]+c[1]+d[1]+e[1])/4;
+          // Seat the low central landing on Baker's podium; the higher flights cantilever.
+          const support=landing===lo ? world.solidAt(cx,lo-.30,cz) : null;
+          const base=support?.ref==='W7' ? Math.min(landing,world.roofAt(support,cx,cz)) : landing;
+          const inside=[cx,(top+base)/2,cz];
           fac.quad(point(a,base),point(c,base),point(c,top),point(a,top),sp,inside);
           fac.quad(point(e,base),point(d,base),point(d,top),point(e,top),sp,inside);
           if (!prior || base<prior.base) fac.quad(point(d,base),point(a,base),point(a,prior?.base??top),point(d,prior?.base??top),sp,inside);
@@ -1420,7 +1440,7 @@ export function buildLandmarks(scene, world) {
           if (i===runs.length-1&&k===boundaries.length-1) fac.quad(point(c,base),point(e,base),point(e,top),point(c,top),sp,inside);
           caps.quad(point(a,top),point(c,top),point(e,top),point(d,top),coping);
           caps.quad(point(d,base),point(e,base),point(c,base),point(a,base),soffit);
-          const lower = base + .40;
+          const lower = landing + .40;
           for(const y of [lower,13.65,16.72]) {
             if(y<lower-.001 || (y!==lower && y-lower<1.58) || (k+i)%7===1 && y!==lower) continue;
             sash(a,c,y,nx,nz); sash(d,e,y,-nx,-nz);

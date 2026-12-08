@@ -297,7 +297,11 @@ export function buildNewHouse(world) {
   for (const ring of walks) addFlatPoly(paving, ring, null, 0.083, concrete);
   rail(world, trim, [-720.1, 535.4], [-715.6, 533.1], 1.19);
   const shelter = parts.find((b) => world.data.B[b.i].newHouseShelter);
-  if (shelter) bikeShelter(world, roofs, trim, paving, shelter.top);
+  if (shelter) {
+    const soffit = shelter.top - .21;
+    shelter.baseHeight = () => soffit;
+    bikeShelter(world, roofs, trim, paving, shelter.top);
+  }
   gradePaving(world, paving);
   const seatAngle = Math.atan2(0.406, 0.913);
   for (const [x, z, length] of [[-703.81,510.13,2.22], [-676.62,498.88,2.38], [-670.91,495.86,2.31]]) {

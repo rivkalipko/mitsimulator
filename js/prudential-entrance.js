@@ -41,15 +41,25 @@ export function buildPrudentialEntrance(world) {
   world.site?.add(forecourt, .075, 'deck');
   addFlatPoly(paving, forecourt, null, .075, color('#c6c5bb'));
 
+  // The glass sits on an open grid. Use the glass, edge trim, and beams as
+  // separate collision surfaces so the space between the joists stays open.
+  canopy.base = canopyTop - .08;
+  canopy.roofHeight = () => canopyTop - .045;
+  for (let i = 0; i < canopy.ring.length; i += 2) {
+    const j = (i + 2) % canopy.ring.length;
+    world.addRail(canopy.ring[i],canopy.ring[i+1],canopy.ring[j],canopy.ring[j+1],canopyTop-.24,canopyTop,.06);
+  }
   addFlatPoly(roof, canopy.ring, null, canopyTop - .045, color('#a8c7d1'));
   addWalls(metal, canopy.ring, canopyTop - .24, canopyTop, white, 1);
   for (const v of [.18, 2.02, 3.82, 5.77, 7.64, 9.50, 11.36, 13.23, 14.62]) {
     const end = v <= 3.82 ? 24.55 : 6.28;
     box(metal, end / 2, v, 14.34, end, .18, .47, white);
+    world.addRail(...plan(.09,v),...plan(end-.09,v),14.105,14.575,.18);
   }
   for (const u of [.45, 1.56, 2.66, 3.76, 4.88, 6.16, 9.25, 12.30, 15.35, 18.40, 21.45, 24.49]) {
     const span = u < 6.28 ? 14.67 : 3.90;
     box(metal, u, span / 2, 14.54, .13, span, .18, white);
+    world.addRail(...plan(u,.065),...plan(u,span-.065),14.45,14.63,.13);
   }
   box(metal, doorLine, 7.88, 13.88, .35, 13.72, .58, white);
   box(metal, 13.93, sideLine, 13.88, 21.19, .30, .58, white);
@@ -77,8 +87,11 @@ export function buildPrudentialEntrance(world) {
     put(metal, (a + b) / 2, .075, b - a, .15, .14, bronze);
   }
 
-  box(wall, 6.35, 9.32, 6.76, .18, 10.76, 13.51, color('#697472'));
-  box(wall, 15.46, 3.94, 6.76, 18.16, .17, 13.51, color('#56645f'));
+  // The two short returns close the ends of the L-shaped hall below the canopy.
+  box(wall, 24.54, 2.49, hallTop/2, .14, 2.92, hallTop, aluminum);
+  box(wall, 4.86, 14.74, hallTop/2, 3.00, .14, hallTop, aluminum);
+  box(wall, 6.35, 9.32, hallTop/2, .18, 10.76, hallTop, color('#697472'));
+  box(wall, 15.46, 3.94, hallTop/2, 18.16, .17, hallTop, color('#56645f'));
   box(metal, 3.17, 7.90, 3.10, 1.45, 10.44, .16, aluminum);
   for (let door = 0; door < 6; door++) {
     const v = 3.60 + door * 1.72;

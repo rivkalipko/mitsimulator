@@ -13,13 +13,33 @@ import { buildStataCampusCourt, cutStataComptonStairs, stataCourtRoofFinish, sta
 
 const REF = '32';
 const C = (hex) => new THREE.Color(hex);
+const dreyfoosRoofIds = [1020, 1024, 1025, 1021];
+
+function fitDreyfoosRoof(sections) {
+  const corners = dreyfoosRoofIds.map(i => new THREE.Vector3().fromArray(STATA_POINTS, i * 3));
+  const [a, b, c, d] = corners;
+  const facets = [[a, b, c], [a, c, d]].map(points => new THREE.Plane().setFromCoplanarPoints(...points));
+  // The two planes meet in a convex ridge. Each gives the lower height
+  // on its own side, exactly matching the two triangles used for rendering.
+  const roofHeight = (x, z) => {
+    const height = ({ normal: n, constant }) => -(n.x * x + n.z * z + constant) / n.y;
+    return Math.min(height(facets[0]), height(facets[1]));
+  };
+  const ring = corners.flatMap(p => [p.x, p.z]);
+  return sections.map((section, i) => {
+    // These two course slices are the same four surveyed brick walls.
+    if (i === 7) return [section[0], section[1], ring, []];
+    if (i === 13) return [section[0], Math.max(...corners.map(p => p.y)), ring, [], roofHeight];
+    return section;
+  });
+}
 
 export function prepareStataBuilding(data) {
   const i = data.B.findIndex((b) => b.ref === REF);
   if (i < 0 || data.B[i].surveyedStata) return;
   keepDertouzosStageClear(data);
   const original = data.B[i], next = data.B.filter((b) => b.ref !== REF && b.n !== 'Dertouzos Amphitheater');
-  const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(STATA_SECTIONS)), ...stataDreyfoosSections];
+  const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(fitDreyfoosRoof(STATA_SECTIONS))), ...stataDreyfoosSections];
   next.splice(i, 0, ...sections.map(([base, top, ring, holes, roofHeight]) => ({
     n: original.n, ref: REF, p: ring, o: holes, m: base, h: top, k: 'university', part: 1, surveyedStata: true, roofHeight,
   })));
@@ -171,6 +191,24 @@ export function buildStataBuilding(world) {
   group.name = 'Stata Center surveyed exterior';
   const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc();
   const silverRoof = C('#a8abad'), paleRoof = C('#bfc1bb'), concrete = C('#8e8b7e'), soffit = C('#777976');
+  // Paired boundary edges from the Cambridge mesh. Reuse the survey vertices
+  // so the missing panels meet the tilted façades and terrace exactly.
+  const closure = (i, j, k, finish) => {
+    const vertex = index => STATA_POINTS.slice(index * 3, index * 3 + 3);
+    terrain.tri(...vertex(i), ...vertex(j), ...vertex(k), finish);
+  };
+  // Pitched roof over the four brick walls on the Dreyfoos side.
+  const [roofA, roofB, roofC, roofD] = dreyfoosRoofIds;
+  closure(roofA, roofB, roofC, paleRoof);
+  closure(roofA, roofC, roofD, paleRoof);
+  // Two vertical returns where silver roof facets meet at different heights.
+  closure(195, 196, 197, silverRoof);
+  closure(196, 198, 197, silverRoof);
+  // Flashing at the stepped court roof edge, and two holes in the lower deck.
+  closure(939, 1040, 937, silverRoof);
+  closure(937, 1040, 40, silverRoof);
+  closure(1038, 448, 1035, paleRoof);
+  closure(442, 1037, 1036, paleRoof);
   const skins = [];
   for (const [plane, [triangles, [x, y, z]]] of STATA_WALL_PLANES.entries()) {
     const ids = triangles.filter(id => !isReplacedTriangle(id));

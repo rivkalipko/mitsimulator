@@ -132,6 +132,31 @@ function segDist2(px, pz, ax, az, bx, bz, out) {
   if (out) { out[0] = qx; out[1] = qz; }
   return (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
 }
+// Slide along the tangent at first contact, including a fast move whose endpoints both miss the trunk or pole.
+function collidePost(p, prev, x, z, clearance) {
+  const dx = p.x - x, dz = p.z - z, r2 = clearance * clearance;
+  let nx = dx, nz = dz;
+  if (prev) {
+    const sx = prev.x - x, sz = prev.z - z, vx = p.x - prev.x, vz = p.z - prev.z;
+    const speed2 = vx * vx + vz * vz, approach = -(sx * vx + sz * vz);
+    const outside = sx * sx + sz * sz - r2;
+    if (outside >= 0 && speed2 > 1e-12) {
+      const discriminant = approach * approach - speed2 * outside;
+      if (approach <= 0 || discriminant <= 0) return null;
+      const time = (approach - Math.sqrt(discriminant)) / speed2;
+      if (time > 1) return null;
+      nx = sx + time * vx; nz = sz + time * vz;
+    } else if (dx * dx + dz * dz >= r2) return null;
+    else if (dx * dx + dz * dz < 1e-12) { nx = sx; nz = sz; }
+  } else if (dx * dx + dz * dz >= r2) return null;
+  const length = Math.hypot(nx, nz);
+  if (length > 1e-8) { nx /= length; nz /= length; }
+  else { nx = 1; nz = 0; }
+  const push = clearance + 0.002 - (dx * nx + dz * nz);
+  p.x += nx * push; p.z += nz * push;
+  return { nx, nz };
+}
+
 function vnoise(x, z) {
   const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi;
   const h = (a, b) => hash1(a * 57.1 + b * 113.7);
@@ -614,8 +639,15 @@ export class World {
   addRail(ax, az, bx, bz, base, top, width) {
     const length = Math.hypot(bx - ax, bz - az);
     if (length <= 0.01 || top <= base) return;
-    const half = width / 2;
-    const rail = { ax, az, bx, bz, base, top, half, nx: (az - bz) / length, nz: (bx - ax) / length };
+    this.indexRail({ ax, az, bx, bz, base, top, half: width / 2, nx: (az - bz) / length, nz: (bx - ax) / length });
+  }
+
+  addPost(x, z, base, top, radius) {
+    this.indexRail({ ax: x, az: z, bx: x, bz: z, base, top, half: radius, post: true });
+  }
+
+  indexRail(rail) {
+    const { ax, az, bx, bz, half } = rail;
     const x0 = Math.floor((Math.min(ax, bx) - half) / CELL), x1 = Math.floor((Math.max(ax, bx) + half) / CELL);
     const z0 = Math.floor((Math.min(az, bz) - half) / CELL), z1 = Math.floor((Math.max(az, bz) + half) / CELL);
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
@@ -643,6 +675,11 @@ export class World {
         checked.add(rail);
         const { ax, az, bx, bz, nx, nz, half } = rail;
         const clearance = radius + half;
+        if (rail.post) {
+          const normal = collidePost(p, prev, ax, az, clearance);
+          if (normal) hit = { ...normal, top: rail.top, b: null };
+          continue;
+        }
         const d2 = segDist2(p.x, p.z, ax, az, bx, bz, nearest);
         const side = (p.x - ax) * nx + (p.z - az) * nz;
         const previousSide = prev ? (prev.x - ax) * nx + (prev.z - az) * nz : side;
@@ -1286,6 +1323,9 @@ export class World {
       const x = pts[i * 2], z = pts[i * 2 + 1];
       if (i < roadLamps) {
         const grade = this.gradeAt(x, z);
+        this.addPost(x, z, grade, grade + 0.50, 0.19);
+        this.addPost(x, z, grade + 0.50, grade + 4.17, 0.085);
+        this.addPost(x, z, grade + 4.17, grade + 4.86, 0.23);
         m.makeTranslation(x, grade, z);
         poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
         m.makeTranslation(x, grade + 0.077, z);

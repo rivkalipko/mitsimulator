@@ -61,7 +61,7 @@ export function prepareKendallTransit(data) {
   const priorCanopy = data.B.find((part) => part.k === 'roof' && part.p[0] === 497.9 && part.p[1] === -276.7);
   if (priorCanopy) {
     Object.assign(priorCanopy,{ ref:KENDALL_TRANSIT_REF, n:KENDALL_TRANSIT_REF,
-      m:soffitHeight, h:8.04, p:wingOutline, part:1, kendallTransit:'canopy' });
+      m:soffitHeight, h:Math.max(...canopy.map(([,west,east])=>soffitHeight+.095+(east-west)*.031)), p:wingOutline, part:1, kendallTransit:'canopy' });
     (data.lampKeepouts??=[]).push(plaza);
   }
 }
@@ -211,10 +211,12 @@ function wing(world, group, b) {
       else b.shell.quad(a,c,d,e,seam);
     }
   }
-  const [fore,,foreEnd]=top(canopy[0]);
-  b.shell.quad(fore,foreEnd,[foreEnd[0],Y,foreEnd[2]],[fore[0],Y,fore[2]],seam);
-  const [aft,,aftEnd]=top(canopy.at(-1));
-  b.shell.quad(aftEnd,aft,[aft[0],Y,aft[2]],[aftEnd[0],Y,aftEnd[2]],seam);
+  for (const section of [top(canopy[0]),top(canopy.at(-1)).reverse()]) {
+    for (let j=1;j<section.length;j++) {
+      const a=section[j-1], c=section[j];
+      b.shell.quad(a,c,[c[0],Y,c[2]],[a[0],Y,a[2]],seam);
+    }
+  }
   addFlatPoly(b.soffit,wingOutline,null,Y,aluminum,false);
   for(let z=-295;z<-250.5;z+=.82){
     const [a,c]=crossSection(z);
@@ -246,7 +248,7 @@ function wing(world, group, b) {
     frame.scale.y=(Y-base)/Y;
     frame.updateMatrix();
     columns.setMatrixAt(i,frame.matrix);
-    if(!aboveStairs)world.addRail(x-.034,z,x+.034,z,0,Y,.15);
+    world.addRail(x-.034,z,x+.034,z,base,Y,.15);
   });
   columns.computeBoundingSphere();
   group.add(columns);
@@ -278,7 +280,12 @@ function stripedPavers() {
 
 export function buildKendallTransit(world, group) {
   const records = world.byRef.get(KENDALL_TRANSIT_REF)?.parts;
-  if(!records?.some((part)=>world.data.B[part.i]?.kendallTransit==='canopy')) return;
+  const roof = records?.find(part=>world.data.B[part.i]?.kendallTransit==='canopy');
+  if(!roof) return;
+  roof.roofHeight = (x,z) => {
+    const [west,east] = crossSection(z);
+    return soffitHeight + .095 + .062 * Math.max(0,Math.min(x-west,east-x));
+  };
   world.removeBuildings(part=>world.data.B[part.i]?.kendallTransit==='opening');
   const b = {masonry:new Acc(),glass:new Acc(),metal:new Acc(),shell:new Acc(),soffit:new Acc(),light:new Acc()};
   const stones=new Acc();

@@ -119,14 +119,6 @@ function buildShells(m){
   }
 }
 
-function exposed(world,parts){
-  const all=new Set(parts);
-  return exposedFaces(world,parts,'').filter(f=>{
-    const neighbor=world.solidAt(...xyz(f,(f.lo+f.hi)*0.5,(f.low+f.high)*0.5,0.28));
-    return !all.has(neighbor)||neighbor===f.part;
-  });
-}
-
 function makeBuffers(){
   return {stone:new Acc(),brick:new Acc(true),trim:new Acc(),glass:new Acc(),roof:new Acc(true,7.8),deck:new Acc(),shells:new Map()};
 }
@@ -158,7 +150,7 @@ function horizontal(m,p,roof=C('#8a8e86')){
 
 function parsons(world,root,parts,m){
   const brown=C('#b2ad98');
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const equipment=world.data.B[f.part.i]?.riverType==='parsons-equipment';
     if(equipment){
       plane(m.stone,f,f.lo,f.hi,f.low,f.high,C('#4d5653'));
@@ -217,7 +209,7 @@ function walkerHip(world,m,p){
 }
 
 function walker(world,root,parts,m) {
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     shell(m,f,m.stone,C('#bfb9a5'));
     const wing=world.data.B[f.part.i]?.riverType==='walker-wing';
     if(f.part.top<5)continue;
@@ -283,7 +275,7 @@ function greenEndPanels(m,f,wall){
 
 function green(world,root,parts,m){
   const wall=C('#afaaa0'), silver=C('#acaba0');
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const mode=world.data.B[f.part.i]?.riverType;
     if(!mode)continue;
     shell(m,f,m.stone,wall);
@@ -323,7 +315,7 @@ function green(world,root,parts,m){
 
 function pool(world,root,parts,m){
   const buff=C('#b4a58b'), darkFrame=C('#50635e');
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const entry=f.part.top>7.4&&f.part.top<8.2;
     shell(m,f,m.brick,buff);
     if(entry&&f.L>1.8){
@@ -358,7 +350,7 @@ function landau(world,root,parts,m){
   const concrete=C('#b9b3a2'), linedConcrete=C('#a39e90'), window=C('#536d72');
   const roofBridge=parts.find((p)=>p.base===8 && p.maxx>300);
   const rows=[[0.46,3.35],[4.52,7.26],[8.55,11.21],[12.44,15.15],[16.36,19.06]];
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     shell(m,f,m.stone,concrete);
     const at=(u,v)=>xyz(f,u,0,v);
     const open=(a,b,low,high,div,depth,tone=window)=>{
@@ -517,7 +509,7 @@ function sailingDock(world,m){
 
 function sailing(world,root,parts,m){
   const plaster=C('#b6ad97'), darkRed=C('#7d3e38'), bayBlack=C('#414b46');
-  for(const f of exposed(world,parts)){
+  for(const f of exposedFaces(world,parts)){
     const central=f.part.top>6;
     shell(m,f,m.stone,plaster);
     if(f.nz>0.71&&f.L>2.1)plane(m.stone,f,f.lo,f.hi,dockY,f.low,plaster);

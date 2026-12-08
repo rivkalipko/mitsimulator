@@ -154,6 +154,7 @@ export function buildStreet(scene, world) {
   const poleAcc = new Acc();
   const dark = C('#2b2f33'), yellow = C('#d9a520');
   for (const s of signals) {
+    world.addPost(s.x, s.z, s.y, s.y + 5.20, 0.10);
     addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.16, 5.2, 0.16, s.face, dark);
     const ax = s.x + Math.sin(s.face) * 2.2, az = s.z + Math.cos(s.face) * 2.2;
     addBox(poleAcc, (s.x + ax) / 2, s.y + 5.1, (s.z + az) / 2, 0.1, 0.1, 4.4, s.face, dark);
@@ -186,16 +187,22 @@ export function buildStreet(scene, world) {
   }
   const m4 = new THREE.Matrix4();
   const hm = hydG.map((g, k) => new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: k === 2 ? 0xd6a21e : 0xb3201b, roughness: 0.45, metalness: 0.2 }), hyd.length));
-  hyd.forEach(([x, z], i) => { m4.makeTranslation(x, world.gradeAt(x, z), z); for (const im of hm) im.setMatrixAt(i, m4); });
+  hyd.forEach(([x, z], i) => {
+    const base = world.gradeAt(x, z);
+    world.addPost(x, z, base, base + 0.69, 0.15);
+    m4.makeTranslation(x, base, z);
+    for (const im of hm) im.setMatrixAt(i, m4);
+  });
   hm[0].name = 'Street hydrants';
   const cm = new THREE.InstancedMesh(canG, new THREE.MeshStandardMaterial({ color: 0x2d3b2f, roughness: 0.55, metalness: 0.4 }), cans.length);
   cm.name = 'Street trash cans';
-  cans.forEach(([x, z], i) => { m4.makeTranslation(x, world.gradeAt(x, z), z); cm.setMatrixAt(i, m4); });
-  for (const im of [...hm, cm]) { im.castShadow = false; im.computeBoundingSphere(); im.layers.set(1); group.add(im); }
-  for (const [x, z] of cans) {
+  cans.forEach(([x, z], i) => {
     const base = world.gradeAt(x, z);
-    world.extraColliders?.push({ x, z, r: 0.35, base, top: base + 1 });
-  }
+    world.addPost(x, z, base, base + 0.95, 0.30);
+    m4.makeTranslation(x, base, z);
+    cm.setMatrixAt(i, m4);
+  });
+  for (const im of [...hm, cm]) { im.castShadow = false; im.computeBoundingSphere(); im.layers.set(1); group.add(im); }
 
   const q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   return {

@@ -219,11 +219,14 @@ export class Trees {
       else groups[Math.floor(hash1(i * 2.9) * variants.length)].push(i);
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
-    const place = (mesh, list, k, colorFn) => {
+    const place = (mesh, list, trunkHeight = 0, colorFn) => {
       list.forEach((i, j) => {
         const s = 0.78 + hash1(i * 1.3) * 0.55;
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash1(i * 7.7) * Math.PI * 2);
-        m.compose(p.set(T[i * 2], world.gradeAt(T[i * 2], T[i * 2 + 1]), T[i * 2 + 1]), q, sc.set(s, s * (0.9 + hash1(i * 5.1) * 0.25), s));
+        const x = T[i * 2], z = T[i * 2 + 1];
+        const grade = world.terrainCutAt(x, z)?.planting?.(x, z) ?? world.gradeAt(x, z);
+        m.compose(p.set(x, grade, z), q, sc.set(s, s * (0.9 + hash1(i * 5.1) * 0.25), s));
+        if (trunkHeight) world.addPost(x, z, grade - 0.2 * sc.y, grade + trunkHeight * sc.y, 0.21 * s);
         mesh.setMatrixAt(j, m);
         if (colorFn) mesh.setColorAt(j, colorFn(i, col));
       });
@@ -235,15 +238,15 @@ export class Trees {
       const list = groups[k]; if (!list.length) return;
       const crown = new THREE.InstancedMesh(crownGeometry(100 + k * 31, v), leafMat, list.length);
       crown.customDepthMaterial = depthMat; crown.castShadow = true; crown.receiveShadow = true;
-      place(crown, list, k, (i, c) => c.copy(pal[crownColorIndex(i, pal.length)]).multiplyScalar(0.85 + hash1(i * 8.1) * 0.3));
+      place(crown, list, 0, (i, c) => c.copy(pal[crownColorIndex(i, pal.length)]).multiplyScalar(0.85 + hash1(i * 8.1) * 0.3));
       const trunk = new THREE.InstancedMesh(trunkGeometry(200 + k, v.h, false), barkMat, list.length);
       trunk.castShadow = true; trunk.receiveShadow = true;
-      place(trunk, list, k);
+      place(trunk, list, v.h);
       scene.add(crown, trunk); this.meshes.push(crown, trunk);
     });
     if (bare.length) {
       const bm = new THREE.InstancedMesh(trunkGeometry(300, 4.4, true), barkMat, bare.length); bm.castShadow = true;
-      place(bm, bare, 0); scene.add(bm); this.meshes.push(bm);
+      place(bm, bare, 4.4); scene.add(bm); this.meshes.push(bm);
       if (season === 'fall' || season === 'winter') {
         // a few clinging leaves on bare trees
         const sparse = new THREE.InstancedMesh(crownGeometry(400, { rx: 3, ry: 2.6, clusters: 4, perCluster: 4, size: 1.8, cy: 6.4 }), leafMat, bare.length);
@@ -260,7 +263,7 @@ export class Trees {
       cg.computeBoundingSphere();
       const mesh = new THREE.InstancedMesh(cg, leafMat, conifers.length); mesh.customDepthMaterial = depthMat; mesh.castShadow = true; mesh.receiveShadow = true;
       place(mesh, conifers, 0, (i, c) => c.set('#2f4a30').multiplyScalar(0.9 + hash1(i) * 0.3));
-      const tr = new THREE.InstancedMesh(trunkGeometry(500, 2.2, false), barkMat, conifers.length); place(tr, conifers, 0);
+      const tr = new THREE.InstancedMesh(trunkGeometry(500, 2.2, false), barkMat, conifers.length); place(tr, conifers, 2.2);
       scene.add(mesh, tr); this.meshes.push(mesh, tr);
     }
     if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...bare], T);
