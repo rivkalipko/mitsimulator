@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, ringArea } from './world.js';
+import { Acc, addBox, addFlatPoly, addWalls, clipHalf, gableFor, hash1, offsetRing, ringArea } from './world.js';
 import { campusBrickMaterial, exposedFaces } from './west-campus-buildings.js';
 import { BROWN_BUILDING, buildBrownBuilding, prepareBrownBuilding } from './north-vassar-brown.js';
 import { textTexture } from './textures.js';
@@ -706,6 +706,34 @@ function exteriorParts(world, ref) {
     !part.ring.every((coord, i) => coord === annex.ring[i]));
 }
 
+function addGabledRoof(world, s, part, color) {
+  // The aerials show a continuous longitudinal ridge on the N9 workshop and NW12 wing.
+  part.roof = 'gable';
+  part.gable = gableFor(part.ring);
+  const endColor = C(part.ref === 'N9' ? '#938151' : '#ae9364');
+  for (const side of [-1, 1]) {
+    const half = clipHalf(part.ring, part.gable, side);
+    if (half.length < 6) continue;
+    const contour = [];
+    for (let i = 0; i < half.length; i += 2) contour.push(new THREE.Vector2(half[i], half[i + 1]));
+    const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+    const ridge = contour.map(({ x, y: z }) => [x, world.roofAt(part, x, z), z]);
+    for (const [i, j, k] of triangles) {
+      // Earcut winds counterclockwise in XZ, so reverse it for an upward-facing roof.
+      s.roof.tri(...ridge[i], ...ridge[k], ...ridge[j], color);
+    }
+    // The outer boundary is split at the ridge by clipHalf, so each end wall has a straight top.
+    if (ringArea(half) > 0) ridge.reverse();
+    for (let i = 0; i < ridge.length; i++) {
+      const a = ridge[i], b = ridge[(i + 1) % ridge.length];
+      if (Math.abs(a[1] - part.top) < 1e-6 && Math.abs(b[1] - part.top) < 1e-6) continue;
+      const lowA = [a[0], part.wallTop, a[2]], lowB = [b[0], part.wallTop, b[2]];
+      if (b[1] > part.wallTop + 1e-6) s.skin.tri(...lowA, ...lowB, ...b, endColor);
+      if (a[1] > part.wallTop + 1e-6) s.skin.tri(...lowA, ...b, ...a, endColor);
+    }
+  }
+}
+
 export function buildNorthBuildingAudit(world) {
   const group = new THREE.Group();
   group.name = 'North and Northwest campus exterior reconstructions';
@@ -722,7 +750,11 @@ export function buildNorthBuildingAudit(world) {
       const roof = src.northStyle === 'screen' || src.northStyle === 'cap' ? C('#c1c3bd') :
         ref === 'N9' && part.top > 6 ? C('#836b60') :
         ['N52','NW13','NW14','NW17','NW22','NW61','NW20'].includes(ref) ? palette.asphalt : palette.roof;
-      addFlatPoly(s.roof,part.ring,part.holes,part.top,roof);
+      if (src.r === 'gabled' && part.rh > 0 && !part.holes.length) {
+        addGabledRoof(world, s, part, ref === 'NW12' ? palette.asphalt : roof);
+      } else {
+        addFlatPoly(s.roof,part.ring,part.holes,part.top,roof);
+      }
       if (ref === 'N16' && part.base >= 26.9 && part.ring.length >= 30) {
         const fan = offsetRing(part.ring,-0.31);
         addFlatPoly(s.roof,fan,null,part.top+.024,C('#676b66'));

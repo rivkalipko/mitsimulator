@@ -250,6 +250,57 @@ function synthetic(world, rec) {
   return b;
 }
 
+// Slice the rendered geodesic panels at player height. Opposite hemispheres are symmetric about the equator.
+function radomeCollision(dome) {
+  const { x, y, z } = dome.position, positions = dome.geometry.attributes.position;
+  const edges = [], upperPlanes = [], levels = new Set(), seen = new Set();
+  for (let i = 0; i < positions.count; i += 3) {
+    const tri = [0, 1, 2].map(j => new THREE.Vector3().fromBufferAttribute(positions, i + j));
+    const plane = new THREE.Plane().setFromCoplanarPoints(...tri);
+    if (plane.normal.y > 1e-5) upperPlanes.push(plane);
+    for (let j = 0; j < 3; j++) {
+      let a = tri[j], b = tri[(j + 1) % 3];
+      if (a.y > b.y) [a, b] = [b, a];
+      if (b.y - a.y < 1e-5) continue;
+      const key = [a.x,a.y,a.z,b.x,b.y,b.z].map(t => Math.round(t * 1e4)).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key); levels.add(a.y); levels.add(b.y);
+      edges.push({ a, b });
+    }
+  }
+  const elevations = [...levels].sort((a, b) => a - b);
+  const bands = [];
+  for (let i = 1; i < elevations.length; i++) {
+    const low = elevations[i - 1], high = elevations[i];
+    if (high - low < 1e-5) continue;
+    const middle = (low + high) / 2;
+    const crossings = edges.filter(({ a, b }) => a.y < middle && b.y > middle).map(({ a, b }) => {
+      const dx = (b.x - a.x) / (b.y - a.y), dz = (b.z - a.z) / (b.y - a.y);
+      const mx = a.x + dx * (middle - a.y), mz = a.z + dz * (middle - a.y);
+      return { a, dx, dz, angle: Math.atan2(mz, mx) };
+    }).sort((a, b) => a.angle - b.angle);
+    bands.push({ high, crossings, ring: new Float64Array(crossings.length * 2) });
+  }
+  const contactRing = (feet, head) => {
+    const h = THREE.MathUtils.clamp(y, feet, head) - y;
+    const band = bands.find(b => b.high >= h) || bands[bands.length - 1];
+    for (let i = 0; i < band.crossings.length; i++) {
+      const { a, dx, dz } = band.crossings[i];
+      band.ring[i * 2] = x + a.x + dx * (h - a.y);
+      band.ring[i * 2 + 1] = z + a.z + dz * (h - a.y);
+    }
+    return band.ring;
+  };
+  function roofHeight(px, pz) {
+    let height = Infinity;
+    for (const { normal, constant } of upperPlanes) {
+      height = Math.min(height, (-constant - normal.x * (px - x) - normal.z * (pz - z)) / normal.y);
+    }
+    return y + height;
+  }
+  return { ring: contactRing(y, y).slice(), base: y + elevations[0], top: y + elevations.at(-1), contactRing, roofHeight };
+}
+
 function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color) {
   fbox(acc, F, t, d, y, width, height, depth, color);
   const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([side, end]) =>
@@ -589,8 +640,10 @@ export function buildLandmarks(scene, world) {
     dome.position.set(x, top + 4.6, z); dome.castShadow = true; group.add(dome);
     addBox(stone, x, top + 1.3, z, 6.5, 2.6, 6.5, 0, C('#b9b6ad'));
     for (let k = 0; k < 3; k++) addBox(stone, x + 9 + k * 1.2, top + 3, z - 6 + k * 3, 0.15, 6, 0.15, 0, C('#5a5d61'));
-    const ring = []; for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; ring.push(x + Math.cos(a) * 4.2, z + Math.sin(a) * 4.2); }
-    synthetic(world, { ring, base: top, top: top + 9.6, rh: 5.2, roof: 'dome', R: 5.0, Rmax: 5.2, cx: x, cz: z, name: '54 Green Building', ref: '54' });
+    const identity = { name: '54 Green Building', ref: '54' };
+    synthetic(world, { ...identity, ...radomeCollision(dome) });
+    synthetic(world, { ...identity, base: top, top: top + 2.6,
+      ring: [x-3.25,z-3.25, x+3.25,z-3.25, x+3.25,z+3.25, x-3.25,z+3.25] });
   }
 
   // ---------------- MIT Chapel bell spire
@@ -998,6 +1051,19 @@ export function buildLandmarks(scene, world) {
       const wall = C('#b1a58c'), trim = C('#c8bca1'), returns = C('#90836e'), pale = C('#c8b99c');
       const dark = C('#253331'), metal = C('#757d77');
       const r = upper.ring, sign = Math.sign(ringArea(r)), eave = upper.wallTop, flareTop = upper.base, flareBase = 6.15, inset = 2.55;
+      const bottomRing = offsetRing(r, -inset);
+      const lower = parts.find(p => p.base === 0), oldFlare = parts.find(p => p.base > 6 && p.top === flareTop);
+      if (lower && oldFlare) {
+        lower.top = lower.wallTop = flareBase;
+        world.removeBuildings(p => p === oldFlare);
+        const section = new Float64Array(r.length);
+        const contactRing = (feet, head) => {
+          const amount = THREE.MathUtils.clamp((head - flareBase) / (flareTop - flareBase), 0, 1);
+          for (let i = 0; i < r.length; i++) section[i] = bottomRing[i] + amount * (r[i] - bottomRing[i]);
+          return section;
+        };
+        synthetic(world, { name: upper.name, ref: 'E53', ring: r, base: flareBase, top: flareTop, contactRing });
+      }
       const treads = 7, going = 0.36, landing = 0.75, run = landing + (treads - 1) * going;
       const recess = (F, mid, outer, y0, y1, variation) => {
         const inner = outer * 0.77, deep = -0.48;
@@ -1033,11 +1099,11 @@ export function buildLandmarks(scene, world) {
           const y = centerDoor ? threshold : Math.max(1.5, grade + 0.40);
           const d = centerDoor ? baseD - 0.45 : baseD + 0.025;
           wallPanel(glass, F, t - lowerW / 2 + column, t + lowerW / 2 - column, d, y, 5.04, dark);
-          fbox(concrete, F, t - lowerW / 2, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
+          solidFacadeBox(concrete, world, F, t - lowerW / 2, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
           fbox(concrete, F, t, baseD, (y + bottom) / 2, lowerW - column, y - bottom, 0.20, trim);
           for (let a = 1; a <= 2; a++) fbox(concrete, F, t + (a - 1.5) * lowerW / 3, d + 0.044, (y + 5.04) / 2, 0.043, 5.04 - y, 0.07, metal);
         }
-        fbox(concrete, F, baseHalf, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
+        solidFacadeBox(concrete, world, F, baseHalf, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
 
         const count = Math.round(width / 1.48), bay = width / count, outer = bay * 0.43;
         wallPanel(concrete, F, -half, half, -0.6, flareTop, eave, returns);
@@ -1107,6 +1173,8 @@ export function buildLandmarks(scene, world) {
       };
       const cast = new THREE.Mesh(concrete.geometry(), boardConcrete);
       const windows = new THREE.Mesh(glass.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.44 }));
+      cast.name = 'Hermann Building concrete walls and stairs';
+      windows.name = 'Hermann Building glazing';
       cast.castShadow = cast.receiveShadow = true;
       windows.receiveShadow = true;
       group.add(cast, windows);

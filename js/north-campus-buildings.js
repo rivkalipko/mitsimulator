@@ -270,6 +270,23 @@ function frontDistance(f, x, z) {
   return (x - ax) * f.nx + (z - az) * f.nz;
 }
 
+function uncoveredInfillSpans(f) {
+  const [ax, , az] = f.at(0, 0, 0), [bx, , bz] = f.at(f.length, 0, 0);
+  const along = ([x, , z]) => (x - ax) * f.nz - (z - az) * f.nx;
+  let spans = [[0, f.length]];
+  for (const front of [...albanyFront, mainFront]) {
+    if (Math.abs(frontDistance(front, ax, az) + .075) >= .012 ||
+        Math.abs(frontDistance(front, bx, bz) + .075) >= .012) continue;
+    // The half-plane clipping the footprint continues past the street façade.
+    // Omit only the span backed by the authored wall or its portal.
+    const a = along(front.at(0, 0, 0)), b = along(front.at(front.length, 0, 0));
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    spans = spans.flatMap(([left, right]) => [[left, Math.min(right, lo)], [Math.max(left, hi), right]]
+      .filter(([start, end]) => end - start > .01));
+  }
+  return spans;
+}
+
 export function prepareNorthCampusBuildings(data) {
   // These two lawns are modelled on the raised Picower terrace instead of at street grade.
   data.G = data.G.filter(([x, z]) => !(x === 67.2 && z === -277.1) && !(x === 86.1 && z === -284.5));
@@ -732,11 +749,10 @@ function buildBrainAndCognitiveSciences(world, group) {
       plate(roof, b.ring, b.top, b.base > 0 ? b.top - b.base : 0.18, color('#aeaaa0'));
       if (b.base > 0) continue;
       exposedFaces(b.ring, (f) => {
-        const [ax, , az] = f.at(0, 0, 0), [bx, , bz] = f.at(f.length, 0, 0);
-        if ([...albanyFront, mainFront].some((front) => Math.abs(frontDistance(front, ax, az) + 0.075) < 0.012 &&
-            Math.abs(frontDistance(front, bx, bz) + 0.075) < 0.012)) return;
-        curtainWall(glass, trim, f, 0, f.length, 0.028, 0.12, b.top - 0.15, false);
-        panel(stone, f, 0, f.length, 0.003, -0.02, 0.12, color('#aea79a'));
+        for (const [lo, hi] of uncoveredInfillSpans(f)) {
+          curtainWall(glass, trim, f, lo, hi, 0.028, 0.12, b.top - 0.15, false);
+          panel(stone, f, lo, hi, 0.003, -0.02, 0.12, color('#aea79a'));
+        }
       });
       continue;
     }

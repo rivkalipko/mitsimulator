@@ -64,6 +64,25 @@ function builtDomeHeight(part, x, z) {
   return part.wallTop + part.rh * THREE.MathUtils.lerp(Math.cos(near), Math.cos(far), t);
 }
 
+function peakedRoofHeight(part, x, z) {
+  // Each roof face joins an eave to the common peak. Concave footprints can overlap in plan.
+  const { ring, cx, cz } = part;
+  let peakWeight = 0;
+  for (let i = 0; i < ring.length; i += 2) {
+    const j = (i + 2) % ring.length;
+    const ax = ring[i], az = ring[i + 1];
+    const ex = ring[j] - ax, ez = ring[j + 1] - az;
+    const px = cx - ax, pz = cz - az;
+    const det = ex * pz - ez * px;
+    if (Math.abs(det) < 1e-9) continue;
+    const dx = x - ax, dz = z - az;
+    const eaveWeight = (dx * pz - dz * px) / det;
+    const weight = (ex * dz - ez * dx) / det;
+    if (eaveWeight >= -1e-8 && eaveWeight + weight <= 1 + 1e-8) peakWeight = Math.max(peakWeight, weight);
+  }
+  return part.wallTop + part.rh * Math.min(1, peakWeight);
+}
+
 export function ringArea(r) {
   let s = 0; const n = r.length;
   for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; s += r[i] * r[j + 1] - r[j] * r[i + 1]; }
@@ -88,7 +107,7 @@ function boundaryKey(ring) {
   return edges.sort().join(';');
 }
 // Gabled roof for a small house: ridge along the long axis of the footprint's oriented box.
-function gableFor(ring) {
+export function gableFor(ring) {
   const n = ring.length / 2; let best = 0, ax = 1, az = 0;
   for (let k = 0; k < n; k++) { const i = k * 2, j = ((k + 1) % n) * 2; const dx = ring[j] - ring[i], dz = ring[j + 1] - ring[i + 1]; const l = Math.hypot(dx, dz); if (l > best) { best = l; ax = dx / l; az = dz / l; } }
   const ext = (ux, uz) => { let a = Infinity, b = -Infinity; for (let k = 0; k < ring.length; k += 2) { const s = ring[k] * ux + ring[k + 1] * uz; a = Math.min(a, s); b = Math.max(b, s); } return [a, b]; };
@@ -108,7 +127,7 @@ function clipBand(ring, g, a, b) { // keep the part of the ring with a <= s <= b
 // buildings whose real roofs are vaults: Rockwell Cage (a converted aircraft hangar)
 // and the Linde Music Building's three brick volumes, whose curved roofs echo Kresge
 const VAULTS = { W33: { rh: 5.5, color: '#a2a7a5', endColor: '#d8d8ce' }, W18: { rh: 3.2, min: 150, color: '#8b4434' } };
-function clipHalf(ring, g, side) {
+export function clipHalf(ring, g, side) {
   const out = []; const n = ring.length / 2; const S = (x, z) => ((x - g.ox) * -g.az + (z - g.oz) * g.ax) * side;
   for (let k = 0; k < n; k++) {
     const i = k * 2, j = ((k + 1) % n) * 2; const ax = ring[i], az = ring[i + 1], bx = ring[j], bz = ring[j + 1];
@@ -610,9 +629,8 @@ export class World {
       return b.wallTop + b.rh * Math.max(0, fraction);
     }
     if (b.roof === 'shell') { const s = b.shell; return Math.max(0, Math.sqrt(Math.max(0, s.R * s.R - (x - s.ox) ** 2 - (z - s.oz) ** 2)) - s.h0); }
-    const d = Math.hypot(x - b.cx, z - b.cz);
-    if (b.roof === 'dome' || b.roof === 'onion') { const q = d / Math.max(b.R, 0.5); return q >= 1 ? b.wallTop : b.wallTop + b.rh * Math.sqrt(1 - q * q); }
-    return b.wallTop + b.rh * Math.max(0, 1 - d / Math.max(b.Rmax, 0.5));
+    if (b.roof === 'dome' || b.roof === 'onion') { const q = Math.hypot(x - b.cx, z - b.cz) / Math.max(b.R, 0.5); return q >= 1 ? b.wallTop : b.wallTop + b.rh * Math.sqrt(1 - q * q); }
+    return b.rh > 0.2 ? peakedRoofHeight(b, x, z) : b.top;
   }
   isWater(x, z) { return this.typeAt(x, z) === 1; }
   waterAtHeight(x, z, feetY) {
@@ -750,9 +768,11 @@ export class World {
       for (const b of this.cands(p.x, p.z)) {
         if (y + height <= b.base + 0.05) continue;
         if (p.x < b.minx - r || p.x > b.maxx + r || p.z < b.minz - r || p.z > b.maxz + r) continue;
-        const inside = this.inside(b, p.x, p.z);
+        if (b.contactRing && y >= b.top - 0.01) continue;
+        const section = b.contactRing?.(y, y + height);
+        const inside = section ? pip(p.x, p.z, section) : this.inside(b, p.x, p.z);
         let best = Infinity, bx = 0, bz = 0;
-        const rings = b.holes.length ? [b.ring, ...b.holes] : [b.ring];
+        const rings = section ? [section] : b.holes.length ? [b.ring, ...b.holes] : [b.ring];
         for (const ring of rings) {
           const n = ring.length;
           for (let i = 0; i < n; i += 2) {
@@ -764,9 +784,12 @@ export class World {
         if (!inside && best >= r * r) continue;
         const tapered = b.roofHeight || b.roof === 'shell';
         const x = inside ? p.x : bx, z = inside ? p.z : bz;
-        if (b.baseHeight && y + height <= b.baseHeight(x, z) + 0.05) continue;
-        const blockTop = inside || tapered ? this.roofAt(b, x, z) : b.wallTop;
-        if (y >= blockTop - STEP) continue;
+        if (!section && b.baseHeight && y + height <= b.baseHeight(x, z) + 0.05) continue;
+        const blockTop = section ? b.top : inside || tapered ? this.roofAt(b, x, z) : b.wallTop;
+        if (!section && y >= blockTop - STEP) continue;
+        // A player already supported by a curved roof can walk along its upper surface.
+        if (section && b.roofHeight && prev && this.inside(b, prev.x, prev.z)
+          && y >= b.roofHeight(prev.x, prev.z) - 0.025 && y + STEP >= b.roofHeight(p.x, p.z)) continue;
         const d = Math.sqrt(best) || 1e-4;
         let nx, nz;
         if (inside) { nx = (bx - p.x) / d; nz = (bz - p.z) / d; }
@@ -792,7 +815,9 @@ export class World {
   solidAt(x, y, z) {
     for (const b of this.cands(x, z)) {
       if (y < b.base || y > b.top) continue;
-      if (this.inside(b, x, z) && y >= (b.baseHeight?.(x, z) ?? b.base) && y < this.roofAt(b, x, z)) return b;
+      if (!this.inside(b, x, z)) continue;
+      if (b.contactRing && !pip(x, z, b.contactRing(y, y))) continue;
+      if (y >= (b.baseHeight?.(x, z) ?? b.base) && y < this.roofAt(b, x, z)) return b;
     }
     for (const rail of this.rails.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL)) || []) {
       if (y >= rail.base && y < rail.top && segDist2(x, z, rail.ax, rail.az, rail.bx, rail.bz) < rail.half ** 2) return rail;

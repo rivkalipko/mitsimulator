@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, ringArea } from './world.js';
+import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, pip, ringArea } from './world.js';
 
 const C = (hex) => new THREE.Color(hex);
 const mix = THREE.MathUtils.lerp;
@@ -166,7 +166,12 @@ export function buildLindeMusic(world) {
     const hue = p === maker ? C('#e7bd97') : C('#dcb48d');
     addWalls(brick, p.ring, 0.035, p.top - 0.13, hue, 1, 0, 2.93, 2.46);
     const rim = offsetRing(p.ring, -0.34);
-    addFlatPoly(roofGrass, rim, null, p.top - 0.15, C('#958866'));
+    const planting = p.top - 0.15;
+    p.roof = 'flat';
+    p.rh = 0;
+    p.wallTop = p.top;
+    p.roofHeight = (x, z) => pip(x, z, rim) ? planting : p.top;
+    addFlatPoly(roofGrass, rim, null, planting, C('#958866'));
     addWalls(metal, p.ring, p.top - 0.14, p.top, edge, 1);
     addWalls(metal, rim, p.top - 0.31, p.top, edge, -1);
     for (let i = 0; i < rim.length; i += 2) {

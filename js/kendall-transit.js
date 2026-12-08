@@ -25,7 +25,8 @@ const wingOutline = [
   ...[...canopy].reverse().flatMap(([z, , east]) => [east,z]),
 ];
 const plaza = [484.85,-304.15,504.93,-301.75,501.02,-265.40,498.85,-249.16,480.00,-251.30];
-const elevator = [495.29,-274.64,498.84,-274.28,499.37,-279.68,495.84,-280.02];
+const liftCorners = [[495.34,-274.70,4.67],[498.80,-274.34,4.39],[499.32,-279.64,3.84],[495.83,-279.98,4.90]];
+const elevator = liftCorners.flatMap(([x,z])=>[x,z]);
 
 function stairHouse(label, mouth, back, frontWidth, backWidth) {
   const [x, z] = mouth, [ex, ez] = back;
@@ -160,11 +161,10 @@ function stairGlazing(world, group, b, house, isEscalator) {
   sign(group,'RED LINE  ·  ASHMONT / BRAINTREE',point(0,-.16,2.98),heading,2*W-.57,.18,'#f1efdf');
 }
 
-function elevatorHouse(b) {
-  const corners = [[495.34,-274.70,4.67],[498.80,-274.34,4.39],[499.32,-279.64,3.84],[495.83,-279.98,4.90]];
+function elevatorHouse(b, lift) {
   addWalls(b.masonry,elevator,0,0.27,stone,1);
   for(let i=0;i<4;i++){
-    const [x,z,top]=corners[i], [xx,zz,nextTop]=corners[(i+1)%4];
+    const [x,z,top]=liftCorners[i], [xx,zz,nextTop]=liftCorners[(i+1)%4];
     const edge = Math.hypot(xx-x,zz-z);
     const panes = Math.max(2,Math.round(edge/1.18));
     const P=(u,y)=>[x+(xx-x)*u,y,z+(zz-z)*u];
@@ -177,7 +177,14 @@ function elevatorHouse(b) {
     beam(b.metal,P(0,top),P(1,nextTop),.064,graphite);
     beam(b.metal,P(0,2.32),P(1,2.32),.032,graphite);
   }
-  const roof = corners.map(([x,z,y])=>[x,y,z]);
+  const roof = liftCorners.map(([x,z,y])=>[x,y,z]);
+  if (lift) {
+    // The glass folds along the diagonal from corner 3 to corner 1.
+    const planes = [[3,2,1],[3,1,0]].map(indices => new THREE.Plane().setFromCoplanarPoints(
+      ...indices.map(i=>new THREE.Vector3(...roof[i]))));
+    lift.roofHeight = (x,z) => Math.min(...planes.map(({normal,constant})=>
+      -(normal.x*x+normal.z*z+constant)/normal.y));
+  }
   b.glass.quad(roof[3],roof[2],roof[1],roof[0],tint);
   addBox(b.metal,497.64,2.26,-277.30,1.93,4.00,1.75,-.10,steel);
   addBox(b.metal,497.40,1.15,-276.40,1.09,2.30,.05,-.10,graphite);
@@ -298,7 +305,7 @@ export function buildKendallTransit(world, group) {
   group.add(paving);
   stairGlazing(world,group,b,north,false);
   stairGlazing(world,group,b,south,true);
-  elevatorHouse(b);
+  elevatorHouse(b,records.find(part=>world.data.B[part.i]?.kendallTransit==='lift'));
   wing(world,group,b);
   mesh(group,b.masonry,'Kendall transit stair treads and stone plinths',{roughness:.88,side:THREE.DoubleSide});
   mesh(group,b.glass,'Kendall transit raked glass kiosks',{roughness:.28,metalness:.33,transparent:true,
