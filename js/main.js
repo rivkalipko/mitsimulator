@@ -44,6 +44,9 @@ import { swimmerRipples } from './swim-surface.js';
 const sfx = new Sound();
 
 const $ = (id) => document.getElementById(id);
+function trackGame(event, details = {}) {
+  window.gtag?.('event', event, { game_name: 'mit_simulator', ...details });
+}
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const TAU = Math.PI * 2;
 const miniCanvas = $('minimap'), miniContext = miniCanvas.getContext('2d');
@@ -1137,6 +1140,12 @@ function markerList() {
 }
 function smootsAt(x, z) { return world.bridge.stationAt(x, z) / SMOOT; }
 
+function showRunTracker() {
+  $('tracker').hidden = false; $('tName').textContent = run.name;
+  if (run.countdown) toast(run.name, 'Get ready…');
+  trackGame('level_start', { level_name: run.kind });
+}
+
 function startRun(id) {
   if (id === 'mithenge') { watchMIThenge(); return; }
   if (run) endRun(false);
@@ -1144,7 +1153,7 @@ function startRun(id) {
   if (id === 'sprint') {
     enterCorridor('sprint');
     run = { kind: 'sprint', name: 'Infinite Sprint', t: 0, countdown: 3 };
-    $('tracker').hidden = false; $('tName').textContent = run.name; toast(run.name, 'Get ready…');
+    showRunTracker();
     return;
   }
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = false;
@@ -1160,8 +1169,7 @@ function startRun(id) {
     run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null };
     nextFood();
   }
-  $('tracker').hidden = false; $('tName').textContent = run.name;
-  if (run.countdown) toast(run.name, 'Get ready…');
+  showRunTracker();
 }
 function nextFood() {
   const refs = ACTS.foodRefs; let pick = null, spot = null;
@@ -1265,6 +1273,7 @@ function updateRun(dt) {
 }
 function endRun(success, msg) {
   if (!run) return;
+  trackGame('level_end', { level_name: run.kind, success, run_seconds: Math.round(run.t) });
   if (run.marker) scene.remove(run.marker);
   run = null; $('tracker').hidden = true;
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = true;
@@ -1300,6 +1309,7 @@ function checkTour() {
 function unlock(id) {
   if (progress.ach[id]) return;
   progress.ach[id] = Date.now(); saveProgress();
+  trackGame('unlock_achievement', { achievement_id: id });
   toast('Achievement · ' + ACH[id][0], ACH[id][1], 4.5);
 }
 
@@ -1435,12 +1445,13 @@ function drawMinimap() {
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
 function openMap() {
-  if (state !== 'play') return;
+  if (state !== 'play' || !$('mapView').hidden) return;
   if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
+  trackGame('map_open');
 }
 function resizeBigMap() { const c = $('bigmap'); const dpr = Math.min(2, devicePixelRatio || 1); c.width = innerWidth * dpr | 0; c.height = innerHeight * dpr | 0; }
 function drawBigMap() {
@@ -1740,6 +1751,7 @@ function autoQuality(dt) {
 function startPlay() {
   if (state !== 'title') return;
   state = 'play'; $('title').hidden = true; $('hud').hidden = false;
+  trackGame('game_start');
   sfx.setEnabled(settings.sound, settings.volume); if (settings.sound) sfx.start();
   $('help').hidden = !settings.help; $('fps').hidden = !settings.fps;
   if (touch.active) showTouch();
