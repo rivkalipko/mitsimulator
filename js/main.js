@@ -14,6 +14,7 @@ import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
 import { Sound } from './audio.js';
 import { buildSkyline } from './skyline.js';
+import { buildCitgoSign } from './citgo-sign.js';
 import { buildPrudentialEntrance, preparePrudentialEntrance, PRUDENTIAL_ENTRANCE_REF } from './prudential-entrance.js';
 import { buildFiller } from './filler.js';
 import { Rats } from './collectibles.js';
@@ -78,7 +79,7 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
 camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
 
 let world, sky, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, grass, landmarks, traffic, cyclists, boats, street, rats, geese, birds, squirrels;
-let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit;
+let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit, citgoSign;
 let state = 'loading';
 let inside = false, corridor = null, exits = {};
 let lobby7Passages = [];
@@ -221,6 +222,7 @@ async function boot(hot) {
   buildCampusBenches(scene, world);
   street = buildStreet(scene, world);
   buildSkyline(scene, world);
+  citgoSign = buildCitgoSign(scene, world);
   buildPrudentialEntrance(world);
   buildFiller(scene, world);
   rats = new Rats(scene, world, progress);
@@ -1875,6 +1877,9 @@ function renderScene(dt, view) {
   world.update(dt, time, sky); landmarks?.update?.(dt, time, night);
   westBuildings?.update(dt, time, night); lindeMusic?.update(night); computingBuilding?.update(night);
   eastBuildingAudit?.update(night);
+  // Kenmore Square's LEDs run from dusk until midnight, including during a time-lapse.
+  const evening = gameMinutes % 1440 >= 12 * 60;
+  citgoSign.update(time, evening ? night : 0);
   R3.setExposure(sky.exposure);
   // sun shafts only when the sun is low and in front of the camera, and the sky isn't overcast
   {
