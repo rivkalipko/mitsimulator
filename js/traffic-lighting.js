@@ -62,7 +62,8 @@ export function makeTrafficLighting(scene, capacity) {
       const distance = dir * (car.len / 2 + step / STEPS * length);
       const x = car.x + car.hx * distance, z = car.z + car.hz * distance;
       // Road paint and crosswalk boxes sit up to 4 cm above the asphalt.
-      const y = bridge?.onDeck(x, z) ? bridge.roadHeightAt(x, z) + 0.016 : road.y + 0.044;
+      const y = bridge?.onDeck(x, z) ? bridge.roadHeightAt(x, z) + 0.016
+        : (road.underpass?.height(x, z) ?? road.y) + 0.044;
       positions.setXYZ(i, x - dx, y, z - dz);
       positions.setXYZ(i + 1, x + dx, y, z + dz);
       colors.setXYZ(i, r, g, b);

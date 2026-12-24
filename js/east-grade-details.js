@@ -15,6 +15,7 @@ export const mediaEntryHeight = 1.10;
 export const upperCourtHeight = 1.38;
 const lowerCourtHeight = 0.093;
 const mediaRectangle = (u0, v0, u1, v1) => [mediaAt(u0, v0), mediaAt(u1, v0), mediaAt(u1, v1), mediaAt(u0, v1)].flat();
+const mediaCrossing = { south:6.12, north:8.91, height:0.84, toe:68.12 };
 
 // The tops of the granite stairs and the upper plaza meet along this edge.
 const lowerStairUpperEast = [432.84, -172.0];
@@ -46,8 +47,11 @@ const e25RearWalk = [378.31,-220.38, 380.52,-243.4, 382.03,-248.07, 394.21,-248.
   385.48,-219.95, 382.70,-217.98, 379.10,-218.16];
 const healthEntryStair = [473.14,-199.19, 471.36,-198.2, 471.48,-199.38, 473.04,-200.15];
 const healthSouthStair = [444.71,-127.95, 442.78,-108.61, 440.87,-110.45, 442.31,-128.19];
-const healthEastStair = [479.81,-214.98, 478.89,-206.0, 477.67,-206.11, 478.38,-214.51,
-  478.15,-215.78, 477.30,-216.91, 476.03,-217.54, 476.15,-218.71, 478.23,-217.94, 479.38,-216.71];
+// The east stair and the raised walk must share the same slanted edge.
+// Disjoint outlines left a narrow, full-height trench above the last tread.
+const healthTopNorth = [478.38,-214.51], healthTopSouth = [477.67,-206.11];
+const healthToe = ([x,z]) => [x + 2.38, z + 2.38 * 0.71 / 8.40];
+const healthLandingWest = [475.16,-224.98], healthLandingEast = [479.48,-224.52];
 
 // Along the west planting bed, both footprints follow the same surveyed edge.
 const lowerLawnAtPathNorth = [398.073019, -151.611680];
@@ -74,8 +78,10 @@ const benchEast = [[425.5,-162.56],[428.31,-161.17],[431.26,-158.83],[433.59,-15
 // North Garden footpath 470, curving retaining wall 4303 and south steps 1374.
 const sloanNorthWalk = [746.79,-224.49, 747.93,-231.9, 750.01,-231.42, 750.85,-235.73, 750.37,-241.8,
   748.01,-247.41, 749.77,-249.57, 757.0,-240.56, 763.03,-244.27, 769.82,-246.35,
-  775.16,-246.05, 779.96,-243.87, 783.87,-239.85, 786.32,-233.09, 786.4,-226.57,
-  782.7,-216.36, 785.52,-214.48, 784.15,-212.23, 785.9,-210.87, 783.37,-207.71,
+  775.16,-246.05, 779.96,-243.87, 783.87,-239.85, 786.65,-233.09, 787.22,-226.57,
+  // Follow the mapped curve around the lawn. Keep the eastern footway
+  // inside the paving all the way to the south return of the retaining wall.
+  786.88,-224.04, 785.63,-218.18, 784.63,-215.62, 785.52,-214.48, 784.15,-212.23, 785.9,-210.87, 783.37,-207.71,
   785.71,-205.66, 784.72,-204.72, 785.86,-200.7, 784.01,-200.16, 782.36,-205.8,
   770.72,-202.38, 771.21,-200.7, 764.17,-199.94, 757.61,-201.12, 753.59,-203.02,
   750.05,-205.73, 747.15,-209.12, 745.02,-213.04, 745.09,-211.54, 747.21,-208.22,
@@ -150,10 +156,15 @@ export function addMediaCampusGrades(site) {
   site.add(e25RearWalk,upperCourtHeight,'plaza');
   site.steps(e25RearStair,[407.22,-244.24],[403.91,-244.54],0.21,upperCourtHeight,8,'granite');
 
-  site.add([470.37,-194.40, 471.53,-203.58, 473.18,-206.82, 475.16,-224.98, 478.80,-224.52,
-    477.67,-211.11, 477.45,-206.03, 480.31,-205.80, 479.9,-201.87, 473.20,-199.28, 471.85,-198.98], 1.38,'granite');
+  site.add([470.37,-194.40, 471.53,-203.58, 473.18,-206.82, ...healthLandingWest, ...healthLandingEast,
+    ...healthTopNorth, ...healthTopSouth, 480.31,-205.80, 479.9,-201.87, 473.20,-199.28, 471.85,-198.98], 1.38,'granite');
+  // Tie the sidewalk from Deacon Street into the north end of the walk
+  // instead of stopping at a vertical 1.3 m wall underneath the footpath.
+  site.add([476.72,-239.26, 481.04,-238.80, ...healthLandingEast, ...healthLandingWest],
+    [0.08,0.08,1.38,1.38],'granite');
   site.steps(healthEntryStair,[472.25,-198.69],[472.26,-199.80],0.49,1.38,6,'granite');
-  site.steps(healthEastStair,[479.18,-212.5],[477.80,-212.65],0.37,1.38,6,'granite');
+  site.steps([...healthToe(healthTopNorth), ...healthToe(healthTopSouth), ...healthTopSouth, ...healthTopNorth],
+    healthToe(healthTopNorth),healthTopNorth,0.085,1.38,8,'granite');
   site.add([470.37,-194.40, 474.39,-194.05, 478.3,-192.35, 474.1,-148.22, 465.85,-143.50, 466.78,-154.93],
     gradeBetween([465.9,-143.6],[474.2,-191.4],0.18,1.38), 'lot');
   site.steps(healthSouthStair,[442.79,-118.42],[444.00,-118.30],0.083,0.28,2,'granite');
@@ -168,9 +179,16 @@ export function addMediaCampusGrades(site) {
   site.add(mediaRectangle(-1.92,3.61,0.15,4.56),y,'granite');
 
   site.add(mediaRectangle(59.71,3.0,62.51,12.12),y,'granite');
-  site.steps(mediaRectangle(62.51,3.0,64.48,9.93),mediaAt(64.48,6),mediaAt(62.51,6),0.083,y,7,'granite');
-  site.add(mediaRectangle(64.48,-1.03,65.72,9.93),gradeBetween(mediaAt(64.8,-1.03),mediaAt(64.8,9.93),0.083,y),'granite');
-  site.add(mediaRectangle(62.51,9.93,65.72,12.12),y,'granite');
+  // The mapped east stair used to run through the side of the ramp and both
+  // glass rails. Split the climb around a level crossing on the same route.
+  const {south,north,height,toe} = mediaCrossing;
+  site.steps(mediaRectangle(65.72,south,toe,north),mediaAt(toe,7.5),mediaAt(65.72,7.5),0.083,height,5,'granite');
+  site.add(mediaRectangle(64.48,south,65.72,north),height,'granite');
+  site.steps(mediaRectangle(62.51,3.0,64.48,9.93),mediaAt(64.48,6),mediaAt(62.51,6),height,y,2,'granite');
+  site.add(mediaRectangle(64.48,-1.03,65.72,south),gradeBetween(mediaAt(64.8,-1.03),mediaAt(64.8,south),0.083,height),'granite');
+  site.add(mediaRectangle(64.48,north,65.72,10.94),gradeBetween(mediaAt(64.8,north),mediaAt(64.8,10.94),height,y),'granite');
+  site.add(mediaRectangle(64.48,10.94,65.72,12.12),y,'granite');
+  site.add(mediaRectangle(62.51,9.93,64.48,12.12),y,'granite');
   site.add(mediaRectangle(61.8,12.12,64.61,19.77),gradeBetween(mediaAt(63.2,19.77),mediaAt(63.2,12.12),0.11,y),'granite');
 }
 
@@ -231,11 +249,16 @@ function drawNorthGardenArt(site,group) {
 
 export function drawEastGradeFixtures(site, world, parent) {
   const trim=new Acc(), glass=new Acc();
+  const {south,north,toe} = mediaCrossing;
   benchArc(trim,site,world,benchWest,-1.08);
   benchArc(trim,site,world,benchEast,0.65);
   for (const rail of [
     [mediaAt(-1.82,4.1),mediaAt(-1.82,17.84)], [mediaAt(0.06,4.58),mediaAt(0.06,17.84)],
-    [mediaAt(65.61,-0.84),mediaAt(65.61,11.97)], [mediaAt(64.54,-0.88),mediaAt(64.54,9.91)],
+    [mediaAt(65.66,-0.84),mediaAt(65.66,south)], [mediaAt(64.54,-0.88),mediaAt(64.54,south)],
+    [mediaAt(65.66,north),mediaAt(65.66,11.97)], [mediaAt(64.54,north),mediaAt(64.54,9.91)],
+    [mediaAt(65.66,south+.04),mediaAt(toe-.08,south+.04)], [mediaAt(65.66,north-.04),mediaAt(toe-.08,north-.04)],
+    [[480.92,-238.65],[479.36,-224.55]], [[479.36,-224.55],[478.28,-214.63]],
+    [[478.28,-214.40],[480.63,-214.20]], [[477.62,-206.25],[479.96,-206.05]],
     [[501.4,-90.18],[562.78,-118.13]], [[564.15,-114.37],[570.31,-87.98]],
   ]) slabRail(trim,glass,site,world,rail,rail[0][0]<450);
   const ash=new THREE.Color('#c7bda9');

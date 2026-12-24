@@ -195,8 +195,15 @@ function walkerHip(world,m,p){
     const order=c0>0?[v0,v1,v2]:[v0,v2,v1];
     m.roof.tri(...order.flat(),C('#777f77'));
   }
-  (world.extraGround??=[]).push((x,z)=>{
-    if(!pip(x,z,p.ring))return null;
+  // Use the same six triangles for footing, wall contact, camera and harpoon.
+  // The previous ground-only override left the space above the eaves hollow.
+  p.wallTop = p.top;
+  p.top = center[1];
+  p.rh = p.top - p.wallTop;
+  p.roof = 'hip';
+  const building = world.byRef.get(p.ref);
+  building.top = Math.max(building.top, p.top);
+  p.roofHeight = (x,z) => {
     for(const [a,b,c]of faces){
       const det=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);
       if(Math.abs(det)<0.001)continue;
@@ -204,8 +211,8 @@ function walkerHip(world,m,p){
       const v=((c[2]-a[2])*(x-c[0])+(a[0]-c[0])*(z-c[2]))/det;
       if(u>=-0.001&&v>=-0.001&&u+v<=1.001)return u*a[1]+v*b[1]+(1-u-v)*c[1];
     }
-    return null;
-  });
+    return p.wallTop;
+  };
 }
 
 function walker(world,root,parts,m) {

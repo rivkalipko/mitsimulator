@@ -13,7 +13,7 @@ import { buildGrandJunction, GRAND_JUNCTION } from './grand-junction.js';
 import { AUDITED_ROOF_COLORS } from './campus-roof-colors.js';
 import { cutGroundGeometry, footwayCuts, terrainWaterPlane, triangulateTerrainCuts } from './terrain-cuts.js';
 import { buildKresgeOval, kresgeOvalHeight, kresgeOvalMatches, STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
-import { fixtureLanes, footprintBounds } from './fixture-clearance.js';
+import { footprintOverlaps, fixtureLanes, footprintBounds, junctionFootprints } from './fixture-clearance.js';
 import { buildMaclaurinCourtFace, isMaclaurinCourtFace } from './maclaurin-courtyard.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { LawnPlacement } from './lawn-placement.js';
@@ -473,7 +473,10 @@ export class World {
     this.site = opts.site;
     this.terrainCuts = (opts.terrainCuts ?? []).map(cut => ({ ...cut, ...footprintBounds(cut.ring) }));
     this.rails = new Map();
-    this.bridge = createHarvardBridge(data.bridge);
+    this.bridge = createHarvardBridge(data.bridge, data.R);
+    if (this.bridge) for (const cut of [this.bridge.passage, this.bridge.storrow]) {
+      if (cut) this.terrainCuts.push({ ...cut, ...footprintBounds(cut.ring) });
+    }
     prepareNextCourtyard(data);
     this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
     if (this.site) this.data.A.push(...this.site.areas);
@@ -596,12 +599,15 @@ export class World {
     this.greatDome = gd;
   }
   cands(x, z) { return this.hash.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL)) || []; }
-  addBuilding(rec) {
-    this.buildings.push(rec);
+  indexSolid(rec) {
     const ix0 = Math.floor((rec.minx - 2) / CELL), ix1 = Math.floor((rec.maxx + 2) / CELL), iz0 = Math.floor((rec.minz - 2) / CELL), iz1 = Math.floor((rec.maxz + 2) / CELL);
     for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
       const key = ix * 100003 + iz; let a = this.hash.get(key); if (!a) { a = []; this.hash.set(key, a); } a.push(rec);
     }
+  }
+  addBuilding(rec) {
+    this.buildings.push(rec);
+    this.indexSolid(rec);
     if (rec.ref) { let g = this.byRef.get(rec.ref); if (!g) { g = { ref: rec.ref, name: rec.name, parts: [], cx: rec.cx, cz: rec.cz, area: rec.area, top: rec.top, label: '' }; this.byRef.set(rec.ref, g); } g.parts.push(rec); g.top = Math.max(g.top, rec.top); }
   }
   removeBuildings(pred) {
@@ -849,6 +855,46 @@ export class World {
     return best ? { b: best, d: Math.sqrt(bd) } : null;
   }
 
+  // Roof machinery must sit on one continuous slab. Testing just four
+  // corners misses narrow internal courts and notches in concave roofs.
+  canPlaceUnit(b, x, z, sx, sy, sz) {
+    const w = sx / 2 + 1.2, d = sz / 2 + 1.2;
+    const bounds = [x-w,z-d,x+w,z-d,x+w,z+d,x-w,z+d];
+    for (let k = 0; k < 8; k += 2) if (!this.inside(b,bounds[k],bounds[k+1])) return false;
+    for (let k = 0; k < b.ring.length; k += 2) {
+      if (Math.abs(b.ring[k]-x) < w && Math.abs(b.ring[k+1]-z) < d) return false;
+    }
+    if (b.holes.some(hole => footprintOverlaps(hole, bounds))) return false;
+    return !this.cands(x,z).some(other => other !== b && other.top > b.top + .01 &&
+      other.base < b.top + sy + .3 && footprintOverlaps(other.ring, bounds));
+  }
+
+  placeUnit(acc, roof, x, z, sx, sy, sz, color) {
+    const w = sx/2, d = sz/2, base = roof.top, top = base + sy;
+    const ring = [x-w,z-d, x+w,z-d, x+w,z+d, x-w,z+d];
+    // Keep mechanical equipment out of the map and building directory.
+    const unit = { ring, minx:x-w, maxx:x+w, minz:z-d, maxz:z+d, cx:x, cz:z,
+      i:-1, kind:'equipment', ref:'', name:'', holes:[], base, top, wallTop:top, roof:'flat' };
+    this.indexSolid(unit);
+    this.roofUnits.push(unit);
+    const dark = C('#464e54');
+    addBox(acc, x, base+.09, z, sx-.10, .18, sz-.10, 0, dark);
+    addBox(acc, x, base+.09+sy/2, z, sx, sy-.18, sz, 0, color);
+    // Flush grilles and louvres on the housing, batched into the roof tile.
+    const grate = C('#5b636a');
+    const grille = (a,b,c,d) => acc.quad(a,b,c,d,grate);
+    const h = top + .012;
+    for (let i = 0; i < 5; i++) {
+      const l = x - w*.78 + sx*.16*i, r = l + sx*.13;
+      grille([l,h,z-d*.68], [l,h,z+d*.68], [r,h,z+d*.68], [r,h,z-d*.68]);
+      const y = base + sy*(.24 + .124*i);
+      for (const sign of [-1,1]) {
+        const a = x - sign*w*.76, b = x + sign*w*.76, f = z + sign*(d+.015);
+        grille([a,y,f],[b,y,f],[b,y+sy*.084,f],[a,y+sy*.084,f]);
+      }
+    }
+  }
+
   // ---------------- buildings: meshes
   buildBuildings() {
     const F = this.facades;
@@ -868,6 +914,7 @@ export class World {
     const sph = new THREE.SphereGeometry(1, DOME_COLUMNS, DOME_RINGS, 0, TAU, 0, Math.PI / 2).toNonIndexed();
     const sp = sph.attributes.position.array, sn = sph.attributes.normal.array;
     const roofGrey = [C('#ffffff'), C('#efefec'), C('#e2e2df'), C('#d6d5d0'), C('#c9c6bd')];
+    this.roofUnits = [];
     const unitC = [C('#c9cbcd'), C('#b4b7ba'), C('#9fa3a7'), C('#d6d6d2')];
     const gd = this.greatDome;
     let setback10;
@@ -966,10 +1013,8 @@ export class World {
               const sx = 2 + hash1(i * 9 + k) * 5, sz = 1.6 + hash1(i * 11 + k) * 4, sy = 1.1 + hash1(i * 13 + k) * 2.4;
               for (let tries = 0; tries < 6; tries++) {
                 const x = b.minx + hash1(i * 17 + k * 3 + tries) * (b.maxx - b.minx), z = b.minz + hash1(i * 19 + k * 5 + tries) * (b.maxz - b.minz);
-                const ok = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([a, c]) => this.inside(b, x + a * (sx / 2 + 1.2), z + c * (sz / 2 + 1.2)));
-                if (!ok) continue;
-                addBox(t.trim, x, b.top + sy / 2, z, sx, sy, sz, 0, pick(unitC, hash1(i + k * 7)));
-                if (sy < 2) addBox(t.trim, x, b.top + sy + 0.05, z, sx * 0.5, 0.1, sz * 0.5, 0, C('#3a3d40'));
+                if (!this.canPlaceUnit(b, x, z, sx, sy, sz)) continue;
+                this.placeUnit(t.trim, b, x, z, sx, sy, sz, pick(unitC, hash1(i + k * 7)));
                 break;
               }
             }
@@ -1133,6 +1178,7 @@ export class World {
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, 2.4), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
+    const cycles = new Acc(true, GT.asphalt.size), carriageway = new Acc();
     const unpavedPaths = new Acc(true, walks.uvs);
     const RC = {
       motorway: C('#eeeeee'), trunk: C('#eeeeee'), primary: C('#f2f2f2'), secondary: C('#f5f5f5'), tertiary: C('#f7f7f7'),
@@ -1147,12 +1193,13 @@ export class World {
         const y = onBridge ? 0.14 : 0.06;
         if (r.k === 'pedestrian') addRibbon(bricks, r.p, r.w, y + 0.007, C('#ffffff'));
         else if (r.k === 'path') addRibbon(unpavedPaths, r.p, r.w, y, C('#d8c8a8'));
-        else if (r.k === 'cycleway') addRibbon(roads, r.p, r.w, y - 0.006, C('#c48a7c'));
+        else if (r.k === 'cycleway') addRibbon(cycles, r.p, r.w, y - 0.006, C('#c48a7c'));
         else addRibbon(walks, r.p, r.w, y, C('#ffffff'));
         continue;
       }
       const y = onBridge ? 0.12 : 0.04;
       addRibbon(roads, r.p, r.w, y, RC[r.k] || RC.service);
+      if (r.w >= 7 && !onBridge) addRibbon(carriageway, r.p, r.w, y, white);
       const major = ['primary', 'secondary', 'trunk', 'tertiary', 'motorway'].includes(r.k);
       if (major && r.w >= 9) {
         addRibbon(marks, r.p, 0.13, y + 0.012, yellow, 0.14); addRibbon(marks, r.p, 0.13, y + 0.012, yellow, -0.14);
@@ -1172,8 +1219,13 @@ export class World {
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -8 });
     const roadCuts = this.site?.roadCuts ?? [];
     const roadCutters = roadCuts.length ? [...cutters, ...triangulateTerrainCuts(roadCuts)] : cutters;
-    for (const [a, m] of [[roads, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
-      const cuts = a === unpavedPaths ? [...roadCutters, ...footwayCuts(new Float32Array(walks.pos))] : roadCutters;
+    // Crosswalk bars belong on asphalt. Stop sidewalk ribbons at the curb
+    // and remove lane striping and stray cycleway ends in intersections.
+    const walkCuts = [...roadCutters, ...footwayCuts(new Float32Array(carriageway.pos)).map(({ points, bounds }) => ({ points, bounds }))];
+    const paintCuts = [...roadCutters, ...triangulateTerrainCuts(junctionFootprints(d.R))];
+    for (const [a, m] of [[roads, roadMat], [cycles, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
+      const cuts = a === roads ? roadCutters : a === marks || a === cycles ? paintCuts :
+        a === unpavedPaths ? [...walkCuts, ...footwayCuts(new Float32Array(walks.pos))] : walkCuts;
       const geometry = cutGroundGeometry(a.geometry(), cuts);
       if (a !== marks) this.lawnPlacement.addGround(geometry, true);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
@@ -1308,7 +1360,7 @@ export class World {
           if (foot && x > 731 && x < 795 && z > -163 && z < -130 && this.gradeAt(x, z) > 1) continue;
           if (this.data.lampKeepouts?.some((ring) => pip(x, z, ring))) continue;
           const grade = this.gradeAt(x, z);
-          if (this.isLand(x, z) && !this.solidAt(x, grade + 1, z) && !this.solidAt(x, grade + 4.80, z) && !lanes.near(x, z, 0.23)) pts.push(x, z);
+          if (this.isLand(x, z) && !this.solidAt(x, grade + 1, z) && !this.solidAt(x, grade + 4.80, z) && !lanes.near(x, z, 0.23, false)) pts.push(x, z);
         }
       }
     }
@@ -1316,13 +1368,36 @@ export class World {
     const bridgePoints = this.bridgeLamps?.slice(0, maxLamps) || [];
     // Filter after placement so the count-based lamp spacing elsewhere stays stable.
     let clear = 0;
+    const lampCells = new Set();
+    const taken = (x, z) => {
+      const cx = Math.floor(x), cz = Math.floor(z);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        if (lampCells.has((cx + dx) * 100003 + cz + dz)) return true;
+      }
+      return false;
+    };
     for (let i = 0; i < pts.length; i += 2) {
-      const x = pts[i], z = pts[i + 1];
+      let x = pts[i], z = pts[i + 1];
       if (haydenEntranceBlocksFixture(x, z) || this.bridge?.onDeck(x, z)) continue;
+      // Preserve the fixture count and pool of light where possible by
+      // moving blocked bases just outside the pedestrian corridor.
+      if (lanes.near(x, z, 0.23) || taken(x, z)) {
+        let found = false;
+        search: for (const distance of [0.45, 0.9, 1.3, 1.8, 2.4]) for (let a = 0; a < 12; a++) {
+          const px = x + Math.cos(a * Math.PI / 6) * distance, pz = z + Math.sin(a * Math.PI / 6) * distance;
+          if (taken(px, pz) || lanes.near(px, pz, 0.23) || !this.isLand(px, pz) || this.bridge?.onDeck(px, pz) ||
+            haydenEntranceBlocksFixture(px, pz) || this.data.lampKeepouts?.some(ring => pip(px, pz, ring))) continue;
+          const y = this.gradeAt(px, pz);
+          if (this.solidAt(px, y + 1, pz) || this.solidAt(px, y + 4.8, pz)) continue;
+          x = px; z = pz; found = true; break search;
+        }
+        if (!found) continue;
+      }
       const grade = this.gradeAt(x, z);
       // Check the space between the base and globe for thin canopy roofs.
       if (this.cands(x, z).some((part) => part.base > grade + 1 && part.base < grade + 4.86 &&
         this.inside(part, x, z) && this.roofAt(part, x, z) > part.base)) continue;
+      lampCells.add(Math.floor(x) * 100003 + Math.floor(z));
       pts[clear++] = x; pts[clear++] = z;
     }
     pts.length = clear;
@@ -1445,15 +1520,7 @@ export class World {
           this.walkPaths.push({ p: Float32Array.from(p), len });
       }
     }
-    this.pathEnds = new Map();
-    const k = (x, z) => Math.round(x / 4) + ',' + Math.round(z / 4);
-    this.walkPaths.forEach((wp, i) => {
-      const p = wp.p, n = p.length;
-      for (const [x, z, end] of [[p[0], p[1], 0], [p[n - 2], p[n - 1], 1]]) {
-        const key = k(x, z); let a = this.pathEnds.get(key); if (!a) { a = []; this.pathEnds.set(key, a); } a.push([i, end]);
-      }
-    });
-    this.endKey = k;
+    this.endKey = (x, z) => Math.round(x / 4) + ',' + Math.round(z / 4);
   }
   streetAt(x, z) {
     const q = [0, 0]; let best = null, bd = Infinity;

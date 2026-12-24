@@ -1,3 +1,4 @@
+import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -343,11 +344,11 @@ function teleport(x, z, heading, atGrade = false) {
   stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
-  let y = world.groundAt(x, z, atGrade ? world.gradeAt(x, z) : 400);
+  let y = world.groundAt(x, z, atGrade ? world.groundSurfaceAt(x, z) : 400);
   const parkedTop = world.site?.parkedTopAt(x, z) ?? 0;
   if ((parkedTop > 0 && Math.abs(y - parkedTop) < 0.05) || traffic?.carAt(x, z, 0.34, y)) {
     const open = findOpenSpot(x, z);
-    x = open.x; z = open.z; y = world.groundAt(x, z, atGrade ? world.gradeAt(x, z) : 400);
+    x = open.x; z = open.z; y = world.groundAt(x, z, atGrade ? world.groundSurfaceAt(x, z) : 400);
   }
   player.x = x; player.z = z; player.vx = player.vz = player.vy = 0;
   player.y = y;
@@ -1028,7 +1029,7 @@ function animateMarkers(t, view) {
   for (const m of markers) {
     if (!m.parent) { markers.delete(m); continue; }
     // At the start line the action prompt replaces the floating diamond.
-    m.visible = view === 'play' && !photo && (!m.userData.act || (!run && !atActivity(m.position)));
+    m.visible = view === 'play' && !photo && (m !== wpMarker || !atActivity(m.position)) && (!m.userData.act || (!run && !atActivity(m.position)));
     const gem = m.userData.gem; if (gem) { gem.rotation.y = t * 1.6; gem.position.y = (m.userData.icon ? 3.2 : 2.6) + Math.sin(t * 2.2) * 0.18; }
     m.children[0].material.opacity = 0.75 + Math.sin(t * 3) * 0.25;
     const dcam = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
@@ -1068,6 +1069,7 @@ function updateLabels() {
     if (td < 30 ** 2) items.push({ x: timState.x, y: 2.25, z: timState.z, d: td, name: 'Tim the Beaver', sub: '', bub: timState.talkT > 0 ? timState.bubble : '' });
     for (const mk of markerList()) {
       const d = Math.hypot(mk.x - player.x, mk.z - player.z);
+      if (mk.pin && d < 4.5) continue;
       if (mk.activity && (d > 65 || atActivity(mk.activity.position))) continue;
       if (d < 600) items.push({ x: mk.x, y: mk.y ?? 4, z: mk.z, d: 0, name: mk.label, sub: `${Math.round(d)} m`, marker: true });
     }
@@ -1145,7 +1147,7 @@ function markerList() {
   const out = [];
   if (run && run.target) out.push(run.target);
   else if (!run) for (const a of [ACTS.smoot, ACTS.dome]) if (a) out.push({ x: a.start.x, z: a.start.z, y: 4, label: a.name, activity: a.marker });
-  if (waypoint) out.push({ ...waypoint, y: 3, label: 'Waypoint' });
+  if (waypoint) out.push({ ...waypoint, y: (waypoint.y ?? 0) + 3, label: waypoint.name || 'Waypoint', pin: true });
   return out;
 }
 function smootsAt(x, z) { return world.bridge.stationAt(x, z) / SMOOT; }
@@ -1429,7 +1431,7 @@ function drawMinimap() {
   for (const mk of markerList()) {
     let dx = mk.x - player.x, dz = mk.z - player.z; const d = Math.hypot(dx, dz); const lim = (W / 2 - 10) / scale;
     if (d > lim) { dx = dx / d * lim; dz = dz / d * lim; }
-    g.fillStyle = mk.label === 'Waypoint' ? '#1f6fd1' : run ? '#e5a800' : '#a31f34';
+    g.fillStyle = mk.pin ? '#1f6fd1' : run ? '#e5a800' : '#a31f34';
     g.beginPath(); g.arc(dx, dz, 6 / scale, 0, TAU); g.fill(); g.lineWidth = 2 / scale; g.strokeStyle = '#fff'; g.stroke();
   }
   g.fillStyle = '#5a6270';
@@ -1454,12 +1456,29 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
+let resetMapSearch, mapPlaces, mapProblem = '';
+function selectDestination(x, z, place) {
+  const target = mapLanding(world, traffic, x, z, place);
+  waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref };
+  mapProblem = target ? '' : 'No walkable ground nearby. Pick a spot on land.';
+  setWaypointMarker();
+  if (place) {
+    bigmap.cx = target?.x ?? x; bigmap.cz = target?.z ?? z;
+    bigmap.zoom = Math.max(1.55, bigmap.zoom);
+  }
+  drawBigMap();
+}
 function openMap() {
   if (state !== 'play' || !$('mapView').hidden) return;
   if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
+  if (!mapPlaces) {
+    mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
+    resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p));
+  }
+  mapProblem = ''; resetMapSearch();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
   trackGame('map_open');
 }
@@ -1474,29 +1493,67 @@ function drawBigMap() {
   g.setTransform(1, 0, 0, 1, 0, 0);
   const toS = (x, zz) => [W / 2 + (x - bigmap.cx) * z, H / 2 + (zz - bigmap.cz) * z];
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  if (bigmap.zoom > 0.45) {
-    g.font = `600 ${11 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = 'rgba(40,60,40,0.85)';
-    for (const a of world.data.A) { if (a.n.length > 28) continue; let sx = 0, sz = 0; const n = a.p.length / 2; for (let i = 0; i < a.p.length; i += 2) { sx += a.p[i]; sz += a.p[i + 1]; } const [x, y] = toS(sx / n, sz / n); if (x > 0 && x < W && y > 0 && y < H) g.fillText(a.n, x, y); }
+  // Reserve screen space for destinations first. Add building numbers
+  // and place names only when their actual text rectangles fit.
+  $('mapTravel').disabled = !waypoint;
+  $('mapActions').hidden = !waypoint && !mapProblem;
+  $('mapStatus').textContent = mapProblem || (waypoint ?
+    `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m away` : '');
+  const used = [], labels = [];
+  for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
+    if (el.hidden) continue;
+    const r = el.getBoundingClientRect();
+    used.push({ left:r.left*dpr, right:r.right*dpr, top:r.top*dpr, bottom:r.bottom*dpr });
   }
-  if (bigmap.zoom > 0.35) {
-    g.font = `700 ${(bigmap.zoom > 1.2 ? 15 : 12) * dpr}px "Barlow Condensed", sans-serif`;
-    for (const grp of world.byRef.values()) {
-      if (grp.area < (bigmap.zoom > 1 ? 150 : 700)) continue;
-      const [x, y] = toS(grp.cx, grp.cz); if (x < 0 || x > W || y < 0 || y > H) continue;
-      g.fillStyle = 'rgba(255,255,255,0.9)'; const tw = g.measureText(grp.ref).width + 8 * dpr; g.fillRect(x - tw / 2, y - 9 * dpr, tw, 18 * dpr);
-      g.fillStyle = '#7b1526'; g.fillText(grp.ref, x, y + 1);
-      if (bigmap.zoom > 1.6 && grp.label) { g.font = `500 ${11 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = '#26282c'; g.fillText(grp.label, x, y + 16 * dpr); g.font = `700 15px "Barlow Condensed", sans-serif`; g.font = `700 ${15 * dpr}px "Barlow Condensed", sans-serif`; }
+  function label(text, x, y, size, kind) {
+    const h = (size + 6) * dpr;
+    g.font = `${kind === 'area' ? 600 : 700} ${size*dpr}px "IBM Plex Sans", sans-serif`;
+    const w = g.measureText(text).width + 10*dpr;
+    const left = x - w/2, top = y - h/2;
+    if (left < 0 || top < 0 || left+w > W || top+h > H ||
+      used.some(r => left < r.right && left+w > r.left && top < r.bottom && top+h > r.top)) return;
+    used.push({ left: left-2*dpr, top: top-2*dpr, right: left+w+2*dpr, bottom: top+h+2*dpr });
+    labels.push({ kind, x, y, w, h, text, font:g.font });
+  }
+  const pins = markerList();
+  for (const m of pins) {
+    const [x,y] = toS(m.x,m.z);
+    used.push({ left:x-10*dpr, right:x+10*dpr, top:y-10*dpr, bottom:y+10*dpr });
+  }
+  for (const m of [...pins].reverse()) {
+    const [x,y] = toS(m.x,m.z);
+    label(m.label, x, y + (m.activity && m.activity === ACTS.dome?.marker ? 23 : -23)*dpr, 12, m.pin ? 'pin' : 'activity');
+  }
+  const buildings = mapPlaces.filter(p => p.ref && p.ref.length <= 8 && p.area > (bigmap.zoom > 1 ? 0 : 600))
+    .sort((a,b) => b.area - a.area);
+  if (bigmap.zoom > .32) for (const p of buildings) {
+    const [x,y] = toS(p.lookX,p.lookZ);
+    if (x > 0 && y > 0 && x < W && y < H) label(p.ref,x,y,bigmap.zoom > 1.2 ? 14 : 12,'number');
+  }
+  if (bigmap.zoom > .54) for (const p of mapPlaces) {
+    if (p.ref && (bigmap.zoom < 1.55 || p.lookX == null || p.name.startsWith('Building '))) continue;
+    const [x,y] = toS(p.lookX ?? p.x,p.lookZ ?? p.z);
+    if (x > 0 && y > 0 && x < W && y < H) label(p.name,x,y+(p.ref ? 22*dpr : 0),12,'area');
+  }
+  for (const {kind,x,y,w,h,text,font} of labels) {
+    g.font = font;
+    if (kind === 'area') {
+      g.strokeStyle = '#f7f6edda'; g.lineWidth = 3*dpr; g.lineJoin = 'round';
+      g.strokeText(text,x,y); g.fillStyle = '#33483e';
+    } else {
+      g.fillStyle = kind === 'number' ? '#fffdfaee' : kind === 'pin' ? '#165baf' : '#822037';
+      g.beginPath(); g.roundRect(x-w/2,y-h/2,w,h,4*dpr); g.fill();
+      g.fillStyle = kind === 'number' ? '#78192b' : '#fff';
     }
+    g.fillText(text,x,y);
   }
-  for (const mk of markerList()) {
+  for (const mk of pins) {
     const [x, y] = toS(mk.x, mk.z);
-    g.fillStyle = mk.label === 'Waypoint' ? '#1f6fd1' : '#a31f34'; g.beginPath(); g.arc(x, y, 8 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke();
-    g.font = `600 ${12 * dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = '#16181c'; g.fillText(mk.label, x, y - 18 * dpr);
+    g.fillStyle = mk.pin ? '#1f6fd1' : '#a31f34'; g.beginPath(); g.arc(x, y, 8 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke();
   }
   const [px, py] = toS(player.x, player.z);
   g.save(); g.translate(px, py); g.rotate(-player.heading); g.fillStyle = '#a31f34'; g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;
   g.beginPath(); g.moveTo(0, 12 * dpr); g.lineTo(8 * dpr, -8 * dpr); g.lineTo(0, -4 * dpr); g.lineTo(-8 * dpr, -8 * dpr); g.closePath(); g.fill(); g.stroke(); g.restore();
-  $('mapTravel').disabled = !waypoint;
 }
 {
   const c = $('bigmap');
@@ -1516,6 +1573,7 @@ function drawBigMap() {
   const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pointers.size >= 2) return;
+    resetMapSearch();
     const p = point(e);
     tap = pointers.size === 0 ? { id: e.pointerId, ...p } : null;
     pointers.set(e.pointerId, p);
@@ -1540,8 +1598,7 @@ function drawBigMap() {
   c.addEventListener('pointerup', (e) => {
     if (tap?.id === e.pointerId) {
       const p = point(e);
-      waypoint = { x: bigmap.cx + p.x / bigmap.zoom, z: bigmap.cz + p.y / bigmap.zoom };
-      setWaypointMarker(); drawBigMap();
+      selectDestination(bigmap.cx + p.x / bigmap.zoom, bigmap.cz + p.y / bigmap.zoom);
     }
     clearPointer(e);
   });
@@ -1552,21 +1609,36 @@ function drawBigMap() {
     const p = point(e);
     zoomAt(p, p, e.deltaY > 0 ? 0.87 : 1.15);
   }, { passive: false });
+  const center = { x: 0, y: 0 };
+  $('mapPlus').onclick = () => zoomAt(center, center, 1.5);
+  $('mapMinus').onclick = () => zoomAt(center, center, 1 / 1.5);
+  $('mapHome').onclick = () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); };
   $('mapClose').onclick = closeOverlays;
-  $('mapClear').onclick = () => { waypoint = null; setWaypointMarker(); drawBigMap(); };
+  $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
     if (!waypoint) return;
-    const { x, z } = findOpenSpot(waypoint.x, waypoint.z);
-    const grade = world.gradeAt(x, z);
-    const covered = world.cands(x, z).some((part) => part.base > grade + 1.75 && world.inside(part, x, z));
-    teleport(x, z, undefined, covered);
-    closeOverlays(); toast('On your way', 'You arrived at the waypoint.');
+    // A car may have reached the destination since the player marked it.
+    const target = mapLanding(world, traffic, waypoint.x, waypoint.z);
+    if (!target) { selectDestination(waypoint.x, waypoint.z); return; }
+    Object.assign(waypoint, target); setWaypointMarker();
+    const face = waypoint.lookX == null ? undefined : Math.atan2(waypoint.lookX - target.x, waypoint.lookZ - target.z);
+    teleport(target.x, target.z, face, true);
+    if (face !== undefined) { cam.yaw = face + Math.PI; cam.pitch = 0.10; }
+    closeOverlays();
+    toast(waypoint.name || 'Waypoint', 'You arrived on foot.');
   };
 }
 let wpMarker = null;
 function setWaypointMarker() {
-  if (wpMarker) { scene.remove(wpMarker); wpMarker = null; }
-  if (waypoint) { wpMarker = makeMarker(0x4a9bff); wpMarker.position.set(waypoint.x, 0, waypoint.z); }
+  if (!waypoint) {
+    if (wpMarker) { scene.remove(wpMarker); markers.delete(wpMarker); }
+    return;
+  }
+  if (!wpMarker) wpMarker = makeMarker(0x4a9bff);
+  else if (!wpMarker.parent) { scene.add(wpMarker); markers.add(wpMarker); }
+  const { x, z } = waypoint;
+  waypoint.y = world.groundSurfaceAt(x, z);
+  wpMarker.position.set(x, waypoint.y, z);
 }
 
 // ------------------------------------------------------------------ panels
@@ -1587,6 +1659,7 @@ function openPanel(kind, tab) {
   $('panel').hidden = false; renderPanel();
 }
 function closeOverlays() {
+  resetMapSearch?.();
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
 }

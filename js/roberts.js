@@ -170,6 +170,7 @@ function addSurface(group, acc, name, options) {
   mesh.name = name;
   mesh.receiveShadow = true;
   group.add(mesh);
+  return mesh.geometry;
 }
 
 function buildGrandstand(group, world) {
@@ -251,7 +252,9 @@ function buildGrandstand(group, world) {
     const span = STAND_SPANS.find(([min, max]) => u >= min && u <= max);
     const row = Math.floor((FIRST_ROW - v) / ROW_DEPTH);
     if (!span || row >= span[2]) return null;
-    return deck(row);
+    const seat = Math.abs(FIRST_ROW - v - row * ROW_DEPTH - .47) <= .125 &&
+      SEATING.some(([left,right]) => u >= left && u <= right);
+    return deck(row) + (seat ? .1495 : 0);
   });
   const mesh = new THREE.Mesh(acc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.83, metalness: 0.15 }));
   mesh.name = 'North grandstand, stepped seating and press box';
@@ -266,10 +269,12 @@ export function buildRobertsStadium(world) {
   addFlatPoly(track, ROBERTS_SURFACE, [TURF], TRACK_LEVEL, C('#a75647'));
   addFlatPoly(turf, TURF, null, TURF_LEVEL, C('#d0deca'));
   const gt = world.groundTex;
-  addSurface(group, track, 'Morrison Track synthetic surface', {
+  const trackGeometry = addSurface(group, track, 'Morrison Track synthetic surface', {
     normalMap: gt.asphalt.normalMap, normalScale: new THREE.Vector2(0.18, 0.18),
   });
-  addSurface(group, turf, 'Roberts Field artificial turf', { map: gt.turf.map });
+  const fieldGeometry = addSurface(group, turf, 'Roberts Field artificial turf', { map: gt.turf.map });
+  world.lawnPlacement?.addGround(trackGeometry, true);
+  world.lawnPlacement?.addGround(fieldGeometry, true);
   paintTrack(paintwork);
   paintFootball(paintwork);
   addSurface(group, paintwork, 'Running lanes and field paint', { polygonOffsetFactor: -7, polygonOffsetUnits: -12 });

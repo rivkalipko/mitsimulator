@@ -1,8 +1,10 @@
 // People, Tim the Beaver, bikes, and the crowd of students that walk the footpaths.
 import * as THREE from 'three';
 import { hash1 } from './world.js';
+import { placeWalker, prepareWalks, walkingHeight } from './footpaths.js';
 import { PERSON_RIG, clothingPrint, mergePersonParts, personParts, shoeContactEdge } from './character-model.js';
 import { swimPose } from './swimming.js';
+import { rideVassarTrack } from './vassar-cycle-tracks.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -919,7 +921,7 @@ export class Cyclists {
   }
   // cyclists stay within a few hundred metres of the player so there are always some in view
   spawn(c, anywhere) {
-    c.road = this.t.pickRoad(!anywhere); const r = this.t.roads[c.road]; c.dir = Math.random() < 0.5 ? 1 : -1;
+    c.road = this.t.pickRoad(!anywhere, true); const r = this.t.roads[c.road]; c.dir = Math.random() < 0.5 ? 1 : -1;
     // start at the stretch of the road nearest the player, a little up or down the street
     const f = this.t.focus; let bk = 0, bd = Infinity;
     for (let k = 0; k < r.p.length / 2; k++) { const d = Math.hypot(r.p[k * 2] - f.x, r.p[k * 2 + 1] - f.z); if (d < bd) { bd = d; bk = k; } }
@@ -933,8 +935,9 @@ export class Cyclists {
     let dx = (bx - ax) * c.dir, dz = (bz - az) * c.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
     const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
     const bridge = r.name === 'Massachusetts Avenue' && this.t.world.bridge?.onDeck(x, z) ? this.t.world.bridge : null;
-    const lane = bridge ? 5.6 : Math.max(1.2, r.w / 2 - 0.9); // the bike lane by the curb
+    const lane = bridge ? 5.6 : this.t.laneOffset(r, x, dx, true);
     out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
+    if (this.t.world.vassarCycleTracks && r.name === 'Vassar Street') rideVassarTrack(this.t.world, x, z, out);
     return out;
   }
   update(dt, player, night) {
@@ -943,12 +946,15 @@ export class Cyclists {
       this.pos(c, P);
       let target = c.vmax; const px = player.x - P.x, pz = player.z - P.z; const ahead = px * P.hx + pz * P.hz, side = Math.abs(px * P.hz - pz * P.hx);
       if (ahead > 0 && ahead < 6 && side < 1.3 && Math.abs(player.y - P.y) < 2) target = 0;
+      const gap = this.t.signalGap(c, 0.93);
+      target = Math.min(target, gap * 1.15);
       c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 3 : 0.7));
+      if (dt > 0) c.v = Math.min(c.v, gap / dt);
       c.t += c.v * dt * c.dir;
       const r = this.t.roads[c.road];
       if (c.t < 0 || c.t > r.len) {
         const ex = c.t > r.len ? r.p[r.p.length - 2] : r.p[0], ez = c.t > r.len ? r.p[r.p.length - 1] : r.p[1];
-        const opts = (this.t.ends.get(this.t.key(ex, ez)) || []).filter(([k]) => k !== c.road);
+        const opts = (this.t.ends.get(this.t.key(ex, ez)) || []).filter(([k]) => k !== c.road && this.t.roads[k].bikeable);
         if (opts.length) { const [k, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = k; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.t.roads[k].len - 0.01; }
         else this.spawn(c, false);
       }
@@ -1001,6 +1007,7 @@ export const TIM_LINES = ['*slaps tail enthusiastically*', '*does a little beave
 export class Crowd {
   constructor(scene, world, count = 60) {
     this.scene = scene; this.world = world; this.npcs = [];
+    prepareWalks(world);
     const paths = world.walkPaths; if (!paths.length) return;
     const total = paths.reduce((s, p) => s + p.len, 0);
     for (let i = 0; i < count; i++) {
@@ -1009,13 +1016,12 @@ export class Crowd {
       const look = randomLook(i + 11);
       const person = buildPerson(look);
       scene.add(person.root);
-      const p = paths[pi].p; const vi = Math.floor(hash1(i * 7.7) * (p.length / 2 - 1));
       const npc = {
         person, name: FIRST[i % FIRST.length], course: COURSES[Math.floor(hash1(i * 4.1) * COURSES.length)],
-        path: pi, i: vi, dir: hash1(i * 2.2) < 0.5 ? 1 : -1, x: p[vi * 2], z: p[vi * 2 + 1], heading: 0,
+        path: pi, dir: hash1(i * 2.2) < 0.5 ? 1 : -1,
         speed: 1.15 + hash1(i * 1.9) * 0.55, idle: 0, talkT: 0, bubble: '', faceX: 0, faceZ: 0, phone: hash1(i * 5.7 + 2) < 0.2,
       };
-      if (npc.i + npc.dir < 0 || npc.i + npc.dir >= p.length / 2) npc.dir *= -1;
+      placeWalker(npc, paths[pi], r);
       person.root.position.set(npc.x, 0, npc.z);
       this.npcs.push(npc);
     }
@@ -1025,9 +1031,8 @@ export class Crowd {
       const [wp, pi] = nearRiver[Math.floor(hash1(j * 5.3 + 1) * nearRiver.length)];
       const look = randomLook(300 + j); look.backpack = false; look.hoodie = ['#e8eef2', '#2a2d33', '#d9483b', '#3f7bb6', '#f2c14e'][j % 5];
       const person = buildPerson(look); scene.add(person.root);
-      const p = wp.p; const vi = Math.floor(hash1(j * 2.7) * (p.length / 2 - 1));
-      const npc = { person, name: FIRST[(j + 7) % FIRST.length], course: COURSES[j % COURSES.length], path: pi, i: vi, dir: 1, x: p[vi * 2], z: p[vi * 2 + 1], heading: 0, speed: 2.8 + hash1(j * 1.3) * 0.8, idle: 0, talkT: 0, bubble: '', jog: true };
-      if (npc.i + 1 >= p.length / 2) npc.dir = -1;
+      const npc = { person, name: FIRST[(j + 7) % FIRST.length], course: COURSES[j % COURSES.length], path: pi, dir: 1, speed: 2.8 + hash1(j * 1.3) * 0.8, idle: 0, talkT: 0, bubble: '', jog: true };
+      placeWalker(npc, wp, hash1(j * 2.7) * wp.len);
       this.npcs.push(npc);
     }
   }
@@ -1079,11 +1084,13 @@ export class Crowd {
         if (d <= step) {
           n.x = tx; n.z = tz; n.i = ti;
           const last = p.length / 2 - 1;
-          if (n.i === 0 || n.i === last) {
-            const opts = (w.pathEnds.get(w.endKey(n.x, n.z)) || []).filter(([pi]) => pi !== n.path);
+          if (n.i === (n.dir === 1 ? last : 0)) {
+            const opts = w.walkPaths[n.path].links[n.dir === 1 ? 1 : 0];
             if (opts.length && Math.random() < 0.85) {
               const [pi, end] = opts[Math.floor(Math.random() * opts.length)];
-              const np = w.walkPaths[pi].p; n.path = pi; n.i = end === 0 ? 0 : np.length / 2 - 1; n.dir = end === 0 ? 1 : -1;
+              // Walk the connecting segment before turning onto the new path.
+              n.path = pi; n.dir = end === 0 ? 1 : -1;
+              n.i = end === 0 ? -1 : w.walkPaths[pi].p.length / 2;
             } else n.dir *= -1;
             if (Math.random() < 0.15) n.idle = 1.5 + Math.random() * 4;
           }
@@ -1091,16 +1098,30 @@ export class Crowd {
           n.x += dx / d * step; n.z += dz / d * step; moving = true;
           n.heading = turn(n.heading, Math.atan2(dx, dz), dt * 5);
         }
-        // step aside for the player
+        // Keep the path coordinate intact when sidestepping a player next to a wall.
         if (distanceSquared < .9 ** 2 && distanceSquared > .01 ** 2) {
           const distance = Math.sqrt(distanceSquared), stepAside = (.9 - distance) / distance;
-          n.x += dxp * stepAside; n.z += dzp * stepAside;
+          const x = n.x + dxp * stepAside, z = n.z + dzp * stepAside;
+          if (walkingHeight(w, x, z, w.groundSurfaceAt(n.x, n.z)) !== null) {
+            n.offsetX = x - n.x; n.offsetZ = z - n.z;
+          }
         }
       }
       // A jogger keeps travelling while its distant mesh is on screen.
       if (n.jog && distanceSquared > 45 ** 2) n.person.walkFeet = null;
       if (visible) {
-        n.person.root.position.set(n.x, n.seatGrade ?? w.groundSurfaceAt(n.x, n.z), n.z); n.person.root.rotation.y = n.heading;
+        let x = n.x, z = n.z;
+        if (n.offsetX || n.offsetZ) {
+          if (distanceSquared >= .9 ** 2) {
+            const decay = Math.exp(-dt * 6);
+            n.offsetX *= decay; n.offsetZ *= decay;
+          }
+          if (Math.abs(n.offsetX) + Math.abs(n.offsetZ) < .005 ||
+            walkingHeight(w, x + n.offsetX, z + n.offsetZ, w.groundSurfaceAt(x,z)) === null) {
+            n.offsetX = n.offsetZ = 0;
+          } else { x += n.offsetX; z += n.offsetZ; }
+        }
+        n.person.root.position.set(x, n.seatGrade ?? w.groundSurfaceAt(x, z), z); n.person.root.rotation.y = n.heading;
         const far = distanceSquared > 45 ** 2;
         // The distant mesh stands upright. Keep the current seated pose when animation pauses.
         n.person.rig.visible = !far || !!n.sit; n.person.low.visible = far && !n.sit;

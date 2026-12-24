@@ -30,6 +30,17 @@ const clamp01 = (n) => Math.max(0, Math.min(1, n));
 const cellKey = (x, z) => x * 100003 + z;
 const BACKSTOP_HEIGHT = 6.3;
 
+// Open the chain link where mapped footways cross into the athletic fields.
+// Fence ID -> segment number -> meters along that segment to the gate center.
+const fieldGates = {
+  3900: { 3: 5.17 },
+  3899: { 18: 3.46 },
+  3896: { 8: 6.19, 10: 3.25 },
+  12876: { 11: 9.11 },
+  3769: { 5: 5.91 },
+  12940: { 8: 6.36 },
+};
+
 function chainLinkTexture() {
   const size = 64;
   const pixels = new Uint8Array(size * size * 4).fill(255);
@@ -210,6 +221,17 @@ export function buildSiteFences(scene, world) {
       const dimensions = style === 'perimeter' && !masonry ? STYLES.pickets : STYLES[style];
       const s = makeSegment(a, b, ground, dimensions);
       if (!s) continue;
+      const gate = fieldGates[id]?.[i];
+      if (gate > 1.1 && gate < s.length - 1.1) {
+        const point = d => [s.ax + d * s.tx, s.az + d * s.tz];
+        for (const [lo, hi] of [[0, gate - 1.1], [gate + 1.1, s.length]]) {
+          const panel = makeSegment(point(lo), point(hi), ground, dimensions);
+          addAthleticFence(opaque, links, panel, posts, phase + lo, style, false, 0);
+          register(panel, id);
+        }
+        phase += s.length;
+        continue;
+      }
       if (netHeight) s.top = s.base + netHeight;
       if (style === 'perimeter') addCourtyardFence(opaque, s, masonry, gateSegments?.includes(i));
       else if (style === 'seatWall') {

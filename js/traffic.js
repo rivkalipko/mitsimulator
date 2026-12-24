@@ -173,13 +173,18 @@ export class Traffic {
       }
       seg.push(L);
       const y = r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04;
-      return { p, seg, directions, len: L, w: r.w, k: r.k, y, name: r.n || '' };
-    }).filter((r) => r.len > 25);
+      const underpass = world.bridge?.storrow?.road === r ? world.bridge.storrow : null;
+      return { p, seg, directions, len: L, w: r.w, k: r.k, y, name: r.n || '', underpass };
+    }).filter((r) => r.len > 1);
+    // Preserve short road links for through traffic. Exclude entrances into
+    // buildings and clipped map edges from ambient vehicle routes.
+    for (const road of this.roads) this.checkClearance(road);
     this.ends = new Map();
     const key = (x, z) => Math.round(x / 3) + ',' + Math.round(z / 3);
     this.roads.forEach((r, i) => { for (const [x, z, end] of [[r.p[0], r.p[1], 0], [r.p[r.p.length - 2], r.p[r.p.length - 1], 1]]) { const k = key(x, z); let a = this.ends.get(k); if (!a) { a = []; this.ends.set(k, a); } a.push([i, end]); } });
     this.key = key;
-    this.weights = this.roads.map((r) => r.len * ({ primary: 4, trunk: 4, secondary: 3, tertiary: 2, motorway: 4 }[r.k] || 0.6));
+    this.weights = this.roads.map((r) => r.len <= 25 || !r.driveable ? 0 :
+      r.len * ({ primary: 4, trunk: 4, secondary: 3, tertiary: 2, motorway: 4 }[r.k] || 0.6));
     this.wsum = this.weights.reduce((a, b) => a + b, 0);
     this.cars = [];
     this.parkedCells = new Map();
@@ -244,16 +249,52 @@ export class Traffic {
     group.add(wheels);
     this.scene.add(group);
   }
-  pickRoad(near) {
+  laneOffset(road, x, dx, bike = false) {
+    // The surveyed north fence of Amherst Alley occupies the center of
+    // the default westbound lane. Both directions share the clear strip
+    // south of the fence, tapering back into the usual lanes at each end.
+    const usual = bike ? Math.max(1.2, road.w / 2 - 0.9) : road.w >= 12 ? road.w / 8 : road.w / 4;
+    if (road.name !== 'Amherst Alley') return usual;
+    const amount = THREE.MathUtils.smoothstep(x, -825, -805) * (1 - THREE.MathUtils.smoothstep(x, -300, -273));
+    const pinch = THREE.MathUtils.smoothstep(x, -560, -540) * (1 - THREE.MathUtils.smoothstep(x, -505, -485));
+    const lane = dx < 0 ? (bike ? 0.48 : 0.10) : (bike ? 2.86 : 2.33) - pinch * (bike ? 0.90 : 0.47);
+    return THREE.MathUtils.lerp(usual, lane, amount);
+  }
+  checkClearance(road) {
+    road.driveable = true;
+    road.bikeable = road.k !== 'motorway' && road.k !== 'trunk';
+    if (!this.world.solidAt) return;
+    for (let i = 0; i < road.seg.length - 1; i++) {
+      const length = road.seg[i+1] - road.seg[i], count = Math.ceil(length);
+      if (count === 0) continue;
+      const dx = road.directions[2*i], dz = road.directions[2*i+1];
+      for (let j = 0; j <= count; j++) {
+        const along = length * j / count;
+        const x = road.p[2*i] + dx * along, z = road.p[2*i+1] + dz * along;
+        if (road.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z)) continue;
+        for (const dir of [-1, 1]) {
+          const offset = dir * this.laneOffset(road, x, dx * dir);
+          const curb = dir * this.laneOffset(road, x, dx * dir, true);
+          if (road.driveable && this.world.solidAt(x - dz * offset, road.y + 0.75, z + dx * offset)?.ring) road.driveable = false;
+          if (road.bikeable && this.world.solidAt(x - dz * curb, road.y + 0.70, z + dx * curb)?.ring) road.bikeable = false;
+          if (!road.driveable && !road.bikeable) return;
+        }
+      }
+    }
+  }
+  pickRoad(near, bike = false) {
+    let fallback;
     for (let tries = 0; tries < 40; tries++) {
       let r = Math.random() * this.wsum, i = 0;
-      while (i < this.roads.length - 1 && r > this.weights[i]) { r -= this.weights[i]; i++; }
+      while (i < this.roads.length - 1 && r >= this.weights[i]) { r -= this.weights[i]; i++; }
       const road = this.roads[i];
+      if (bike && !road.bikeable) continue;
+      fallback = i;
       if (!near) return i;
       const mx = road.p[Math.floor(road.p.length / 4) * 2], mz = road.p[Math.floor(road.p.length / 4) * 2 + 1];
       if (Math.hypot(mx - this.focus.x, mz - this.focus.z) < 420) return i;
     }
-    return Math.floor(Math.random() * this.roads.length);
+    return fallback ?? this.roads.findIndex(r => bike ? r.bikeable : r.driveable);
   }
   spawn(c, anywhere, player) {
     const candidate = {}, pose = {};
@@ -286,11 +327,47 @@ export class Traffic {
     const bridge = r.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z) ? this.world.bridge : null;
     // Wide streets have a dashed lane divider at w / 4. Use the middle
     // of the inner lane, continuing into the single bridge through lane.
-    const lane = bridge ? 1.77 : r.w >= 12 ? r.w / 8 : r.w / 4;
-    out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
+    const lane = bridge ? 1.77 : this.laneOffset(r, x, dx);
+    out.x = x - dz * lane; out.z = z + dx * lane;
+    out.y = (bridge || r.underpass)?.roadHeightAt(out.x, out.z) ?? r.y;
+    out.hx = dx; out.hz = dz;
     return out;
   }
+  signalGap(c, overhang) {
+    if (!this.street) return Infinity;
+    const road = this.roads[c.road];
+    if (!road.stops) {
+      road.stops = this.street.stopsFor(road);
+      // A short connector may put the stop bar on the previous way.
+      // Carry that limit back over a continuous, unbranched approach.
+      for (const dir of [-1, 1]) {
+        const end = dir === 1 ? road.p.length - 2 : 0;
+        const links = this.ends.get(this.key(road.p[end], road.p[end + 1]));
+        if (links?.length !== 2) continue;
+        for (const [id, reverse] of links) {
+          if (id === c.road) continue;
+          const next = this.roads[id];
+          for (const stop of this.street.stopsFor(next)) {
+            if (stop.dir !== (reverse ? -1 : 1)) continue;
+            const remaining = reverse ? next.len - stop.t : stop.t;
+            if (remaining < 44) road.stops.push({ dir, t: dir > 0 ? road.len + remaining : -remaining, phase: stop.phase });
+          }
+        }
+      }
+    }
+    let limit = Infinity;
+    for (const stop of road.stops) {
+      if (stop.dir !== c.dir) continue;
+      const gap = (stop.t - c.t) * c.dir - overhang;
+      if (gap < -0.001 || gap > 44) continue;
+      const state = this.street.signalState(this.time, stop.phase);
+      if (state === 'green' || (state === 'amber' && gap < c.v * 0.9 && c.v > 2.5)) continue;
+      limit = Math.min(limit, Math.max(0, gap));
+    }
+    return limit;
+  }
   update(dt, player, night, street, time) {
+    this.street = street; this.time = time;
     this.focus.x = player.x; this.focus.z = player.z;
     const P = {};
     const actor = actorFootprint(0.47, player.riding ? player.heading : undefined);
@@ -302,22 +379,9 @@ export class Traffic {
     }
     for (const c of this.cars) {
       let target = c.vmax;
-      let stopGap = Infinity;
-      if (street) {
-        const road = this.roads[c.road];
-        road.stops ??= street.stopsFor(road);
-        for (const stop of road.stops) {
-          if (stop.dir !== c.dir) continue;
-          const gap = (stop.t - c.t) * c.dir - c.len / 2;
-          // Already across the line, or too close to stop safely on amber.
-          if (gap < -0.001 || gap > 44) continue;
-          const state = street.signalState(time, stop.phase);
-          if (state === 'green' || (state === 'amber' && gap < c.v * 0.9 && c.v > 2.5)) continue;
-          stopGap = Math.min(stopGap, Math.max(0, gap));
-        }
-        // Account for the velocity controller's response time on approach.
-        if (stopGap < Infinity) target = Math.min(target, Math.sqrt(6.4 * stopGap + 0.64) - 0.8);
-      }
+      const stopGap = this.signalGap(c, c.len / 2);
+      // Account for the velocity controller's response time on approach.
+      if (stopGap < Infinity) target = Math.min(target, Math.sqrt(6.4 * stopGap + 0.64) - 0.8);
       // yield to the player and keep distance from the car ahead
       const px = player.x - c.x, pz = player.z - c.z;
       const ahead = px * c.hx + pz * c.hz, side = Math.abs(px * c.hz - pz * c.hx);
@@ -341,7 +405,7 @@ export class Traffic {
         continuous = false;
         // continue onto a connected road, else respawn near the player
         const ex = c.t > r.len ? r.p[r.p.length - 2] : r.p[0], ez = c.t > r.len ? r.p[r.p.length - 1] : r.p[1];
-        const opts = (this.ends.get(this.key(ex, ez)) || []).filter(([i]) => i !== c.road);
+        const opts = (this.ends.get(this.key(ex, ez)) || []).filter(([i]) => i !== c.road && this.roads[i].driveable);
         if (opts.length) { const [i, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
         else this.spawn(c, false, player);
       }
@@ -381,13 +445,14 @@ export class Traffic {
       c.pitch += (Math.max(-0.035, Math.min(0.035, -acc * 0.012)) - c.pitch) * Math.min(1, dt * 5);
       c.spin += c.v * dt / (0.34 * (md.m.wheels[0][2]));
       this.q.setFromAxisAngle(this.up, h);
-      const bridge = this.roads[c.road].name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(c.x, c.z) ? this.world.bridge : null;
-      if (bridge) {
+      const road = this.roads[c.road];
+      const grade = road.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(c.x, c.z) ? this.world.bridge : road.underpass;
+      if (grade) {
         // Align the chassis with the chord between axles. Suspension pitch
         // then moves the body only, keeping every wheel on the pavement.
         const front = md.m.wheels[0][1], rear = md.m.wheels[2][1];
-        const rise = bridge.roadHeightAt(c.x + c.hx * front, c.z + c.hz * front) -
-          bridge.roadHeightAt(c.x + c.hx * rear, c.z + c.hz * rear);
+        const rise = grade.roadHeightAt(c.x + c.hx * front, c.z + c.hz * front) -
+          grade.roadHeightAt(c.x + c.hx * rear, c.z + c.hz * rear);
         this.q.multiply(this.qa.setFromAxisAngle(this.xa, -Math.atan2(rise, front - rear)));
       }
       this.qb.copy(this.q).multiply(this.qa.setFromAxisAngle(this.xa, c.pitch));
@@ -400,7 +465,7 @@ export class Traffic {
         if (front) this.qb.multiply(this.qa.setFromAxisAngle(this.up, c.steer));
         this.qb.multiply(this.qSpin);
         const x = c.x + cos * wx + sin * wz, z = c.z - sin * wx + cos * wz;
-        const y = bridge ? bridge.roadHeightAt(x, z) : c.y;
+        const y = grade ? grade.roadHeightAt(x, z) : c.y;
         this.mw.compose(this.sv.set(x, y + 0.34 * sc, z), this.qb, this.pv.set(sc, sc, sc));
         this.wheelMesh.setMatrixAt(wi++, this.mw);
       }

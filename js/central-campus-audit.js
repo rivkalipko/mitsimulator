@@ -208,6 +208,17 @@ const instituteVolumes = [
 export function prepareCentralCampusAudit(data) {
   if (data.B.some((p) => p.audit === 'pavilion-base' || p.audit === 'institute-core')) return;
   const added = [];
+  // The mapped path across Killian Court runs under the three
+  // projecting Building 10 steps. Follow their foot, keeping the central spur.
+  for (const route of data.R ?? []) {
+    if (route.k !== 'footway') continue;
+    const p = route.p;
+    if (p[0] === 105.7 && p[1] === 82.3 && p[22] === -18.5 && p[24] === 25.5) {
+      p.splice(24, 2, -8.0,33.7, 1.0,33.2, 26.9,21.95, 51.8,10.55, 59.0,3.86);
+    } else if (p[0] === 25.5 && p[1] === 18.8 && p[2] === 24.2 && p[3] === 16) {
+      p.splice(0, 2, 26.9,21.95);
+    }
+  }
   const approach = data.R?.find(({ k, p }) => k === 'footway' && p.length === 4 &&
     p[0] === 225.1 && p[1] === -131.5 && p[2] === 232.7 && p[3] === -115.6);
   if (approach) approach.p = [226.27,-128.86, ...approach.p.slice(2)];

@@ -38,6 +38,7 @@ const memorialShelterOffsets = new Map([
 ]);
 
 export function prepareWestRiverWalk(data) {
+  alignWestPaths(data.R || []);
   for (const part of data.B) {
     if (part.ref === 'W7' && (part.p[0] === -308.0 && part.p[1] === 334.3 || part.p[0] === -296.0 && part.p[1] === 321.1)) {
       part.streetFacade = 'Baker pavilion';
@@ -52,15 +53,78 @@ export function prepareWestRiverWalk(data) {
       const offset=memorialShelterOffsets.get(part.p[0]);
       if (offset && offset[0] === part.p[1]) {
         const [,dx,dz]=offset;
-        Object.assign(part,{p:part.p.map((n,i)=>n+(i%2?dz:dx)),m:2.47,h:3.05,
+        const ring=part.p.map((n,i)=>n+(i%2?dz:dx));
+        Object.assign(part,{p:shelterOutline(ring),m:2.47,h:3.05,
           ref:MEMORIAL_SHADE_REF,n:MEMORIAL_SHADE_REF});
       }
     }
   }
 }
 
+// Align the older map centerlines with the newer surveyed fences, shelters
+// and building footprints. Keep shared footway junctions connected.
+function alignWestPaths(roads) {
+  for (const r of roads) {
+    if (r.k !== 'footway' || r.westAligned) continue;
+    const p = r.p, start = p[0] + ',' + p[1];
+    if (start === '-259.7,233.1') {
+      // The narrow corridor between Jack Barry Field and du Pont.
+      p.splice(10, 8, -302.1,248.38, -304.2,249.8, -343.4,267.7, -376.2,282.55,
+        -391.1,288.9, -409.7,297.28, -416.9,298);
+    } else if (start === '-392,286.9') {
+      p.splice(0, 2, -391.1,288.9);
+    } else if (start === '-376,322.4') {
+      p.splice(2, 2, -375.6,325.85);
+    } else if (start === '-477.9,355.6') {
+      p.splice(-2, 2, -790.4,496.75);
+    } else if (start === '-787.5,500.1') {
+      // The western spur runs immediately outside the Briggs Field fence.
+      p.splice(0, 6, -788.7,500.65, -790.4,496.75, -796.2,483.55);
+    } else if (start === '-504.8,141.9') {
+      // Pass behind the Roberts Field grandstand and press box.
+      p.splice(0, 4, -506.6,139.15, -468.3,114.5, -459.9,109.22, -456.6,109.15);
+    } else if (start === '-869.1,-199.7') {
+      // The Pilgrim Street sidewalk followed the office wall itself. Follow
+      // the curb around the pinch point and rejoin the mapped crossing.
+      p.splice(4, 0, -866.54,-196.13, -860.16,-191.63, -855.97,-188.87,
+        -853.04,-186.13, -849.26,-182.84, -833.34,-170.72);
+    } else if (start === '-830.5,-162.6') {
+      // Follow the outside of the same office's rounded corner.
+      p.splice(10, 0, -758.35,-251.34, -757.01,-253.65);
+    } else if (start === '-842.6,596.8') {
+      // Pass outside the Next House perimeter and seat wall.
+      p.splice(2,0,-830.3,593.9,-760,561.95,-750,555.3);
+    } else if (start === '-571.7,160.8') {
+      // Keep the Vassar walk on the street side of W59 and Theater Arts.
+      p.splice(2,0,-574.5,164.22,-597.1,179.24,-620.9,194.84);
+      for (let i=0; i<p.length; i+=2) if (p[i] <= -1074 && p[i] >= -1220) {
+        p[i] += .47; p[i+1] += .71;
+      }
+    } else if (start === '-901.9,656.2') {
+      // Stay on the inland side of the shade shelters and Resch railings.
+      for (let i=0; i<p.length; i+=2) if (p[i] >= -724 && p[i] <= -200) {
+        p[i] -= 1.33; p[i+1] -= 2.95;
+      }
+      p.splice(-10,0,-205,366.9,-188,362.6);
+    } else continue;
+    r.westAligned = true;
+  }
+}
+
 function rect(site, u0, u1, v0, v1) {
   return [site.point(u0,v0),site.point(u1,v0),site.point(u1,v1),site.point(u0,v1)].flat();
+}
+
+// Fit the rectangle once, before the world indexes the roof for collisions.
+// Rounded survey corners used to leave narrow unsupported strips under the eaves.
+function shelterOutline(ring) {
+  const [x,z]=ring;
+  const next=Math.hypot(ring[2]-x,ring[3]-z)>Math.hypot(ring[6]-x,ring[7]-z)?2:6;
+  const sign=ring[next]>x?1:-1;
+  const f=orientedSite(x,z,sign*(ring[next]-x),sign*(ring[next+1]-z));
+  const local=ring.flatMap((v,i)=>i%2?[]:[f.uv(v,ring[i+1])]);
+  const [u,v]=[0,1].map(axis=>local.map(pt=>pt[axis]));
+  return rect(f,Math.min(...u),Math.max(...u),Math.min(...v),Math.max(...v));
 }
 
 function memorialShadeShelters(world,group) {
@@ -71,14 +135,10 @@ function memorialShadeShelters(world,group) {
   const shingle=C('#80847b'), timber=C('#6f6150'), pier=C('#c1b7a1');
   const green=C('#455a4e'), stone=C('#b7b1a0');
   for (const p of parts) {
-    const ring=Array.from(p.ring),[x,z]=ring;
-    const next=Math.hypot(ring[2]-x,ring[3]-z)>Math.hypot(ring[6]-x,ring[7]-z)?2:6;
-    // Aim the long axis east so the same side of every bench faces the river.
-    const sign=ring[next]>x?1:-1;
-    const f=orientedSite(x,z,sign*(ring[next]-x),sign*(ring[next+1]-z));
-    const local=ring.flatMap((v,i)=>i%2?[]:[f.uv(v,ring[i+1])]);
-    const [u,v]=[0,1].map(axis=>local.map(pt=>pt[axis]));
-    const u0=Math.min(...u),u1=Math.max(...u),v0=Math.min(...v),v1=Math.max(...v);
+    const outline=p.ring,[x,z]=outline;
+    const f=orientedSite(x,z,outline[2]-x,outline[3]-z);
+    const u0=0,u1=Math.hypot(outline[2]-x,outline[3]-z);
+    const v0=0,v1=Math.hypot(outline[6]-x,outline[7]-z);
     const middle=(v0+v1)/2, eave=p.base+.15, hip=(v1-v0)*.42;
     const pt=(u,v,y)=>{const [x,z]=f.point(u,v);return [x,y,z];};
     const a=pt(u0,v0,eave),b=pt(u1,v0,eave),c=pt(u1,v1,eave),d=pt(u0,v1,eave);
@@ -87,7 +147,6 @@ function memorialShadeShelters(world,group) {
     roof.quad(d,c,right,left,shingle);
     roof.tri(...a,...d,...left,shingle);
     roof.tri(...c,...b,...right,shingle);
-    const outline=rect(f,u0,u1,v0,v1);
     addWalls(supports,outline,p.base,eave,timber,1);
     addFlatPoly(supports,outline,null,p.base,timber,false);
     addFlatPoly(paving,outline,null,.065,stone);

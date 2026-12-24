@@ -29,45 +29,52 @@ export function buildStreet(scene, world) {
   const R = world.data.R;
   const lanes = fixtureLanes(world);
   const clearBase = (x, z, radius) => world.isLand(x, z) && !lanes.near(x, z, radius) &&
-    !world.solidAt(x, world.gradeAt(x, z) + 0.47, z);
+    !world.solidAt(x, world.gradeAt(x, z) + 0.47, z) &&
+    !world.collideRails?.({ x, z }, world.gradeAt(x, z), radius + 0.28, 1.6);
   // segment hash for drivable roads
   const CELL = 40, hash = new Map();
-  const segs = [];
   for (const r of R) {
     if (!DRIVE.has(r.k)) continue;
     for (let i = 0; i < r.p.length - 2; i += 2) {
       const s = { ax: r.p[i], az: r.p[i + 1], bx: r.p[i + 2], bz: r.p[i + 3], w: r.w, k: r.k, y: r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04 };
-      segs.push(s);
       const x0 = Math.floor(Math.min(s.ax, s.bx) / CELL), x1 = Math.floor(Math.max(s.ax, s.bx) / CELL), z0 = Math.floor(Math.min(s.az, s.bz) / CELL), z1 = Math.floor(Math.max(s.az, s.bz) / CELL);
       for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x * 10007 + z; let a = hash.get(k); if (!a) { a = []; hash.set(k, a); } a.push(s); }
     }
   }
   // ---------------- crosswalks where footways cross streets
   const zebra = new Acc(); const white = C('#ecebe5');
-  const done = new Set(); let nCross = 0;
+  const crossings = [];
   for (const r of R) {
     if (!['footway', 'pedestrian', 'path'].includes(r.k)) continue;
     for (let i = 0; i < r.p.length - 2; i += 2) {
       const ax = r.p[i], az = r.p[i + 1], bx = r.p[i + 2], bz = r.p[i + 3];
-      const k = Math.floor((ax + bx) / 2 / CELL) * 10007 + Math.floor((az + bz) / 2 / CELL);
-      for (const s of hash.get(k) || []) {
+      // The midpoint can lie in another grid cell from the actual crossing.
+      const nearby = new Set();
+      for (let ix = Math.floor(Math.min(ax, bx) / CELL); ix <= Math.floor(Math.max(ax, bx) / CELL); ix++) {
+        for (let iz = Math.floor(Math.min(az, bz) / CELL); iz <= Math.floor(Math.max(az, bz) / CELL); iz++) {
+          for (const s of hash.get(ix * 10007 + iz) || []) nearby.add(s);
+        }
+      }
+      for (const s of nearby) {
         const p = segInter(ax, az, bx, bz, s.ax, s.az, s.bx, s.bz); if (!p) continue;
-        const key = Math.round(p[0] / 6) + ',' + Math.round(p[1] / 6); if (done.has(key)) continue; done.add(key);
         if (world.isWater(p[0], p[1]) || world.typeAt(p[0], p[1]) === 2) continue;
         const l = Math.hypot(s.bx - s.ax, s.bz - s.az); const ux = (s.bx - s.ax) / l, uz = (s.bz - s.az) / l;
+        const dx = bx - ax, dz = bz - az, across = dx * uz - dz * ux;
+        // Reject footpaths running along a road. For an oblique crossing,
+        // stagger the bars so the stripe centers follow the walking route.
+        if (Math.abs(across) < 0.58 * Math.hypot(dx, dz) ||
+          crossings.some(([x, z]) => (x - p[0]) ** 2 + (z - p[1]) ** 2 < 4.2 ** 2)) continue;
+        const slope = (dx * ux + dz * uz) / across;
+        crossings.push([p[0], p[1], uz + ux * slope, -ux + uz * slope]);
         const ang = Math.atan2(ux, uz);
         const n = Math.floor(s.w / 1.1);
         for (let j = 0; j < n; j++) {
-          const off = -s.w / 2 + 0.55 + j * 1.1;
-          addBox(zebra, p[0] + uz * off, s.y + 0.03, p[1] - ux * off, 0.55, 0.02, 3.2, ang, white);
+          const off = (j - (n - 1) / 2) * 1.1;
+          addBox(zebra, p[0] + (uz + ux * slope) * off, s.y + 0.03, p[1] + (-ux + uz * slope) * off,
+            0.55, 0.02, 3.2, ang, white);
         }
-        nCross++;
       }
     }
-  }
-  if (!zebra.empty) {
-    const m = new THREE.Mesh(zebra.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -9 }));
-    m.receiveShadow = true; group.add(m);
   }
   // ---------------- traffic signals at junctions of major streets
   const nodes = new Map();
@@ -77,7 +84,10 @@ export function buildStreet(scene, world) {
       const key = signalKey(r.p[i], r.p[i + 1]);
       let a = nodes.get(key); if (!a) { a = { x: r.p[i], z: r.p[i + 1], roads: new Set(), w: 0, dirs: [] }; nodes.set(key, a); }
       a.roads.add(r); a.w = Math.max(a.w, r.w);
-      const j = i + 2 < r.p.length ? i + 2 : i - 2; a.dirs.push([r.p[j] - r.p[i], r.p[j + 1] - r.p[i + 1]]);
+      for (const j of [i + 2, i - 2]) if (j >= 0 && j < r.p.length) {
+        const dx = r.p[j] - r.p[i], dz = r.p[j + 1] - r.p[i + 1], length = Math.hypot(dx, dz);
+        if (length > 0.1) a.dirs.push([dx / length, dz / length, r.w]);
+      }
     }
   }
   const signals = [], junctions = new Map();
@@ -86,22 +96,52 @@ export function buildStreet(scene, world) {
     if (world.isWater(n.x, n.z) || world.typeAt(n.x, n.z) === 2) continue;
     if (signals.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 40)) continue;
     // two signal poles on opposite corners
-    const d = n.dirs[0]; const l = Math.hypot(d[0], d[1]) || 1; const ux = d[0] / l, uz = d[1] / l;
+    const [ux, uz] = n.dirs[0];
     const phase = hash1(n.x * 0.37 + n.z) * 30;
-    const cross = n.dirs.some(([dx, dz]) => Math.abs(dx * uz - dz * ux) > 0.7 * Math.hypot(dx, dz));
+    const cross = n.dirs.some(([dx, dz]) => Math.abs(dx * uz - dz * ux) > 0.7);
+    if (!cross) continue;
     const poles = [];
     for (const s of [1, -1]) {
-      const off = n.w / 2 + 2.2;
-      const x = n.x + (ux + uz) * s * off * 0.72, z = n.z + (uz - ux) * s * off * 0.72;
-      if (!clearBase(x, z, 0.23)) continue;
-      const pole = { x, z, y: world.gradeAt(x, z), ux: ux * s, uz: uz * s, phase, cross };
-      poles.push(pole);
-      signals.push(pole);
+      // Each offset is measured along a street axis, not along the diagonal.
+      // Search the corner for clear space outside cycle tracks and sidewalks.
+      for (const [a, b] of [[0,0],[1,0],[0,1],[1,1],[2,0],[0,2],[2,2],[3,1],[1,3],[3,3]]) {
+        const along = n.w / 2 + 0.68 + a, across = n.w / 2 + 0.68 + b;
+        const x = n.x + (ux * along + uz * across) * s, z = n.z + (uz * along - ux * across) * s;
+        if (!clearBase(x, z, 0.23) || world.solidAt(x, world.gradeAt(x, z) + 5.2, z)) continue;
+        const pole = { x, z, y: world.gradeAt(x, z), ux: ux * s, uz: uz * s, phase, along, across };
+        poles.push(pole);
+        signals.push(pole);
+        break;
+      }
     }
     if (poles.length) {
       if (poles.length === 1) poles[0].twoSided = true;
-      junctions.set(signalKey(n.x, n.z), { ux, uz, phase, cross, setback: n.w / 2 + 3.2 });
+      const approaches = [];
+      junctions.set(signalKey(n.x, n.z), { ux, uz, phase, approaches });
+      for (const [dx, dz, width] of n.dirs) {
+        if (approaches.some(a => a.dx * dx + a.dz * dz > 0.92)) continue;
+        // Put the stop bar on the approach side of the crosswalk. Include
+        // enough space for the most oblique stripe on this half of the road.
+        let setback = n.w / 2 + 4.2;
+        for (const [cx, cz, sx, sz] of crossings) {
+          const along = (cx - n.x) * dx + (cz - n.z) * dz;
+          const side = (cx - n.x) * dz - (cz - n.z) * dx;
+          if (along > 0 && along < n.w / 2 + 11 && Math.abs(side) < 2) {
+            const skew = Math.abs(dx * sx + dz * sz) * width / 2;
+            setback = Math.max(setback, along + skew + 3.7);
+          }
+        }
+        approaches.push({ dx, dz, setback });
+        const line = setback - 0.6, offset = width / 4;
+        const x = n.x + dx * line + dz * offset, z = n.z + dz * line - dx * offset;
+        addBox(zebra, x, 0.066, z, width / 2 - 0.8, 0.012, 0.35, Math.atan2(dx, dz), white);
+      }
     }
+  }
+  if (!zebra.empty) {
+    const m = new THREE.Mesh(zebra.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -9 }));
+    m.name = 'Crosswalks and stop lines';
+    m.receiveShadow = true; group.add(m);
   }
   const poleAcc = new Acc(), heads = [];
   const dark = C('#2b2f33'), yellow = C('#d9a520');
@@ -112,11 +152,12 @@ export function buildStreet(scene, world) {
     addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.32, 0.5, 0.26, face, dark);
     // Extend each mast arm across its lane, with the lenses facing traffic
     // approaching from the opposite side of the junction.
-    for (let axis = 0; axis <= Number(s.cross); axis++) {
+    for (let axis = 0; axis < 2; axis++) {
       const dx = axis ? -s.ux : -s.uz, dz = axis ? -s.uz : s.ux;
-      const ax = s.x + dx * 3.6, az = s.z + dz * 3.6;
+      const reach = axis ? s.along - 1.9 : s.across + 1.9;
+      const ax = s.x + dx * reach, az = s.z + dz * reach;
       const angle = face + axis * Math.PI / 2;
-      addBox(poleAcc, (s.x + ax) / 2, s.y + 5.1, (s.z + az) / 2, 0.1, 0.1, 3.8, Math.atan2(dx, dz), dark);
+      addBox(poleAcc, (s.x + ax) / 2, s.y + 5.1, (s.z + az) / 2, 0.1, 0.1, reach + 0.2, Math.atan2(dx, dz), dark);
       addBox(poleAcc, ax, s.y + 4.55, az, 0.38, 1.05, 0.32, angle, yellow);
       for (const side of s.twoSided ? [-1, 1] : [-1]) {
         heads.push({ lx: ax + Math.sin(angle) * 0.17 * side, lz: az + Math.cos(angle) * 0.17 * side,
@@ -169,7 +210,7 @@ export function buildStreet(scene, world) {
 
   const q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   return {
-    group, crossings: nCross, signals: signals.length,
+    group, crossings: crossings.length, signals: signals.length,
     signalState,
     stopsFor(road) {
       const stops = [];
@@ -180,8 +221,11 @@ export function buildStreet(scene, world) {
         for (const dir of [-1, 1]) {
           const edge = dir === 1 ? i - 1 : i;
           if (edge < 0 || edge >= road.seg.length - 1) continue;
-          const along = Math.abs(j.ux * road.directions[2 * edge] + j.uz * road.directions[2 * edge + 1]);
-          stops.push({ dir, t: road.seg[i] - dir * j.setback, phase: j.phase + (j.cross && along < 0.71 ? 15 : 0) });
+          const dx = -dir * road.directions[2 * edge], dz = -dir * road.directions[2 * edge + 1];
+          const approach = j.approaches.find(a => a.dx * dx + a.dz * dz > 0.92);
+          if (!approach) continue;
+          const along = Math.abs(j.ux * dx + j.uz * dz);
+          stops.push({ dir, t: road.seg[i] - dir * approach.setback, phase: j.phase + (along < 0.71 ? 15 : 0) });
         }
       }
       return stops;

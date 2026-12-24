@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly } from './world.js';
+import { Acc, addBox, addFlatPoly, addWalls } from './world.js';
+import { STATA_POINTS, STATA_TRIANGLES } from './stata-geometry.js';
 import { centralCampusLawnFacets } from './central-campus-grade-survey.js';
 import { registerHaydenNorthApproach } from './hayden-north-approach.js';
 import { registerStataPassage } from './stata-passage.js';
-import { registerStataCampusCourt } from './stata-campus-court.js';
+import { comptonStairHalfWidth, registerStataCampusCourt } from './stata-campus-court.js';
 
 // The Vassar crossing and exposed ramp track the City of Cambridge basemap and
 // 2021 USGS ground returns. Beyond the survey's sightline, the model ends at a service bay.
@@ -171,7 +172,7 @@ function dertouzosTiers(visit) {
   for (let i = 0; i < rows * 3; i++) for (let k = 0; k < radialStairs.length; k++) {
     const start = r => radialBoundary(r, k, -1), end = r => radialBoundary(r, k, 1);
     visit(curvedSector(rowRadius(i / 3), rowRadius((i + 1) / 3), start, end, 8),
-      rowHeight(i / 3), rowHeight((i + 1) / 3), false);
+      rowHeight(i / 3), rowHeight((i + 1) / 3), false, rowHeight(Math.floor(i / 3) + 1));
   }
 }
 
@@ -180,12 +181,29 @@ const amphStage = Array.from({ length: 31 }, (_, i) => {
   return [amphX + inner * Math.cos(angle), amphZ + inner * Math.sin(angle)];
 }).flat().concat([190.65,-211.18,190.05,-203.05]);
 
+// The circular last tread and the faceted Stata terrace diverge by up to
+// 39 cm. A stone coping overlaps both edges so neither stair ends over a slot.
+const rim = curvedSector(outer - .07, outer + .46, () => 1.69, () => 4.94, 80);
+const rimTop = terrace + .014, deckTop = 5.686;
+
 export function keepDertouzosStageClear(data) {
   (data.lampKeepouts ??= []).push(amphStage);
 }
 
 function dertouzos(site) {
   dertouzosTiers((ring, _, height) => site.add(ring, height, 'deck'));
+  site.add(rim, rimTop, 'deck');
+  // Match the paved landing to the actual faces of the survey. The coarse
+  // building volume ends lower than the visible terrace behind the rim.
+  for (let i = 0; i < STATA_TRIANGLES.length; i += 3) {
+    const first = STATA_TRIANGLES[i] * 3;
+    if (STATA_POINTS[first + 1] !== deckTop) continue;
+    const points = STATA_TRIANGLES.slice(i, i + 3).map(j => STATA_POINTS.slice(j * 3, j * 3 + 3));
+    if (points.every(([,y]) => y === deckTop) &&
+        points.some(([x,,z]) => Math.hypot(x - amphX, z - amphZ) < outer + .46)) {
+      site.add(points.flatMap(([x,,z]) => [x,z]), deckTop, 'deck');
+    }
+  }
   site.add(amphStage, amphFloor, 'granite');
   site.add([190.65,-211.18, 194.1,-210.86, 193.6,-202.90, 190.05,-203.05],
     x => THREE.MathUtils.lerp(amphFloor, .057, THREE.MathUtils.clamp((x - 190.45) / 3.35, 0, 1)), 'granite');
@@ -196,11 +214,21 @@ function buildAmphitheaterTerraces(world) {
   const concrete = new Acc(true, world.groundTex.concrete.size), brick = new Acc(true, world.groundTex.pavers.size);
   const tread = new THREE.Color('#dcd1be'), stair = new THREE.Color('#aaa79c');
   const brickTint = new THREE.Color('#fff4dc').multiplyScalar(1.22);
-  dertouzosTiers((ring, low, high, seat) => {
+  addFlatPoly(concrete, rim, null, rimTop, tread);
+  addWalls(concrete, rim, deckTop, rimTop, stair, 1);
+  dertouzosTiers((ring, low, high, seat, adjoiningSeat) => {
     addFlatPoly(concrete, ring, null, high, seat ? tread : stair);
     // The inner arc alone fronts the previous tread. The rear edge faces the
     // next tier and has no visible retaining wall beneath the lower tiers.
     const start = ring.length / 2;
+    // Each seat spans three stair treads. Close the exposed sides of the
+    // first two treads on both sides of the aisle, facing into the stair.
+    if (!seat && high < adjoiningSeat) {
+      for (const [a,b] of [[start - 2,start], [ring.length - 2,0]]) {
+        const at = (i,y) => [ring[i],y,ring[i+1]];
+        concrete.quad(at(a,high),at(b,high),at(b,adjoiningSeat),at(a,adjoiningSeat),tread);
+      }
+    }
     for (let i = start; i + 3 < ring.length; i += 2) {
       const x0 = ring[i], z0 = ring[i + 1], x1 = ring[i + 2], z1 = ring[i + 3];
       if (!seat) {
@@ -272,7 +300,7 @@ function ribbon(a, b, width) {
 function comptonCourt(site) {
   // The two upper flights adjoin a separate lower accessible approach visible in the municipal plan.
   const first = [114.79,-149.53], landing = [125.42,-154.29], turn = [126.27,-157.06], deck = [124.91,-176.03];
-  const lowerFlight = ribbon(first,landing,3.44), upperFlight = ribbon(turn,deck,3.52);
+  const lowerFlight = ribbon(first,landing,3.44), upperFlight = ribbon(turn,deck,2*comptonStairHalfWidth);
   site.steps(lowerFlight,first,landing,.31,2.54,12,'plaza');
   site.steps(upperFlight,turn,deck,2.54,5.88,18,'plaza');
   const landingCenter = [(landing[0]+turn[0])/2,(landing[1]+turn[1])/2];
@@ -416,4 +444,8 @@ export function registerCentralCampusGrades(site) {
   haydenApproach(site);
   registerHaydenNorthApproach(site);
   surveyedLawns(site);
+  // Killian's pitched lawn rises above the default 6 cm path at the
+  // colonnade. Continue the stone walk along the foot of the stair.
+  site.add([-8.48,32.61, .7,32.02, 26.41,20.85, 51.10,9.54, 58.19,2.98,
+    59.81,4.74, 52.46,11.56, 27.39,23.05, 1.28,34.39, -7.52,34.79], .28, 'plaza');
 }

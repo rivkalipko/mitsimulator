@@ -4,6 +4,34 @@ const CELL = 16;
 const PEDESTRIAN = new Set(['footway', 'pedestrian', 'path']);
 const worldLanes = new WeakMap();
 
+// Keep centerlines and shoulder stripes outside junctions. A shared node
+// between two nearly parallel road fragments is just a bend.
+export function junctionFootprints(roads) {
+  const nodes = new Map();
+  for (const r of roads) {
+    if (r.w < 7 || PEDESTRIAN.has(r.k) || r.k === 'cycleway') continue;
+    for (let i = 0; i < r.p.length; i += 2) {
+      const x = r.p[i], z = r.p[i+1], key = x + ',' + z;
+      const j = i + 2 < r.p.length ? i + 2 : i - 2;
+      const dx = r.p[j] - x, dz = r.p[j+1] - z, l = Math.hypot(dx, dz);
+      if (!(l > 0)) continue;
+      const node = nodes.get(key);
+      if (!node) nodes.set(key, { x, z, ux: dx/l, uz: dz/l, width: r.w });
+      else {
+        node.width = Math.max(node.width, r.w);
+        if (Math.abs(dx * node.uz - dz * node.ux) > 0.52 * l) node.junction = true;
+      }
+    }
+  }
+  const cuts = [];
+  for (const { x, z, ux, uz, width, junction } of nodes.values()) if (junction) {
+    const r = width / 2 + (width >= 9 ? 8 : 1);
+    const a = r * (ux + uz), b = r * (uz - ux);
+    cuts.push({ ring: [x+a,z+b, x-b,z+a, x-a,z-b, x+b,z-a] });
+  }
+  return cuts;
+}
+
 export function footprintBounds(ring) {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < ring.length; i += 2) {
@@ -51,18 +79,26 @@ function cellsFor(bounds, callback) {
 
 function laneIndex(roads) {
   const index = new Map();
+  function insert(entry) {
+    cellsFor(entry.bounds, (key) => {
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(entry);
+    });
+  }
   for (const road of roads) {
     const walk = PEDESTRIAN.has(road.k);
     const width = walk ? Math.min(road.w, 1.5) : road.w;
     // Read the actual mesh triangles, including widened corners and cut ends.
     addRibbon({ ftri(ax, az, bx, bz, cx, cz) {
       const ring = [ax, az, bx, bz, cx, cz], bounds = footprintBounds(ring);
-      const entry = { road, ring, bounds, walk };
-      cellsFor(bounds, (key) => {
-        if (!index.has(key)) index.set(key, []);
-        index.get(key).push(entry);
-      });
+      insert({ road, ring, bounds, walk });
     } }, road.p, width, 0, null);
+    // Leave a clear 1.5 m corridor through path ends and the inside of
+    // tight corners as well as along the straight part of each ribbon.
+    if (walk) for (let i = 0; i < road.p.length; i += 2) {
+      const x = road.p[i], z = road.p[i+1], r = width / 2;
+      insert({ road, x, z, r, walk, bounds: { minX: x-r, maxX: x+r, minZ: z-r, maxZ: z+r } });
+    }
   }
   return (bounds) => {
     const nearby = new Set();
@@ -75,10 +111,14 @@ export function fixtureLanes(world) {
   if (worldLanes.has(world)) return worldLanes.get(world);
   const nearby = laneIndex(world.data.R);
   const lanes = {
-    near(x, z, radius = 0) {
+    near(x, z, radius = 0, walkways = true) {
       const bounds = { minX: x - radius, maxX: x + radius, minZ: z - radius, maxZ: z + radius };
       for (const entry of nearby(bounds)) {
-        if (entry.walk || !boundsOverlap(bounds, entry.bounds)) continue;
+        if ((entry.walk && !walkways) || !boundsOverlap(bounds, entry.bounds)) continue;
+        if (!entry.ring) {
+          if ((x - entry.x) ** 2 + (z - entry.z) ** 2 <= (radius + entry.r) ** 2) return entry.road;
+          continue;
+        }
         const [ax, az, bx, bz, cx, cz] = entry.ring;
         if (pip(x, z, entry.ring) || Math.min(segmentDistance2(x, z, ax, az, bx, bz),
           segmentDistance2(x, z, bx, bz, cx, cz), segmentDistance2(x, z, cx, cz, ax, az)) <= radius * radius) return entry.road;
@@ -88,7 +128,7 @@ export function fixtureLanes(world) {
     overlap(ring, walkways = false) {
       const bounds = footprintBounds(ring);
       for (const entry of nearby(bounds)) {
-        if (entry.walk && !walkways) continue;
+        if (!entry.ring || (entry.walk && !walkways)) continue;
         if (footprintOverlaps(ring, entry.ring, bounds, entry.bounds)) return entry.road;
       }
       return null;

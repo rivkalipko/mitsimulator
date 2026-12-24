@@ -53,6 +53,8 @@ const playLevel = .31;
 const rubberLevel = .327;
 const stairStart = [126.27,-157.06], stairFinish = [124.91,-176.03];
 const stairFrame = edgeBetween(stairStart,stairFinish);
+export const comptonStairHalfWidth = 1.79;
+const landingEnd = 21.06, landingLevel = 5.88;
 const stairOpening = (x,z) => {
   const dx=x-stairStart[0], dz=z-stairStart[1];
   return [dx*stairFrame.nz-dz*stairFrame.nx, dx*stairFrame.nx+dz*stairFrame.nz];
@@ -60,7 +62,7 @@ const stairOpening = (x,z) => {
 export function withinStataComptonStairs(x,y,z) {
   if (y < 4.17 || y > 9.24 || x < 122.5 || x > 128 || z < -178.5 || z > -166.3) return false;
   const [forward,side] = stairOpening(x,z);
-  return forward >= 10.5 && forward <= 21.06 && Math.abs(side) <= 1.79;
+  return forward >= 10.5 && forward <= landingEnd && Math.abs(side) <= comptonStairHalfWidth;
 }
 export function cutStataComptonStairs(vertices) {
   if (vertices.every(p=>p.y < 4.17) || vertices.every(p=>p.y > 9.24) ||
@@ -69,7 +71,7 @@ export function cutStataComptonStairs(vertices) {
   let inside = vertices;
   const result=[];
   const along=p=>stairOpening(p.x,p.z)[0], across=p=>stairOpening(p.x,p.z)[1];
-  for (const f of [p=>along(p)-10.5,p=>21.06-along(p),p=>across(p)+1.79,p=>1.79-across(p),p=>p.y-4.17,p=>9.24-p.y]) {
+  for (const f of [p=>along(p)-10.5,p=>landingEnd-along(p),p=>across(p)+comptonStairHalfWidth,p=>comptonStairHalfWidth-across(p),p=>p.y-4.17,p=>9.24-p.y]) {
     const keep=[], drop=[];
     for (let i=0;i<inside.length;i++) {
       const a=inside[i], b=inside[(i+1)%inside.length], da=f(a), db=f(b);
@@ -96,12 +98,12 @@ export function registerStataCampusCourt(site) {
   site.add(spinnerBorder, rubberLevel, 'deck', [spinner]);
   site.add(track, rubberLevel + .004, 'deck');
   site.add(entranceLanding, .13, 'plaza');
-  const topLanding = [[.994,-1.76],[1.113,-1.76],[1.113,1.76],[.994,1.76]]
-    .flatMap(([along, side]) => {
-      const [x,,z]=stairFrame.at(along,0,side);
-      return [x,z];
-    });
-  site.add(topLanding, 5.88, 'plaza');
+  const w = comptonStairHalfWidth, end = landingEnd / stairFrame.length;
+  const topLanding = [[1,-w],[end,-w],[end,w],[1,w]].flatMap(([along, side]) => {
+    const [x,,z] = stairFrame.at(along,0,side);
+    return [x,z];
+  });
+  site.add(topLanding, landingLevel, 'plaza');
 }
 
 function edgeBetween(a, b) {
@@ -149,6 +151,38 @@ function addBeam(acc, a, b, width, tint) {
     const j=(i+1)%4;
     acc.quad(lo[j],lo[i],hi[i],hi[j],tint);
   }
+}
+
+// Finish the opening cut through the two stepped brick walls. The surveyed
+// planes meet the stair at about 12.9 and 16.35 m. The collision recess
+// continues to 21.06 m, so the doors belong at its back, clear of the stairs.
+function buildComptonStairEntry(trim, glass) {
+  const w = comptonStairHalfWidth, end = landingEnd, soffit = 9.19;
+  const at = (d,y,side) => stairFrame.at(d/stairFrame.length, y, side);
+  const block = (d0,d1,y0,y1,side,depth,tint) => {
+    addBox(trim, ...at((d0+d1)/2,(y0+y1)/2,side), d1-d0,y1-y0,depth,stairFrame.yaw,tint);
+  };
+  const concrete = color('#a69d8d'), stone = color('#c3bbaa'), frame = color('#72807f');
+  const panel = color('#91a09e'), seam = color('#485554');
+  for (const side of [-1,1]) {
+    const base = 12.89 + side*.045, entry = 16.34 + side*.045;
+    block(base,end,4.17,5.68,side*w,.085,concrete);
+    block(base,entry+.05,5.61,5.72,side*w,.15,stone);
+    block(entry,end,5.67,9.24,side*w,.092,seam);
+    const bay = (end-entry)/4;
+    for (let j=0; j<4; j++) {
+      block(entry+j*bay+.009,entry+(j+1)*bay-.009,5.68,soffit,side*(w-.048),.028,panel);
+    }
+    block(entry-.045,entry+.05,5.68,9.26,side*w,.18,frame);
+    block(entry,end,5.72,5.98,side*(w-.05),.048,frame);
+  }
+  // The solid section resumes at 9.24 m. Keep the ceiling just below it.
+  block(16.30,end,soffit,9.24,0,2*w,stone);
+  block(16.27,16.40,soffit-.12,9.25,0,2*w+.08,frame);
+  for (const d of [17.1,18.6,20.1]) block(d,d+.035,soffit-.015,soffit+.01,0,2*w-.10,seam);
+  const point = side => { const [x,,z]=at(end,0,side); return [x,z]; };
+  block(end,end+.07,landingLevel,9.24,0,2*w,seam);
+  glazedFace(trim,glass,point(-w),point(w),landingLevel,soffit,4,[1,2]);
 }
 
 function buildCampusEntrance(acc, glass, canopy) {
@@ -237,14 +271,20 @@ function buildTerraceRails(world, acc) {
     const edge=edgeBetween(a,b);
     for (const side of [-1,1]) {
       const count=Math.ceil(edge.length/1.75);
+      // Supports meet the individual treads, but the handrail has a constant slope.
+      const heightAt = t => {
+        const [x,,z] = edge.at(t,0,offset*side);
+        return world.gradeAt(x,z) + .87;
+      };
+      const y0=heightAt(.045), y1=heightAt(.962);
       let prev=null;
       for (let i=0;i<=count;i++) {
         const p=edge.at(THREE.MathUtils.lerp(.045,.962,i/count),0,offset*side);
-        const base=world.gradeAt(p[0],p[2]), end=[p[0],base+.87,p[2]];
+        const base=world.gradeAt(p[0],p[2]), end=[p[0],THREE.MathUtils.lerp(y0,y1,i/count),p[2]];
         addBeam(acc,[p[0],base,p[2]],end,.045,metal);
         if (prev) {
           addBeam(acc,prev,end,.042,metal);
-          world.addRail(prev[0],prev[2],end[0],end[2],Math.min(prev[1],end[1])-.88,Math.max(prev[1],end[1])+.026,.053);
+          world.addRail(prev[0],prev[2],end[0],end[2],Math.min(prev[1],end[1])-.98,Math.max(prev[1],end[1])+.026,.053);
         }
         prev=end;
       }
@@ -255,6 +295,7 @@ function buildTerraceRails(world, acc) {
 export function buildStataCampusCourt(world, group) {
   const trim=new Acc(), glass=new Acc(), canopy=new Acc(), ground=new Acc();
   buildCampusEntrance(trim,glass,canopy);
+  buildComptonStairEntry(trim,glass);
   buildCourtFence(world,trim);
   buildPlayArea(trim);
   buildTerraceRails(world,trim);

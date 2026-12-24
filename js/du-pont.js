@@ -65,6 +65,7 @@ export function buildDuPontCourts(world) {
       vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: units,
     });
     const mesh = new THREE.Mesh(acc.geometry(), material);
+    if (acc !== lines) world.lawnPlacement?.addGround(mesh.geometry, true);
     mesh.name = name;
     mesh.receiveShadow = true;
     group.add(mesh);

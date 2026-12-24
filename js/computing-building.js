@@ -38,6 +38,8 @@ const upper = [[0, back], [width, back], [width, -0.38], [atriumEast, -0.38], [a
 const roofMass = [3.25, width, back, -6.38];
 const centerAttic = [atriumWest, atriumEast, -6.38, recess];
 const screenTop = roof - 0.18;
+const screenSpans = [[-0.38, atriumWest + 0.72], [atriumEast - 0.72, width + 0.38]];
+const lowerWings = [[0, atriumWest], [atriumEast, width]];
 const roofEquipment = [[21.1, 27.9, -22.5, -16.9, 1.26], [25.7, 32.2, -19.55, -13.77, 0.86],
   [40, 48.75, -18.85, -12.1, 1.46], [54.1, 62.1, -29.58, -19.13, 0.58], [57.6, 63.5, -34.15, -29.59, 0.78]];
 
@@ -63,7 +65,7 @@ export function prepareComputingBuilding(data) {
     part(rect(...roofMass), eighth, roof + 0.035),
     part(rect(...centerAttic), eighth, roof - 0.72),
   ];
-  for (const [u0, u1] of [[-0.38, atriumWest + 0.72], [atriumEast - 0.72, width + 0.38]]) {
+  for (const [u0, u1] of screenSpans) {
     parts.push(part(rect(u0, u1, -0.95, 0.27), eighth, screenTop));
   }
   for (const u of supports) {
@@ -71,6 +73,8 @@ export function prepareComputingBuilding(data) {
     parts.push(part(rect(u - 0.22, u + 0.22, supportV - 0.21, supportV + 0.21), 2.53, upperBase));
   }
   for (const [a, b, d, e, h] of roofEquipment) parts.push(part(rect(a, b, d, e), roof + 0.035, roof + h));
+  // The first projecting bays start above the recessed entrance terrace.
+  for (const [a, b] of lowerWings) parts.push(part(rect(a, b, -6, -0.28), floors[1] + 0.08, upperBase));
   data.B[current] = parts[0];
   data.B.push(...parts.slice(1));
 }
@@ -272,6 +276,14 @@ function southShingles({ structure, trim, wingGlass, officeGlow }) {
   const rows = [bottomY, third + 0.21, fourth + 0.2, floors[4] + 0.21, floors[5] + 0.21,
     floors[6] + 0.21, eighth + 0.10, screenTop];
   for (const [side, [u0, u1]] of [[-0.23, atriumWest + 0.56], [atriumEast - 0.56, width + 0.23]].entries()) {
+    // Fold a metal cap over the inclined glass and its frame, leaving the roof terrace open behind it.
+    const [start, end] = screenSpans[side];
+    box(trim, start, end, -0.95, 0.27, screenTop - 0.082, screenTop, palette.silver);
+    for (const u of [u0, u1]) {
+      wingGlass.quad(at(u, -0.91, eighth), at(u, 0.24, eighth),
+        at(u, -0.39, screenTop - 0.06), at(u, -0.91, screenTop - 0.06), palette.exteriorGlass);
+      box(trim, u - 0.03, u + 0.03, -0.95, -0.87, eighth, screenTop - 0.06, palette.frame);
+    }
     const bays = 10, bw = (u1 - u0) / bays;
     for (let row = 0; row + 1 < rows.length; ++row) {
       const low = rows[row], high = rows[row + 1];
@@ -420,7 +432,7 @@ function atrium({ structure, trim, lobbyGlass, interiorGlow, officeGlow }) {
       box(officeGlow, u, u + 0.078, -9.19, recess - 0.26, nextY - 0.59, nextY - 0.57, palette.warm);
     }
   }
-  for (const [a, b] of [[0, atriumWest], [atriumEast, width]]) {
+  for (const [a, b] of lowerWings) {
     box(structure, a, b, -6.0, -0.53, floors[1] + 0.08, upperBase, palette.silver);
     box(trim, a, b, -1.75, -0.33, floors[1] + 0.02, floors[1] + 0.32, palette.frame);
     addFlatPoly(structure, rect(a, b, -5.7, -0.48), null, floors[1] + 0.07, palette.frame, false);

@@ -206,11 +206,35 @@ input[type="text"] { width: 100%; }
 #bigmap { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .map-ui { position: absolute; top: max(14px, env(safe-area-inset-top, 0px)); left: var(--gx); right: var(--gxr); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; pointer-events: none; }
 .map-ui > * { pointer-events: auto; }
-.map-title { background: var(--panel-solid); color: var(--fg); border-radius: 12px; padding: 10px 14px; display: grid; gap: 2px; }
-.map-title b { font-family: var(--display); font-size: 22px; text-transform: uppercase; letter-spacing: 0.03em; }
-.map-title span { font-size: 12px; color: var(--muted); }
+.map-title, .map-actions, .map-tools, #mapResults, #mapClose { color: var(--fg); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 3px 16px #16213033; }
+.map-title { width: min(326px, calc(100% - 84px)); padding: 12px; position: relative; box-sizing: border-box; }
+.map-title > b { display: block; font: 700 20px var(--display); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+.map-title > b::before { content: ''; display: inline-block; background: var(--cardinal-hi); width: 4px; height: 15px; margin-right: 8px; }
+#mapSearch { border: 1px solid var(--line); background: #ffffff0e; color: var(--fg); border-radius: 8px; font: 15px var(--sans); box-sizing: border-box; padding: 9px 10px; width: 100%; }
+#mapSearch::placeholder { color: #c0c2c9; }
+.map-title span { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
 .map-title .map-touch { display: none; }
-.map-actions { display: flex; gap: 8px; align-items: start; flex-wrap: wrap; }
+#mapClose { align-self: flex-start; min-width: 0; height: 42px; }
+#mapResults { position: absolute; left: 0; right: 0; top: calc(100% + 5px); z-index: 1; max-height: min(46dvh, 375px); overflow-y: auto; padding: 6px; font-size: 14px; }
+#mapResults button { display: flex; align-items: center; gap: 10px; padding: 9px 8px; text-align: left; background: none; border: 0; width: 100%; border-radius: 8px; }
+#mapResults button:hover, #mapResults [aria-selected=true] { background: #ffffff19; }
+#mapResults b { color: #ffa6b1; font: 600 13px var(--mono); min-width: 40px; }
+.map-actions { position: absolute; bottom: max(36px, calc(env(safe-area-inset-bottom) + 30px)); padding: 12px; left: 50%; transform: translateX(-50%); width: min(364px, calc(100% - 36px)); box-sizing: border-box; }
+#mapStatus { font-size: 14px; display: block; font-weight: 600; line-height: 1.35; }
+.map-actions div { display: flex; gap: 8px; margin-top: 10px; }
+.map-actions .btn { flex: auto; min-height: 40px; }
+.map-actions .btn:disabled { opacity: .48; cursor: default; }
+.map-tools { display: grid; position: absolute; right: var(--gxr); top: max(74px, calc(env(safe-area-inset-top) + 58px)); overflow: hidden; }
+.map-tools button { background: transparent; padding: 0; border: 0; width: 42px; height: 42px; font: 500 22px var(--sans); }
+.map-tools button + button { border-top: 1px solid var(--line); }
+.map-tools button:hover, #mapClose:hover { background: #343943; }
+@media (max-width: 720px), (max-height: 500px) {
+  .map-title { padding: 7px; width: min(308px, calc(100% - 78px)); }
+  .map-title > b, .map-title span { display: none; }
+  #mapSearch { font-size: 16px; }
+  #mapClose kbd { display: none; }
+  #mapResults { max-height: min(55dvh, 335px); z-index: 2; }
+}
 .map-credit { position: absolute; right: var(--gxr); bottom: max(10px, env(safe-area-inset-bottom, 0px)); font-size: 11px; color: #3b3d42; background: rgba(255,255,255,0.75); padding: 3px 7px; border-radius: 6px; }
 
 /* touch */
@@ -225,7 +249,7 @@ input[type="text"] { width: 100%; }
 .harpoon-touch small { display: block; font-size: 9px; font-weight: 400; color: #b6e8f0; }
 @media (pointer: coarse) {
   .help, .map-title .map-mouse { display: none; }
-  .map-title .map-touch { display: inline; }
+  .map-title .map-touch { display: block; }
 }
 @media (max-width: 720px) {
   .help { display: none; }
@@ -336,11 +360,24 @@ input[type="text"] { width: 100%; }
 <div id="mapView" class="overlay" hidden>
   <canvas id="bigmap"></canvas>
   <div class="map-ui">
-    <div class="map-title"><b>Campus map</b><span class="map-mouse">Drag to pan · scroll to zoom · click to drop a waypoint</span><span class="map-touch">Drag to pan · pinch to zoom · tap to drop a waypoint</span></div>
-    <div class="map-actions">
-      <button class="btn small" id="mapTravel" disabled>Walk there instantly</button>
+    <div class="map-title">
+      <b>Campus map</b>
+      <input type="search" id="mapSearch" placeholder="Find a building or place" aria-label="Find a building or place" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mapResults">
+      <div id="mapResults" role="listbox" aria-label="Campus places" hidden></div>
+      <span class="map-mouse">Drag to pan · scroll to zoom · click to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
+    </div>
+    <button class="btn small" id="mapClose">Close <kbd>M</kbd></button>
+  </div>
+  <div class="map-tools">
+    <button id="mapHome" aria-label="Center on player" title="Center on player">◎</button>
+    <button id="mapPlus" aria-label="Zoom in">+</button>
+    <button id="mapMinus" aria-label="Zoom out">−</button>
+  </div>
+  <div class="map-actions" id="mapActions" hidden>
+    <span id="mapStatus" role="status"></span>
+    <div>
+      <button class="btn small primary" id="mapTravel" disabled>Walk there instantly</button>
       <button class="btn small" id="mapClear">Clear waypoint</button>
-      <button class="btn small primary" id="mapClose">Close <kbd>M</kbd></button>
     </div>
   </div>
   <div class="map-credit">© OpenStreetMap contributors · Cambridge GIS</div>

@@ -49,6 +49,26 @@ function segmentAt(stations, u) {
   return [stations[Math.max(0, i - 1)], stations[i < 0 ? stations.length - 1 : i]];
 }
 
+// Follow the same station pairs as the rendered curb and ramps. Blend into
+// the street at the ends where the marked lane rejoins the intersection.
+export function rideVassarTrack(world, x, z, pose) {
+  const u = along(x, z);
+  const { stations, direction } = tracks[pose.hx * east - pose.hz * north > 0 ? 1 : 0];
+  const margin = Math.min(u - stations[0][0], stations.at(-1)[0] - u);
+  if (margin <= 0) return;
+  const [a, b] = segmentAt(stations, u);
+  const du = b[0] - a[0], va = (a[1] + a[2]) / 2, vb = (b[1] + b[2]) / 2;
+  const f = (u - a[0]) / du, blend = THREE.MathUtils.smoothstep(margin, 0, 4);
+  const [px, pz] = worldPoint(u, THREE.MathUtils.lerp(va, vb, f));
+  pose.x = THREE.MathUtils.lerp(pose.x, px, blend);
+  pose.z = THREE.MathUtils.lerp(pose.z, pz, blend);
+  const y = world.terrainCutHeight(px, pz) ?? THREE.MathUtils.lerp(trackHeight(a), trackHeight(b), f);
+  pose.y = THREE.MathUtils.lerp(pose.y, y, blend);
+  const slope = (vb - va) / du, scale = direction / Math.hypot(1, slope);
+  pose.hx = (east + slope * north) * scale;
+  pose.hz = (slope * east - north) * scale;
+}
+
 export function prepareVassarCycleTracks(data, site) {
   // These OSM routes run into the middle of traffic lanes at topology nodes.
   // Replace just the eastern pair and keep the corrected cycleways in the map/fixture index.

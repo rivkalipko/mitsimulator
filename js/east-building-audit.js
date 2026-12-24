@@ -55,6 +55,23 @@ export function prepareEastBuildingAudit(data) {
   prepareMemorialApartments(data);
   prepareKendallOpenSpace(data);
   prepareKendallTransit(data);
+  // Deacon Street's original north curb almost touches the Museum glazing.
+  // Reserve a sidewalk alongside E28, retaining both lanes, the two end
+  // junctions and the connection from the south side of the street.
+  for (const route of data.R ?? []) {
+    const p = route.p;
+    if (route.n === 'Deacon Street') {
+      for (let i=0; i<p.length; i+=2) {
+        if (p[i] === 419.1 && p[i+1] === -251.1) p[i+1] = -249.7;
+        if (p[i] === 476.4 && p[i+1] === -245.2) p[i+1] = -243.8;
+        if (p[i] === 480.5 && p[i+1] === -244.8) p[i+1] = -243.4;
+      }
+    } else if (route.k === 'footway' && p[14] === 476.7 && p[15] === -248.9) {
+      p.splice(12, 6, 480.8,-247.7, 476.7,-248.1, 419.6,-254.2);
+    } else if (route.k === 'footway' && p[0] === 480 && p[1] === -240 && p[2] === 480.5) {
+      p.splice(2, 4, 480.5,-243.4, 480.8,-247.7);
+    }
+  }
   const pergola = data.B.find(({p,k,m,h}) => k==='roof' && m===2.5 && h===2.5 &&
     p.length===8 && p[0]===435.8 && p[1]===-20.1);
   if (pergola) {
