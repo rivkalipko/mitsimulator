@@ -1,6 +1,7 @@
 // Distant Boston skyline beyond the mapped area, placed at real coordinates.
 import * as THREE from 'three';
-import { Acc, addWalls, addFlatPoly, addBox } from './world.js';
+import { Acc, addWalls, addFlatPoly, addBox, hash1 } from './world.js';
+import { textTexture } from './textures.js';
 
 const LAT0 = 42.35962, LON0 = -71.09218, KX = Math.cos(LAT0 * Math.PI / 180) * 111320, KZ = 110540;
 const P = (lat, lon) => [(lon - LON0) * KX, -(lat - LAT0) * KZ];
@@ -32,9 +33,44 @@ const TOWERS = [
   ['West End tower', 42.3655, -71.0645, 120, 30, 30, 10, 'glass', 'flat'],
 ];
 
+// Four-floor facade tiles produce conspicuous zigzags when a whole high-rise
+// is only a few dozen pixels wide. Give the skyline one mipmapped light map
+// spanning 64 floors. Adjacent offices share a switch and a lamp temperature.
+function towerWindows() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 512, 512);
+  const tones = ['#ffcc93', '#ead6bd', '#ffdfae', '#d4e1ff', '#cedbde'];
+  for (let floor = 0; floor < 64; floor++) {
+    const occupancy = 0.08 + 0.46 * hash1(floor + 0.7);
+    for (let bay = 0; bay < 64;) {
+      const key = floor * 64 + bay, suite = 1 + Math.floor(hash1(key + 0.1) * 3);
+      if (hash1(key + 0.2) < occupancy) {
+        g.fillStyle = tones[Math.floor(hash1(key + 0.3) * tones.length)];
+        const level = 0.36 + 0.62 * hash1(key + 0.4);
+        for (let i = 0; i < suite && bay + i < 64; i++) {
+          g.globalAlpha = level * (0.64 + 0.36 * hash1(key + i + 0.5));
+          g.fillRect((bay + i) * 8 + 1, floor * 8 + 2, 6, 4);
+        }
+      }
+      bay += suite;
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // Each tower tile has four floors and four office bays. Curtain walls
+  // use eight narrower panes, paired here into four occupied bays.
+  texture.repeat.set(4 / 64, 4 / 64);
+  return texture;
+}
+
 export function buildSkyline(scene, world) {
   const F = world.facades, mats = world.facadeMats;
   const accs = {}; const trim = new Acc();
+  const lights = new Acc(), sign = new Acc(true);
   const C = (h) => new THREE.Color(h);
   for (const [name, lat, lon, h, w, d, rot, style, crown] of TOWERS) {
     const [x, z] = P(lat, lon);
@@ -46,20 +82,38 @@ export function buildSkyline(scene, world) {
     const f = F[style]; const acc = accs[style] || (accs[style] = new Acc(true));
     const tint = style === 'glass' ? C(name === '200 Clarendon' ? '#9fc3e8' : '#d6e2ea') : C('#ffffff');
     const body = crown === 'pru' ? h * 0.82 : crown === 'clock' ? h * 0.55 : h;
-    addWalls(acc, ring, 0, body, tint, 1, Math.random() * 20, f.bays * f.bayW, f.floors * f.floorH);
-    addFlatPoly(trim, ring, null, body, C('#6d6f72'));
+    const offset = Math.floor(hash1(x) * 64) * f.bayW;
+    const phase = Math.floor(hash1(z) * 16);
+    const facade = (points, lo, hi) => addWalls(acc, points, lo, hi, tint, 1, offset, f.bays * f.bayW,
+      f.floors * f.floorH, null, y => phase + y / (f.floors * f.floorH));
+    facade(ring, 0, crown === 'pru' ? body + 10 : body);
+    addFlatPoly(trim, ring, null, crown === 'pru' ? body + 20 : body, C('#6d6f72'));
     if (crown === 'pru') {
-      const ring2 = []; for (const [u, v] of corners) ring2.push(x + u * 0.62 * c + v * 0.62 * s, z - u * 0.62 * s + v * 0.62 * c);
-      addWalls(acc, ring2, body, h, tint, 1, 0, f.bays * f.bayW, f.floors * f.floorH);
-      addFlatPoly(trim, ring2, null, h, C('#6d6f72'));
+      // View Boston's glass observation floors, illuminated lettering and
+      // recessed neck. One texture repeat per face, reading left to right.
+      addWalls(lights, ring, body + 10, body + 12, C('#af9675'), 1);
+      addWalls(sign, ring, body + 12, body + 20, tint, 1, 0, -w, 8, null, y => (y - body - 12) / 8);
+      const neck = ring.map((p, i) => THREE.MathUtils.lerp(p, i % 2 ? z : x, 0.21));
+      addWalls(lights, neck, body + 20, h - 8, C('#466295'), 1);
+      addBox(trim, x, h - 4, z, w * 0.92, 8, d * 0.92, a, C('#8c939d'));
       addBox(trim, x, h + 35, z, 1.2, 70, 1.2, 0, C('#d23b2b'));
+      // The warm cores cover roughly two pixels from the Cambridge bank.
+      for (const y of [h + 35, h + 70]) addBox(lights, x, y, z, 3.4, 3.2, 3.4, a, C('#ff7254').multiplyScalar(3.3));
     } else if (crown === 'clock') {
       const ring2 = []; for (const [u, v] of corners) ring2.push(x + u * 0.8 * c + v * 0.8 * s, z - u * 0.8 * s + v * 0.8 * c);
-      addWalls(acc, ring2, body, h * 0.86, tint, 1, 0, f.bays * f.bayW, f.floors * f.floorH);
+      facade(ring2, body, h * 0.86);
       const tip = new THREE.ConeGeometry(d * 0.55, h * 0.16, 4).toNonIndexed(); tip.rotateY(Math.PI / 4 + a); tip.translate(x, h * 0.94, z);
       const pa = tip.attributes.position.array; for (let i = 0; i < pa.length; i += 9) trim.tri(pa[i], pa[i + 1], pa[i + 2], pa[i + 3], pa[i + 4], pa[i + 5], pa[i + 6], pa[i + 7], pa[i + 8], C('#5d7f71'));
     } else if (crown === 'crown') {
-      for (let k = 0; k < 8; k++) { const t = (k / 8) * Math.PI * 2; addBox(trim, x + Math.cos(t) * w * 0.4, body + 8, z + Math.sin(t) * w * 0.4, 3, 16, 3, t, C('#c9d0d6')); }
+      // Open, illuminated ribs of 111 Huntington's crown.
+      const silver = C('#8d9eb1');
+      for (let k = 0; k < 12; k++) {
+        const t = (k / 12) * Math.PI * 2;
+        const point = (r, y, offset) => [x + Math.cos(t) * r - Math.sin(t) * offset, body + y, z + Math.sin(t) * r + Math.cos(t) * offset];
+        for (const [r0, y0, r1, y1] of [[w * .44, 0, w * .44, 7], [w * .44, 7, w * .37, 13], [w * .37, 13, w * .22, 16]]) {
+          lights.quad(point(r0, y0, .8), point(r0, y0, -.8), point(r1, y1, -.8), point(r1, y1, .8), silver);
+        }
+      }
     } else addBox(trim, x, body + 3, z, w * 0.4, 6, d * 0.4, a, C('#8b8e92'));
   }
   // Longfellow Bridge ("salt and pepper" towers) across the Charles
@@ -76,8 +130,24 @@ export function buildSkyline(scene, world) {
     const pc = cap.attributes.position.array; for (let i = 0; i < pc.length; i += 9) trim.tri(pc[i], pc[i + 1], pc[i + 2], pc[i + 3], pc[i + 4], pc[i + 5], pc[i + 6], pc[i + 7], pc[i + 8], C('#6f6a60'));
   }
   const group = new THREE.Group();
-  for (const [style, acc] of Object.entries(accs)) { const m = new THREE.Mesh(acc.geometry(), mats[style]); m.castShadow = false; m.receiveShadow = false; group.add(m); }
+  const windows = towerWindows();
+  for (const [style, acc] of Object.entries(accs)) {
+    const mat = mats[style].clone();
+    mat.emissiveMap = windows;
+    const tower = new THREE.Mesh(acc.geometry(), mat);
+    tower.onBeforeRender = () => { mat.emissiveIntensity = mats[style].emissiveIntensity * 0.55; };
+    group.add(tower);
+  }
   const tm = new THREE.Mesh(trim.geometry(), world.trimMat); group.add(tm);
+  // Share the facade lighting schedule. These surfaces are also visible in
+  // the river mirror and the normal scene fog still attenuates them in snow.
+  const lettering = textTexture('PRUDENTIAL', { h: 82, font: '700 68px Arial, sans-serif', color: '#ffffff', bg: '#19212b' });
+  lettering.wrapS = THREE.RepeatWrapping;
+  const crowns = new THREE.Mesh(lights.geometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const letters = new THREE.Mesh(sign.geometry(), new THREE.MeshBasicMaterial({ map: lettering }));
+  crowns.onBeforeRender = () => crowns.material.color.setScalar(0.43 + 0.36 * mats.modern.emissiveIntensity);
+  letters.onBeforeRender = () => letters.material.color.setScalar(0.7 + 0.72 * mats.modern.emissiveIntensity);
+  group.add(crowns, letters);
   scene.add(group);
   return group;
 }

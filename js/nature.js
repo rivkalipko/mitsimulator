@@ -15,6 +15,10 @@ function windify(mat, amount, mode = 'tree') {
       sh.fragmentShader = 'uniform vec3 uSunDir; uniform vec3 uSunCol; varying vec3 vLeafW;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         { vec3 V = normalize(cameraPosition - vLeafW); float back = pow(max(dot(-V, uSunDir), 0.0), 4.0);
           totalEmissiveRadiance += diffuseColor.rgb * uSunCol * (0.08 + back * 0.9); }`);
+    } else if (mode === 'grass') {
+      // Both sides of a blade share the meadow's upward lighting normal.
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\nnormal *= faceDirection;');
     }
     sh.vertexShader = 'uniform float uTime;\n' + (mode === 'tree' ? 'varying vec3 vLeafW;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
@@ -394,27 +398,28 @@ export class GrassField {
     let s = 7; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     for (let b = 0; b < blades; b++) {
       const a = R() * Math.PI * 2, r = R() * 0.26, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const h = 0.06 + R() * 0.09, w = 0.011 + R() * 0.01, lean = (R() - 0.5) * 0.1, rot = R() * Math.PI;
+      const h = 0.055 + R() * 0.065, w = 0.003 + R() * 0.004, lean = (R() - 0.5) * 0.085, rot = R() * Math.PI;
       const dx = Math.cos(rot) * w, dz = Math.sin(rot) * w;
       const tipx = x + Math.cos(a) * lean, tipz = z + Math.sin(a) * lean;
       const v = [[x - dx, 0, z - dz, 0], [x + dx, 0, z + dz, 0], [tipx, h, tipz, 1]];
       for (const [px, py, pz, t] of v) {
         this.bladeReach = Math.max(this.bladeReach, Math.hypot(px, pz) + worstWind * py * py);
         this.bladeHeight = Math.max(this.bladeHeight, py);
-        pos.push(px, py, pz); nor.push(0, 1, 0); const k = 0.84 + t * 0.3; col.push(k, k, k);
+        pos.push(px, py, pz); nor.push(0, 1, 0); const k = 0.55 + t * 1.05; col.push(k, k, k);
       }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const base = { winter: '#8c9470', spring: '#6c9a45', summer: '#66943e', fall: '#7d8e46' }[season];
-    const mat = new THREE.MeshStandardMaterial({ color: base, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+    // Match the grass texture times the lawn's seasonal tint. Apply color once per tuft.
+    const base = { winter: '#64693f', spring: '#536e2e', summer: '#50682a', fall: '#626531' }[season];
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     windify(mat, windAmount, 'grass');
     this.mesh = new THREE.InstancedMesh(g, mat, count);
     this.mesh.name = 'Grass tufts';
     this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.count = 0; this.mesh.layers.set(1);
-    this.colors = [new THREE.Color(base).multiplyScalar(0.9), new THREE.Color(base).multiplyScalar(1.1), new THREE.Color(base).lerp(new THREE.Color('#b0a060'), 0.25)];
+    this.colors = [new THREE.Color(base).multiplyScalar(0.9), new THREE.Color(base).multiplyScalar(1.1), new THREE.Color(base).lerp(new THREE.Color('#988c44'), 0.18)];
     scene.add(this.mesh);
     this.last = { x: 1e9, z: 1e9 };
   }

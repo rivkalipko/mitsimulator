@@ -126,6 +126,40 @@ function doorLeaves(acc, F, t, y0, w, h, col) {
   for (const s of [-1, 1]) for (const k of [0.3, 0.7]) fbox(acc, F, t + s * w / 4, 0.16, y0 + h * k, w / 2 - 0.35, h * 0.32, 0.03, col.clone().multiplyScalar(0.8));
 }
 
+// Draw the bronze tracery into both maps so only glass transmits light.
+// A falloff at the sides models the deep stone reveals around the three bays.
+function lobby7Grille(backlit) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 768;
+  const g = c.getContext('2d');
+  if (backlit) {
+    const wash = g.createRadialGradient(130, 485, 24, 130, 485, 475);
+    wash.addColorStop(0, '#fff1dc'); wash.addColorStop(0.5, '#c8b29f'); wash.addColorStop(1, '#615045');
+    g.fillStyle = wash;
+  } else g.fillStyle = '#1b2026';
+  g.fillRect(0, 0, c.width, c.height);
+  if (backlit) {
+    const shade = g.createLinearGradient(0, 0, c.width, 0);
+    shade.addColorStop(0, '#0009'); shade.addColorStop(0.18, '#0000');
+    shade.addColorStop(0.82, '#0000'); shade.addColorStop(1, '#0009');
+    g.fillStyle = shade; g.fillRect(0, 0, c.width, c.height);
+  }
+  g.strokeStyle = backlit ? '#000' : '#6b5a3e';
+  g.lineWidth = 5;
+  g.beginPath();
+  for (let x = 0; x <= 256; x += 32) { g.moveTo(x, 0); g.lineTo(x, 768); }
+  for (let y = 0; y <= 768; y += 48) { g.moveTo(0, y); g.lineTo(256, y); }
+  g.stroke();
+  g.lineWidth = 3;
+  for (let y = 0; y < 768; y += 96) for (let x = 0; x < 256; x += 64) {
+    g.beginPath(); g.arc(x + 32, y + 48, 18, 0, TAU); g.stroke();
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
 function openLobby7Doors(acc, glazing, group, door, view, bay) {
   const { x, z, ux, uz, width, height, floor } = door;
   const face = frameAt(x, z, ux, uz);
@@ -384,15 +418,8 @@ export function buildLandmarks(scene, world) {
       const domeBaseR = gd.R;
       ringBand(gd.wallTop + 0.05, domeBaseR + 0.25, gd.wallTop + 0.4, domeBaseR, STONE_L);
     }
-    // night floodlighting of the Great Dome and its drum
-    const glowM = new THREE.MeshBasicMaterial({ color: 0xffe6c2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-    const domeGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), glowM);
-    domeGlow.scale.set(gd.R * 1.03, gd.rh * 1.1 + 0.2, gd.R * 1.03); domeGlow.position.set(gd.cx, gd.wallTop, gd.cz); group.add(domeGlow);
-    for (const p of parts10.filter((q) => q.base >= 28 && q.top <= gd.base + 0.6 && q.roof === 'flat').sort((a, b) => b.area - a.area).slice(0, 3)) {
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(p.R * 1.015, p.R * 1.015, p.top - p.base, 48, 1, true), glowM);
-      cyl.position.set(p.cx, (p.top + p.base) / 2, p.cz); group.add(cyl);
-    }
-    out.update = (dt, t, night) => { glowM.opacity = night * 0.3; };
+    out.courtFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
+    out.courtWidth = W;
     // Killian Court friezes: the great names on the wings facing the court
     const NAMES = ['ARISTOTLE', 'NEWTON', 'FRANKLIN', 'PASTEUR', 'LAVOISIER', 'FARADAY', 'ARCHIMEDES', 'DA VINCI', 'DARWIN', 'COPERNICUS'];
     let ni = 0;
@@ -463,10 +490,11 @@ export function buildLandmarks(scene, world) {
       { spacing: 0.085 });
     institute.name = 'Lobby 7 institute inscription';
     // tall windows with bronze tracery behind the columns, doors beneath
-    const grille = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 768; const g = c.getContext('2d'); g.fillStyle = '#1b2026'; g.fillRect(0, 0, 256, 768); g.strokeStyle = '#6b5a3e'; g.lineWidth = 5; for (let x = 0; x <= 256; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 768); g.stroke(); } for (let y = 0; y <= 768; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); } g.lineWidth = 3; for (let y = 0; y < 768; y += 96) for (let x = 0; x < 256; x += 64) { g.beginPath(); g.arc(x + 32, y + 48, 18, 0, TAU); g.stroke(); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
     const gm = new THREE.MeshStandardMaterial({
-      map: grille, roughness: 0.3, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      map: lobby7Grille(false), emissiveMap: lobby7Grille(true), emissive: 0xffd6a0, emissiveIntensity: 0,
+      roughness: 0.3, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    out.update = (dt, t, night) => { gm.emissiveIntensity = 0.51 * night; };
     const wallFaces = lobbyFaces.filter((wall) =>
       wall.top >= y0 + 12.6 && wall.ux * F.ux + wall.uz * F.uz > 0.95 &&
       Math.abs((wall.mx - F.cx) * F.ux + (wall.mz - F.cz) * F.uz) < 3
@@ -526,6 +554,7 @@ export function buildLandmarks(scene, world) {
     }));
     group.add(glazing);
     const [lx, lz] = F.at(0, styl + nSteps * stD + 1.5);
+    out.massAveFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
     out.lobby7 = { x: lx, z: lz, ux, uz, doors };
   }
 
@@ -1628,5 +1657,6 @@ export function buildLandmarks(scene, world) {
 
   const sm = new THREE.Mesh(stone.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }));
   sm.castShadow = sm.receiveShadow = true; group.add(sm);
+  out.stoneMaterial = sm.material;
   return out;
 }

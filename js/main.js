@@ -9,6 +9,8 @@ import { Renderer } from './render.js';
 import { Trees, GrassField, windTime } from './nature.js';
 import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
 import { Traffic, Boats } from './traffic.js';
+import { campusLighting } from './campus-lighting.js';
+import { setWindowTime } from './facade.js';
 import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
@@ -58,7 +60,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('mitsim:' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
-const settings = Object.assign({ quality: 'high', time: 'live', snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
 const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
@@ -81,7 +83,7 @@ const harpoon = new Harpoon(scene);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
 camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
 
-let world, sky, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, grass, landmarks, traffic, cyclists, boats, street, rats, geese, birds, squirrels;
+let world, sky, lighting, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, grass, landmarks, traffic, cyclists, boats, street, rats, geese, birds, squirrels;
 let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit, citgoSign;
 let state = 'loading';
 let inside = false, corridor = null, exits = {};
@@ -113,7 +115,7 @@ function applyQuality() {
 // ------------------------------------------------------------------ player state
 let nightLevel = 0; const _v3a = new THREE.Vector3(), _c3a = new THREE.Color();
 const player = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, heading: Math.PI, onGround: true, climbing: false, swimming: false, gliding: false, riding: false, jumps: 0, wall: null, wallT: -1, speed: 0, airT: 0, climbStartY: 0 };
-const cam = { yaw: 0, pitch: 0.3, dist: 6.5, cur: 6.5, fp: false, followForward: false, lastLook: -10, presets: [6.5, 11, 3.6] };
+const cam = { yaw: 0, pitch: -0.115, dist: 6.5, cur: 6.5, fp: false, followForward: false, lastLook: -10, presets: [6.5, 11, 3.6] };
 let spawn = { x: 0, z: 0, heading: Math.PI }, killian = { x: 0, z: 0 }, axis = { x: 0.218, z: 0.976 };
 let waypoint = null;
 
@@ -277,6 +279,8 @@ async function boot(hot) {
   Object.assign(timState, findOpenSpot(killian.x + 30, killian.z - 10)); timState.target = null;
   bike = buildBike(); bike.root.visible = false; scene.add(bike.root);
 
+  lighting = campusLighting(world, landmarks);
+  lighting.apply(scene);
   const h = hot && hot.p ? hot : null;
   teleport(h ? h.p[0] : spawn.x, h ? h.p[2] : spawn.z, h ? h.heading : spawn.heading);
   cam.yaw = h ? h.yaw : spawn.heading + Math.PI;
@@ -295,7 +299,6 @@ async function boot(hot) {
     width = canvas.width;
     height = canvas.height;
     if (!h?.playing) {
-      // At dusk the aerial view and the street use different light counts.
       // Exercise the title-to-ground shadow pass in the same order as Play.
       renderScene(0, 'title');
     }
@@ -981,7 +984,7 @@ function findInteraction() {
   const entrance = landmarks.lobby7;
   if (entrance && Math.hypot(entrance.x - player.x, entrance.z - player.z) < 4.5 && player.y < 3)
     return { key: 'E', text: 'Enter Lobby 7 and the Infinite Corridor', act: () => enterCorridor('lobby7') };
-  if (!run && !player.swimming) for (const a of Object.values(ACTS)) if (a.start && Math.hypot(a.start.x - player.x, a.start.z - player.z) < 4.5 && Math.abs(player.y - a.marker.position.y) < 2) return { key: 'E', text: `Start ${a.name}`, act: () => startRun(a.id) };
+  if (!run && !player.swimming) for (const a of Object.values(ACTS)) if (a.start && atActivity(a.marker.position)) return { key: 'E', text: `Start ${a.name}`, act: () => startRun(a.id) };
   if (player.wall && time - player.wallT < 0.2 && !player.climbing && player.onGround && !player.swimming) return { key: 'Space', text: 'Hold while pushing into the wall to climb', act: null };
   return null;
 }
@@ -1018,13 +1021,19 @@ function makeMarker(color, icon) {
   scene.add(g); markers.add(g); return g;
 }
 const markers = new Set();
+function atActivity(p) {
+  return Math.hypot(p.x - player.x, p.z - player.z) < 4.5 && Math.abs(p.y - player.y) < 2;
+}
 function animateMarkers(t, view) {
   for (const m of markers) {
     if (!m.parent) { markers.delete(m); continue; }
-    m.visible = view === 'play' && !photo && (!m.userData.act || !run);
+    // At the start line the action prompt replaces the floating diamond.
+    m.visible = view === 'play' && !photo && (!m.userData.act || (!run && !atActivity(m.position)));
     const gem = m.userData.gem; if (gem) { gem.rotation.y = t * 1.6; gem.position.y = (m.userData.icon ? 3.2 : 2.6) + Math.sin(t * 2.2) * 0.18; }
     m.children[0].material.opacity = 0.75 + Math.sin(t * 3) * 0.25;
     const dcam = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
+    // Reserve tall beams for destinations the player is actively pursuing.
+    m.children[1].visible = !m.userData.act && dcam > 10;
     m.children[1].material.opacity = Math.min(0.55, Math.max(0, (dcam - 10) / 40));
   }
 }
@@ -1059,6 +1068,7 @@ function updateLabels() {
     if (td < 30 ** 2) items.push({ x: timState.x, y: 2.25, z: timState.z, d: td, name: 'Tim the Beaver', sub: '', bub: timState.talkT > 0 ? timState.bubble : '' });
     for (const mk of markerList()) {
       const d = Math.hypot(mk.x - player.x, mk.z - player.z);
+      if (mk.activity && (d > 65 || atActivity(mk.activity.position))) continue;
       if (d < 600) items.push({ x: mk.x, y: mk.y ?? 4, z: mk.z, d: 0, name: mk.label, sub: `${Math.round(d)} m`, marker: true });
     }
   }
@@ -1134,7 +1144,7 @@ function setupActivities() {
 function markerList() {
   const out = [];
   if (run && run.target) out.push(run.target);
-  else if (!run) for (const a of [ACTS.smoot, ACTS.dome]) if (a) out.push({ x: a.start.x, z: a.start.z, y: 4, label: a.name });
+  else if (!run) for (const a of [ACTS.smoot, ACTS.dome]) if (a) out.push({ x: a.start.x, z: a.start.z, y: 4, label: a.name, activity: a.marker });
   if (waypoint) out.push({ ...waypoint, y: 3, label: 'Waypoint' });
   return out;
 }
@@ -1610,6 +1620,7 @@ function renderPanel() {
       body.innerHTML = `
         <label class="row"><span>Graphics quality<small>Lower this if the game feels slow.</small></span><select id="set-quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (no shadows)</option></select></label>
         <label class="row"><span>Time of day<small>Cambridge time follows the real clock in Massachusetts.</small></span><select id="set-time"><option value="live">Cambridge time (live)</option><option value="cycle">Fast day cycle</option><option value="morning">Morning</option><option value="noon">Midday</option><option value="golden">Golden hour</option><option value="night">Night</option></select></label>
+        <label class="row"><span>Night brightness<small>Adjusts outdoor light after sunset.</small></span><select id="set-night"><option value="0.65">Dim</option><option value="1">Standard</option><option value="1.65">Bright</option></select></label>
         <label class="row"><span>Snow<small>Weather is simulated from Boston averages for today's date.</small></span><select id="set-snow"><option value="auto">Match the weather</option><option value="on">Always snow</option><option value="off">Never snow</option></select></label>
         <label class="row"><span>Mouse sensitivity</span><select id="set-sens"><option value="0.5">Low</option><option value="1">Normal</option><option value="1.6">High</option><option value="2.4">Very high</option></select></label>
         <label class="row"><span>Minimap points north</span><input type="checkbox" class="switch" id="set-north" ${settings.northUp ? 'checked' : ''}></label>
@@ -1621,6 +1632,8 @@ function renderPanel() {
       $('set-quality').value = settings.quality; $('set-time').value = settings.time; $('set-snow').value = settings.snow; $('set-sens').value = String(settings.sens);
       $('set-quality').onchange = (e) => { settings.quality = e.target.value; settings.qualityChosen = true; saveSettings(); applyQuality(); };
       $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
+      $('set-night').value = String(settings.nightBrightness);
+      $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
       $('set-snow').onchange = (e) => { settings.snow = e.target.value; saveSettings(); updateClock(); };
       $('set-sens').onchange = (e) => { settings.sens = +e.target.value; saveSettings(); };
       $('set-north').onchange = (e) => { settings.northUp = e.target.checked; saveSettings(); };
@@ -1679,7 +1692,7 @@ function renderPanel() {
         const a = ACTS[id], bridge = world.bridge;
         const s = id === 'smoot' ? bridge.walkPointAt(bridge.L - 2.4, -1) : findOpenSpot(a.start.x, a.start.z);
         teleport(s.x, s.z, id === 'dome' ? spawn.heading : Math.atan2(-bridge.ux, -bridge.uz));
-        cam.yaw = player.heading + Math.PI; closeOverlays(); toast(a.name, 'Step into the red ring and press E to start.');
+        cam.yaw = player.heading + Math.PI; closeOverlays(); toast(a.name, touch.active ? 'Tap Action to start.' : 'Press E to start.');
       }; });
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
@@ -1695,6 +1708,7 @@ function renderPanel() {
 function buildPlayerModel() {
   const model = buildPerson(look);
   world.shadeSwimmer(model.body, () => player.swimming && !inside);
+  lighting?.apply(model.root);
   return model;
 }
 function rebuildPerson() {
@@ -1813,6 +1827,11 @@ function updateCamera(dt, view) {
   }
   // auto-follow behind the player while moving, unless the player is steering the camera
   const moving = player.riding ? player.speed > 1 : Math.hypot(player.vx, player.vz) > 1;
+  // Ease from the opening view of the Dome to the path on the first walk.
+  // Once the player aims the camera, leave their chosen pitch alone.
+  if (moving && cam.lastLook < 0 && !cam.fp && !inside && !player.climbing && cam.pitch < 0.18) {
+    cam.pitch = THREE.MathUtils.damp(cam.pitch, 0.18, 2.4, dt);
+  }
   if (moving && (player.riding || cam.followForward) && time - cam.lastLook > 1.6 && !cam.fp && !player.climbing) {
     let d = (player.heading + Math.PI) - cam.yaw; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
     cam.yaw += d * Math.min(1, dt * (player.riding ? 1.6 : 0.6));
@@ -1855,15 +1874,21 @@ document.addEventListener('visibilitychange', () => {
 function renderScene(dt, view) {
   if (harpoon.shot) cam.lastLook = time;
   updateCamera(dt, view);
+  if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
+  else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
+  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
+  world.setNight(night); nightLevel = night;
+  setWindowTime(gameMinutes);
+  lighting.update(inside ? 0 : night);
   if (!inside) {
-    crowd.update(dt, player);
-    traffic.update(dt, view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
-    cyclists?.update(dt, view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 }, sky.nightK);
-    boats.update(dt, time);
-    street.update(time);
-    if (view === 'play') geese.update(dt, player, sfx);
     const amb = view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
-    birds?.update(dt, time, amb, nightLevel); squirrels?.update(dt, amb);
+    crowd.update(dt, player);
+    street.update(time);
+    traffic.update(dt, amb, night, street, time);
+    cyclists?.update(dt, amb, night);
+    boats.update(dt, time);
+    if (view === 'play') geese.update(dt, player, sfx);
+    birds?.update(dt, time, amb, night); squirrels?.update(dt, amb);
   } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
   animateMarkers(time, view);
@@ -1879,11 +1904,6 @@ function renderScene(dt, view) {
     updateHarpoonFeedback();
   }
   harpoon.draw(player, camera, cam.fp, harpoonVisible);
-  if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
-  else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
-  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
-  world.setNight(night); nightLevel = night;
-  if (!inside) street.updateLighting(dt, camera.position, night, settings.quality);
   setClouds(sky.cloudTime, sky.cloud, night);
   if (sky.lightDir) { leafSun.dir.value.copy(sky.lightDir); leafSun.col.value.copy(sky.sun.color).multiplyScalar(sky.sun.intensity * 0.22 * (1 - night)); }
   world.update(dt, time, sky); landmarks?.update?.(dt, time, night);
@@ -1892,7 +1912,8 @@ function renderScene(dt, view) {
   // Kenmore Square's LEDs run from dusk until midnight, including during a time-lapse.
   const evening = gameMinutes % 1440 >= 12 * 60;
   citgoSign.update(time, evening ? night : 0);
-  R3.setExposure(sky.exposure);
+  if (inside) R3.setExposure(1);
+  else R3.setExposure(sky.exposure, sky.adaptation, settings.nightBrightness);
   // sun shafts only when the sun is low and in front of the camera, and the sky isn't overcast
   {
     const sd = sky.u.sunDir.value; const e = sky.elev;
@@ -1915,7 +1936,6 @@ function renderScene(dt, view) {
     if (inside && corridor.mithenge > 0.5 && !mithengeSounded) { mithengeSounded = true; sfx.pad(); }
     if (!inside || corridor.mithenge < 0.1) mithengeSounded = false;
   }
-  if (inside) R3.setExposure(1.0);
   // The distant title flyover can reuse the close-up vegetation already placed at spawn.
   if (!inside && view !== 'title') {
     const center = view === 'play' ? player : camera.position;

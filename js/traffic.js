@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { hash1, WATER_Y } from './world.js';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
+import { makeTrafficLighting } from './traffic-lighting.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -22,6 +23,9 @@ const RB = new RoundedBoxGeometry(1, 1, 1, 3, 0.2);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const WHEEL = (() => { const g = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 14); g.rotateZ(Math.PI / 2); return g; })();
 const SPH = new THREE.SphereGeometry(1, 10, 8);
+const GLASS = '#243440', TRIM = '#1e2226', RED = '#ff4439';
+const box = (color, ...dimensions) => ({ geo: BOX, color, m: M(...dimensions) });
+const lens = (color, ...dimensions) => ({ geo: SPH, color, m: M(...dimensions) });
 // a wheel that visibly turns: tyre, alloy rim and five spokes on each face
 const WHEEL_G = (() => {
   const tyre = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 20); tyre.rotateZ(Math.PI / 2);
@@ -34,18 +38,29 @@ const WHEEL_G = (() => {
 // vehicle kinds: paint geometry (tinted per car), fixed geometry (glass, tires), lights (emissive)
 function carKind(kind) {
   if (kind === 'bus') {
+    const trim = [];
+    for (const side of [-1, 1]) {
+      for (let z = -4.3; z < 5; z += 1.45) trim.push(box(TRIM, side * 1.29, 2.15, z, 0.02, 1.01, 0.075));
+      trim.push(box('#d6a335', side * 1.275, 1.46, 0, 0.02, 0.12, 10.7));
+    }
     return {
       len: 12, speed: 8,
-      paint: merge([{ geo: RB, m: M(0, 1.7, 0, 2.55, 2.7, 12) }]),
+      // Round the corners in metres so the ends still meet the lamps and windshield.
+      paint: merge([{ geo: new RoundedBoxGeometry(2.55, 2.7, 12, 3, 0.16), m: M(0, 1.7, 0) }]),
       fixed: merge([
-        { geo: BOX, m: M(0, 2.15, 0.2, 2.58, 1.0, 10.6), color: '#1d2730' },
-        { geo: BOX, m: M(0, 2.0, 5.98, 2.3, 1.4, 0.06), color: '#1d2730' },
+        box(GLASS, 0, 2.15, 0.2, 2.58, 1.0, 10.6),
+        box(GLASS, 0, 2.0, 5.98, 2.3, 1.4, 0.06),
+        box(TRIM, 0, 2.0, 6.015, 0.055, 1.4, 0.02),
+        box(TRIM, 0, 2.15, -6, 1.95, 0.88, 0.025),
+        box(TRIM, 0, 1, -6, 1.42, 0.34, 0.025),
+        ...trim,
         { geo: BOX, m: M(0, 0.62, 0, 2.6, 0.3, 11.6), color: '#3a3d40' },
       ]),
       wheels: [[1.1, 4.2, 1.45, 1], [-1.1, 4.2, 1.45, 1], [1.1, -3.8, 1.45, 0], [-1.1, -3.8, 1.45, 0]],
       lights: merge([
         { geo: SPH, m: M(0.9, 0.9, 6.0, 0.16, 0.12, 0.05), color: '#fff6dc' }, { geo: SPH, m: M(-0.9, 0.9, 6.0, 0.16, 0.12, 0.05), color: '#fff6dc' },
-        { geo: SPH, m: M(0.95, 0.9, -6.0, 0.14, 0.18, 0.05), color: '#ff2a1a' }, { geo: SPH, m: M(-0.95, 0.9, -6.0, 0.14, 0.18, 0.05), color: '#ff2a1a' },
+        lens(RED, 0.95, 0.9, -6.0, 0.14, 0.18, 0.05), lens(RED, -0.95, 0.9, -6.0, 0.14, 0.18, 0.05),
+        box(RED, 0, 2.49, -6.02, 0.64, 0.075, 0.025),
       ]),
     };
   }
@@ -54,9 +69,9 @@ function carKind(kind) {
     sedan: { L: 4.6, body: [[-2.3, 0.32], [2.3, 0.32], [2.34, 0.58], [2.22, 0.8], [1.05, 0.95], [0.28, 1.42], [-0.95, 1.42], [-1.72, 1.0], [-2.3, 0.96], [-2.34, 0.58]],
       glass: [[1.0, 0.97], [0.3, 1.39], [-0.92, 1.39], [-1.68, 1.0]], belt: 0.97, head: 0.72, tail: 0.86 },
     suv: { L: 4.85, body: [[-2.4, 0.4], [2.4, 0.4], [2.44, 0.7], [2.36, 1.02], [1.25, 1.12], [0.55, 1.78], [-2.1, 1.8], [-2.38, 1.62], [-2.44, 0.7]],
-      glass: [[1.2, 1.14], [0.57, 1.75], [-2.05, 1.77], [-2.32, 1.58], [-2.34, 1.14]], belt: 1.14, head: 0.88, tail: 1.2 },
+      glass: [[1.2, 1.14], [0.57, 1.75], [-2.05, 1.77], [-2.32, 1.58], [-2.34, 1.14]], belt: 1.14, head: 0.88, tail: 1.075 },
     van: { L: 5.2, body: [[-2.6, 0.38], [2.6, 0.38], [2.64, 0.7], [2.56, 1.05], [1.95, 1.25], [1.35, 2.05], [-2.55, 2.08], [-2.64, 1.9], [-2.64, 0.7]],
-      glass: [[1.9, 1.27], [1.37, 2.0], [0.6, 2.02], [0.6, 1.3]], belt: 1.27, head: 0.92, tail: 1.3 },
+      glass: [[1.9, 1.27], [1.37, 2.0], [0.6, 2.02], [0.6, 1.3]], belt: 1.27, head: 0.92, tail: 1.22 },
   };
   const pr = PROFILES[kind] || PROFILES.sedan; const L = pr.L, W = 1.84;
   const extrude = (pts, depth, bevel) => {
@@ -65,22 +80,59 @@ function carKind(kind) {
     g.rotateY(-Math.PI / 2); g.translate(depth / 2, 0, 0); g.computeVertexNormals();
     return g;
   };
-  const glassPts = [...pr.glass, [pr.glass[pr.glass.length - 1][0], pr.belt], [pr.glass[0][0], pr.belt]];
   const wz = [L * 0.31, -L * 0.31];
+  // Fit windscreens and lamp lenses to the *outside* of the bevel. A
+  // narrower glass extrusion disappears completely inside the paint.
+  const bevel = 0.07;
+  function windscreen(start, side) {
+    const [az, ay] = pr.body[start], [bz, by] = pr.body[start + side];
+    const dz = bz - az, dy = by - ay, len = Math.hypot(dy, dz);
+    const offset = side * (bevel + 0.003) / len;
+    return box(GLASS, 0, (ay + by) / 2 - dz * offset, (az + bz) / 2 + dy * offset,
+      W - 0.21, len - 0.05, 0.016, Math.atan2(dz, dy));
+  }
+  function surface(start, end, y, side) {
+    const [az, ay] = pr.body[start], [bz, by] = pr.body[end];
+    const slope = (bz - az) / (by - ay);
+    return az + (y - ay) * slope + side * bevel * Math.hypot(1, slope);
+  }
+  const head = surface(2, 3, pr.head, 1);
+  const rear = y => surface(pr.body.length - 1, pr.body.length - 2, y, -1);
+  const stop = kind === 'sedan' ? 0.90 : kind === 'suv' ? 1.55 : 1.82;
+  const trim = [], lamps = [box(RED, 0, stop, rear(stop) - 0.003, 0.42, 0.048, 0.024)];
+  const rearPanel = (color, x, y, w, h, depth = 0.019) =>
+    box(color, x, y, rear(y) - 0.003, w, h, depth, Math.atan(rear(1.5) - rear(0.5)));
+  if (kind === 'sedan') trim.push(windscreen(7, -1));
+  else if (kind === 'suv') trim.push(rearPanel(GLASS, 0, 1.35, 1.31, 0.33));
+  else {
+    trim.push(rearPanel(TRIM, 0, 1.25, 0.018, 1.06), rearPanel(TRIM, -0.13, 1.03, 0.18, 0.047));
+    for (const side of [-1, 1]) trim.push(rearPanel(GLASS, side * 0.33, 1.46, 0.57, 0.48));
+  }
+  for (const side of [-1, 1]) {
+    lamps.push(lens('#fff6dc', side * 0.64, pr.head, head, 0.2, 0.069, 0.041),
+      kind === 'van' ? rearPanel(RED, side * 0.755, pr.tail, 0.158, 0.48, 0.049)
+        : kind === 'suv' ? rearPanel(RED, side * 0.655, pr.tail, 0.34, 0.14, 0.049)
+        : rearPanel(RED, side * 0.64, pr.tail, 0.39, 0.142, 0.049));
+    if (kind !== 'van') {
+      trim.push(box(TRIM, side * 0.926, (pr.belt + pr.glass[1][1]) / 2, -0.22, 0.012, pr.glass[1][1] - pr.belt, 0.083));
+    }
+    const mirror = pr.glass[0][0] - 0.19;
+    trim.push(box(TRIM, side * 0.961, pr.belt + 0.025, mirror, 0.144, 0.102, 0.15));
+    trim.push(box(TRIM, side * 0.92, pr.belt - 0.068, kind === 'van' ? 0.76 : -0.05, 0.021, 0.04, 0.159));
+  }
   return {
     len: L, speed: 11,
-    paint: merge([{ geo: extrude(pr.body, W - 0.14, 0.07), m: new THREE.Matrix4() }]),
+    paint: merge([{ geo: extrude(pr.body, W - bevel * 2, bevel), m: new THREE.Matrix4() }]),
     fixed: merge([
-      { geo: extrude(glassPts, W - 0.1, 0.035), m: M(0, 0.012, 0), color: '#18222b' },
-      { geo: BOX, m: M(0, 0.45, L / 2 + 0.02, W * 0.86, 0.2, 0.1), color: '#26292c' },
-      { geo: BOX, m: M(0, 0.45, -L / 2 - 0.02, W * 0.86, 0.2, 0.1), color: '#26292c' },
-      { geo: BOX, m: M(0, pr.head - 0.12, L / 2 + 0.03, W * 0.42, 0.12, 0.04), color: '#1a1c1e' },
+      { geo: extrude(pr.glass, W + 0.009, 0), m: new THREE.Matrix4(), color: GLASS },
+      windscreen(4, 1), ...trim,
+      box(TRIM, 0, 0.45, L / 2 + 0.067, W * 0.86, 0.15, 0.086),
+      box(TRIM, 0, 0.45, -L / 2 - 0.067, W * 0.86, 0.15, 0.086),
+      box(TRIM, 0, pr.head - 0.044, head + 0.012, 0.784, 0.16, 0.06, -0.25),
+      box('#e8e7d9', 0, 0.66, rear(0.66) - 0.008, 0.31, 0.15, 0.036),
     ]),
     wheels: [[0.84, wz[0], 1, 1], [-0.84, wz[0], 1, 1], [0.84, wz[1], 1, 0], [-0.84, wz[1], 1, 0]],
-    lights: merge([
-      { geo: SPH, m: M(0.64, pr.head, L / 2 + 0.03, 0.2, 0.07, 0.05), color: '#fff6dc' }, { geo: SPH, m: M(-0.64, pr.head, L / 2 + 0.03, 0.2, 0.07, 0.05), color: '#fff6dc' },
-      { geo: SPH, m: M(0.66, pr.tail, -L / 2 - 0.03, 0.2, 0.07, 0.05), color: '#ff2a1a' }, { geo: SPH, m: M(-0.66, pr.tail, -L / 2 - 0.03, 0.2, 0.07, 0.05), color: '#ff2a1a' },
-    ]),
+    lights: merge(lamps),
   };
 }
 
@@ -97,7 +149,17 @@ export class Traffic {
     this.paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.55, envMapIntensity: 1.2 });
     this.fixedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3 });
     this.lightMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.3 });
-    this.lightMat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor.rgb;'); };
+    // One batch per model, including the high stop lamp. The front pair
+    // stays steady while the two running lights brighten under braking.
+    this.lightMat.onBeforeCompile = sh => {
+      sh.vertexShader = 'attribute float brake; varying vec2 lampPower;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>', `#include <begin_vertex>
+        lampPower = position.z > 0.0 ? vec2(1.0, 0.0)
+          : vec2(abs(position.x) > 0.38 ? 0.105 : 0.0, brake * 6.5);`);
+      sh.fragmentShader = 'varying vec2 lampPower;\n' + sh.fragmentShader.replace(
+        '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance = vColor.rgb * (totalEmissiveRadiance * lampPower.x + lampPower.y);`);
+    };
     // road network for driving
     const drivable = ['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified', 'motorway'];
     this.roads = world.data.R.filter((r) => drivable.includes(r.k) && r.p.length >= 4).map((r) => {
@@ -110,7 +172,8 @@ export class Traffic {
         directions.push(dx / (length || 1), dz / (length || 1));
       }
       seg.push(L);
-      return { p, seg, directions, len: L, w: r.w, k: r.k, y: 0.04, name: r.n || '' };
+      const y = r.b && r.n === 'Massachusetts Avenue' ? 0.12 : 0.04;
+      return { p, seg, directions, len: L, w: r.w, k: r.k, y, name: r.n || '' };
     }).filter((r) => r.len > 25);
     this.ends = new Map();
     const key = (x, z) => Math.round(x / 3) + ',' + Math.round(z / 3);
@@ -123,18 +186,20 @@ export class Traffic {
     const perKind = { sedan: Math.floor(count * 0.55), suv: Math.floor(count * 0.28), van: Math.floor(count * 0.12), bus: Math.max(2, Math.floor(count * 0.05)) };
     for (const k of kinds) {
       const m = carKind(k); const n = perKind[k];
+      const brake = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+      m.lights.setAttribute('brake', brake);
       const paint = new THREE.InstancedMesh(m.paint, this.paintMat, n), fixed = new THREE.InstancedMesh(m.fixed, this.fixedMat, n), lights = new THREE.InstancedMesh(m.lights, this.lightMat, n);
       for (const im of [paint, fixed, lights]) { im.castShadow = im !== lights; im.receiveShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
       scene.add(paint, fixed, lights);
-      this.models[k] = { m, paint, fixed, lights };
+      this.models[k] = { m, paint, fixed, lights, brake };
       for (let i = 0; i < n; i++) {
-        const car = { kind: k, idx: i, len: m.len, vmax: (k === 'bus' ? 7.5 : 9 + hash1(i * 3.1 + k.length) * 5), v: 0 };
+        const car = { kind: k, idx: i, len: m.len, vmax: (k === 'bus' ? 7.5 : 9 + hash1(i * 3.1 + k.length) * 5), v: 0, brake: 0 };
         paint.setColorAt(i, new THREE.Color(k === 'bus' ? '#d8d6cf' : PAINT[Math.floor(hash1(i * 7.7 + k.length * 3) * PAINT.length)]));
         this.cars.push(car);
       }
       if (paint.instanceColor) paint.instanceColor.needsUpdate = true;
     }
-    this.night = 0;
+    this.updateLighting = makeTrafficLighting(scene, this.cars.length);
     // wheels are their own instanced mesh so they can spin with distance and steer into corners
     this.wheelMesh = new THREE.InstancedMesh(WHEEL_G, this.fixedMat, this.cars.length * 4); this.wheelMesh.castShadow = true; this.wheelMesh.frustumCulled = false;
     this.wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(this.wheelMesh);
@@ -198,8 +263,13 @@ export class Traffic {
       candidate.dir = Math.random() < 0.5 ? 1 : -1;
       candidate.t = Math.random() * this.roads[candidate.road].len;
       this.pos(candidate, pose);
+      // Avoid materializing in the crosswalk or on top of a queue. Retain
+      // a final fallback for short, isolated stretches with very few choices.
+      if (i < 9 && (player && (pose.x - player.x) ** 2 + (pose.z - player.z) ** 2 < 35 ** 2 ||
+        this.cars.some(o => o !== c && candidate.road === o.road && candidate.dir === o.dir &&
+          Math.abs(o.t - candidate.t) < (c.len + o.len) / 2 + 5))) continue;
       if (!actor || !overlapsVehicle(c.kind, pose, player, player.y, actor, 1.75)) {
-        Object.assign(c, candidate, { v: c.vmax * 0.6 });
+        Object.assign(c, candidate, { v: c.vmax * 0.6, prevV: c.vmax * 0.6, prevH: null, brake: 0, pitch: 0, steer: 0, gap: Infinity });
         return;
       }
     }
@@ -214,11 +284,13 @@ export class Traffic {
     const dx = r.directions[i * 2] * c.dir, dz = r.directions[i * 2 + 1] * c.dir;
     const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
     const bridge = r.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z) ? this.world.bridge : null;
-    const lane = bridge ? 1.77 : Math.min(r.w / 4, 3.2);
+    // Wide streets have a dashed lane divider at w / 4. Use the middle
+    // of the inner lane, continuing into the single bridge through lane.
+    const lane = bridge ? 1.77 : r.w >= 12 ? r.w / 8 : r.w / 4;
     out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
     return out;
   }
-  update(dt, player, night) {
+  update(dt, player, night, street, time) {
     this.focus.x = player.x; this.focus.z = player.z;
     const P = {};
     const actor = actorFootprint(0.47, player.riding ? player.heading : undefined);
@@ -230,16 +302,37 @@ export class Traffic {
     }
     for (const c of this.cars) {
       let target = c.vmax;
+      let stopGap = Infinity;
+      if (street) {
+        const road = this.roads[c.road];
+        road.stops ??= street.stopsFor(road);
+        for (const stop of road.stops) {
+          if (stop.dir !== c.dir) continue;
+          const gap = (stop.t - c.t) * c.dir - c.len / 2;
+          // Already across the line, or too close to stop safely on amber.
+          if (gap < -0.001 || gap > 44) continue;
+          const state = street.signalState(time, stop.phase);
+          if (state === 'green' || (state === 'amber' && gap < c.v * 0.9 && c.v > 2.5)) continue;
+          stopGap = Math.min(stopGap, Math.max(0, gap));
+        }
+        // Account for the velocity controller's response time on approach.
+        if (stopGap < Infinity) target = Math.min(target, Math.sqrt(6.4 * stopGap + 0.64) - 0.8);
+      }
       // yield to the player and keep distance from the car ahead
       const px = player.x - c.x, pz = player.z - c.z;
       const ahead = px * c.hx + pz * c.hz, side = Math.abs(px * c.hz - pz * c.hx);
       if (ahead > 0 && ahead < 9 + c.len / 2 + actor.reach && side < 1.45 + actor.reach && Math.abs(player.y - c.y) < 2) target = 0;
       const lane = this.lanes[c.road][c.dir === 1 ? 1 : 0];
+      c.gap = Infinity;
       for (const o of lane) {
         const d = (o.t - c.t) * c.dir;
-        if (d > 0 && d < 7 + (c.len + o.len) / 2) target = Math.min(target, Math.max(0, (d - (c.len + o.len) / 2 - 2) * 1.2));
+        if (d > 0) c.gap = Math.min(c.gap, d - (c.len + o.len) / 2);
       }
+      // Ease into the following interval instead of slamming on the brakes
+      // when the car ahead crosses a fixed threshold.
+      target = Math.min(target, Math.max(0, (c.gap - 2) * 1.2));
       c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 4 : 0.8));
+      if (dt > 0 && c.v * dt > stopGap) c.v = stopGap / dt;
       const prevRoad = c.road, prevDir = c.dir, prevT = c.t;
       let continuous = true;
       c.t += c.v * dt * c.dir;
@@ -282,9 +375,21 @@ export class Traffic {
       const wb = c.len * 0.62; const steer = Math.max(-0.5, Math.min(0.5, (dh / Math.max(dt, 1e-3)) * wb / Math.max(c.v, 1.5)));
       c.steer += (steer - c.steer) * Math.min(1, dt * 6);
       const acc = (c.v - c.prevV) / Math.max(dt, 1e-3); c.prevV = c.v;
+      const braking = acc < -0.65 || c.v < 0.25;
+      c.brake = THREE.MathUtils.damp(c.brake, braking ? 1 : 0, braking ? 24 : 10, dt);
+      md.brake.setX(c.idx, c.brake);
       c.pitch += (Math.max(-0.035, Math.min(0.035, -acc * 0.012)) - c.pitch) * Math.min(1, dt * 5);
       c.spin += c.v * dt / (0.34 * (md.m.wheels[0][2]));
       this.q.setFromAxisAngle(this.up, h);
+      const bridge = this.roads[c.road].name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(c.x, c.z) ? this.world.bridge : null;
+      if (bridge) {
+        // Align the chassis with the chord between axles. Suspension pitch
+        // then moves the body only, keeping every wheel on the pavement.
+        const front = md.m.wheels[0][1], rear = md.m.wheels[2][1];
+        const rise = bridge.roadHeightAt(c.x + c.hx * front, c.z + c.hz * front) -
+          bridge.roadHeightAt(c.x + c.hx * rear, c.z + c.hz * rear);
+        this.q.multiply(this.qa.setFromAxisAngle(this.xa, -Math.atan2(rise, front - rear)));
+      }
       this.qb.copy(this.q).multiply(this.qa.setFromAxisAngle(this.xa, c.pitch));
       this.m.compose(this.pv.set(c.x, c.y, c.z), this.qb, this.s);
       md.paint.setMatrixAt(c.idx, this.m); md.fixed.setMatrixAt(c.idx, this.m); md.lights.setMatrixAt(c.idx, this.m);
@@ -295,13 +400,15 @@ export class Traffic {
         if (front) this.qb.multiply(this.qa.setFromAxisAngle(this.up, c.steer));
         this.qb.multiply(this.qSpin);
         const x = c.x + cos * wx + sin * wz, z = c.z - sin * wx + cos * wz;
-        this.mw.compose(this.sv.set(x, c.y + 0.34 * sc, z), this.qb, this.pv.set(sc, sc, sc));
+        const y = bridge ? bridge.roadHeightAt(x, z) : c.y;
+        this.mw.compose(this.sv.set(x, y + 0.34 * sc, z), this.qb, this.pv.set(sc, sc, sc));
         this.wheelMesh.setMatrixAt(wi++, this.mw);
       }
     }
     this.wheelMesh.count = wi; this.wheelMesh.instanceMatrix.needsUpdate = true;
-    for (const md of Object.values(this.models)) { md.paint.instanceMatrix.needsUpdate = true; md.fixed.instanceMatrix.needsUpdate = true; md.lights.instanceMatrix.needsUpdate = true; }
+    for (const md of Object.values(this.models)) { md.paint.instanceMatrix.needsUpdate = true; md.fixed.instanceMatrix.needsUpdate = true; md.lights.instanceMatrix.needsUpdate = true; md.brake.needsUpdate = true; }
     this.lightMat.emissiveIntensity = 0.05 + night * 9;
+    this.updateLighting(this, night);
   }
   *parkedNear(start, end, reach) {
     if (!this.parkedCells?.size) return;

@@ -7,70 +7,13 @@ import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 const C = (h) => new THREE.Color(h);
 const DRIVE = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified']);
 const MAJOR = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
+const signalKey = (x, z) => Math.round(x / 2) + ',' + Math.round(z / 2);
 
-function makeLampLighting(parent, world) {
-  const points = world.lampPts;
-  const group = new THREE.Group();
-  group.name = 'Nearby street lighting';
-  group.visible = false;
-  parent.add(group);
-  const slots = Array.from({ length: 4 }, () => {
-    const light = new THREE.SpotLight(0xffcc96, 0, 13, 0.98, 0.67, 2);
-    group.add(light, light.target);
-    return { light, index: -1, strength: 0 };
-  });
-  const selection = [];
-  let refresh = 0, lastLimit = 0;
-  return (dt, view, night, quality) => {
-    const power = THREE.MathUtils.smoothstep(night, 0.02, 0.55);
-    group.visible = power > 0 && view.y < 45;
-    if (!group.visible) { refresh = 0; return; }
-
-    const limit = quality === 'high' ? 4 : quality === 'medium' ? 3 : 2;
-    refresh -= dt;
-    if (refresh <= 0 || limit !== lastLimit) {
-      refresh = 0.18;
-      lastLimit = limit;
-      const nearby = [];
-      for (let i = 0; i < points.length; i += 2) {
-        const distance = (points[i] - view.x) ** 2 + (points[i + 1] - view.z) ** 2;
-        if (distance < 44 ** 2) nearby.push({ i, distance });
-      }
-      nearby.sort((a, b) => a.distance - b.distance);
-      selection.length = 0;
-      for (const { i } of nearby) {
-        // Intersecting paths can place two fixtures almost on top of each other.
-        if (selection.some((j) => (points[i] - points[j]) ** 2 + (points[i + 1] - points[j + 1]) ** 2 < 16)) continue;
-        selection.push(i);
-        if (selection.length === limit) break;
-      }
-    }
-
-    const visibleSlots = slots.slice(0, limit);
-    const available = selection.filter((i) => !visibleSlots.some((slot) => slot.index === i));
-    const altitude = 1 - THREE.MathUtils.smoothstep(view.y, 22, 45);
-    const intensity = 35 * power * altitude;
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      slot.light.visible = i < limit;
-      if (i >= limit) { slot.index = -1; slot.strength = 0; continue; }
-      let wanted = selection.includes(slot.index);
-      if (!wanted && slot.strength < 0.035) {
-        slot.index = available.shift() ?? -1;
-        wanted = slot.index !== -1;
-        if (wanted) {
-          const x = points[slot.index], z = points[slot.index + 1];
-          const head = world.bridgeLampHeads?.[slot.index / 2 - world.roadLampCount];
-          const grade = head ? world.bridge.roadHeightAt(head.x, head.z) : world.gradeAt(x, z);
-          slot.light.position.set(head?.x ?? x, head?.y ?? grade + 4.42, head?.z ?? z);
-          slot.light.target.position.set(head?.x ?? x, grade, head?.z ?? z);
-          slot.light.distance = head ? 18 : 13;
-        }
-      }
-      slot.strength = THREE.MathUtils.lerp(slot.strength, wanted ? 1 : 0, 1 - Math.exp(-dt * 11));
-      slot.light.intensity = intensity * slot.strength;
-    }
-  };
+// Each direction gets 11 seconds of green, three of amber and one of
+// all-red clearance. Lamps and approaching vehicles read the same clock.
+function signalState(t, phase) {
+  const cycle = (t + phase) % 30;
+  return cycle < 11 ? 'green' : cycle < 14 ? 'amber' : 'red';
 }
 
 function segInter(ax, az, bx, bz, cx, cz, dx, dz) {
@@ -131,43 +74,63 @@ export function buildStreet(scene, world) {
   for (const r of R) {
     if (!MAJOR.has(r.k)) continue;
     for (let i = 0; i < r.p.length; i += 2) {
-      const key = Math.round(r.p[i] / 2) + ',' + Math.round(r.p[i + 1] / 2);
+      const key = signalKey(r.p[i], r.p[i + 1]);
       let a = nodes.get(key); if (!a) { a = { x: r.p[i], z: r.p[i + 1], roads: new Set(), w: 0, dirs: [] }; nodes.set(key, a); }
       a.roads.add(r); a.w = Math.max(a.w, r.w);
       const j = i + 2 < r.p.length ? i + 2 : i - 2; a.dirs.push([r.p[j] - r.p[i], r.p[j + 1] - r.p[i + 1]]);
     }
   }
-  const signals = [];
+  const signals = [], junctions = new Map();
   for (const n of nodes.values()) {
     if (n.roads.size < 2 || n.dirs.length < 3) continue;
     if (world.isWater(n.x, n.z) || world.typeAt(n.x, n.z) === 2) continue;
     if (signals.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 40)) continue;
     // two signal poles on opposite corners
     const d = n.dirs[0]; const l = Math.hypot(d[0], d[1]) || 1; const ux = d[0] / l, uz = d[1] / l;
+    const phase = hash1(n.x * 0.37 + n.z) * 30;
+    const cross = n.dirs.some(([dx, dz]) => Math.abs(dx * uz - dz * ux) > 0.7 * Math.hypot(dx, dz));
+    const poles = [];
     for (const s of [1, -1]) {
       const off = n.w / 2 + 2.2;
       const x = n.x + (ux + uz) * s * off * 0.72, z = n.z + (uz - ux) * s * off * 0.72;
       if (!clearBase(x, z, 0.23)) continue;
-      signals.push({ x, z, y: world.gradeAt(x, z), face: Math.atan2(-(ux + uz) * s, -(uz - ux) * s), phase: hash1(n.x * 0.37 + n.z) * 30 });
+      const pole = { x, z, y: world.gradeAt(x, z), ux: ux * s, uz: uz * s, phase, cross };
+      poles.push(pole);
+      signals.push(pole);
+    }
+    if (poles.length) {
+      if (poles.length === 1) poles[0].twoSided = true;
+      junctions.set(signalKey(n.x, n.z), { ux, uz, phase, cross, setback: n.w / 2 + 3.2 });
     }
   }
-  const poleAcc = new Acc();
+  const poleAcc = new Acc(), heads = [];
   const dark = C('#2b2f33'), yellow = C('#d9a520');
   for (const s of signals) {
     world.addPost(s.x, s.z, s.y, s.y + 5.20, 0.10);
-    addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.16, 5.2, 0.16, s.face, dark);
-    const ax = s.x + Math.sin(s.face) * 2.2, az = s.z + Math.cos(s.face) * 2.2;
-    addBox(poleAcc, (s.x + ax) / 2, s.y + 5.1, (s.z + az) / 2, 0.1, 0.1, 4.4, s.face, dark);
-    addBox(poleAcc, ax, s.y + 4.55, az, 0.38, 1.05, 0.32, s.face, yellow);
-    addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.32, 0.5, 0.26, s.face + Math.PI / 2, dark);
-    s.lx = ax + Math.sin(s.face + Math.PI) * 0.17; s.lz = az + Math.cos(s.face + Math.PI) * 0.17;
+    const face = Math.atan2(s.ux, s.uz);
+    addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.16, 5.2, 0.16, face, dark);
+    addBox(poleAcc, s.x, s.y + 2.6, s.z, 0.32, 0.5, 0.26, face, dark);
+    // Extend each mast arm across its lane, with the lenses facing traffic
+    // approaching from the opposite side of the junction.
+    for (let axis = 0; axis <= Number(s.cross); axis++) {
+      const dx = axis ? -s.ux : -s.uz, dz = axis ? -s.uz : s.ux;
+      const ax = s.x + dx * 3.6, az = s.z + dz * 3.6;
+      const angle = face + axis * Math.PI / 2;
+      addBox(poleAcc, (s.x + ax) / 2, s.y + 5.1, (s.z + az) / 2, 0.1, 0.1, 3.8, Math.atan2(dx, dz), dark);
+      addBox(poleAcc, ax, s.y + 4.55, az, 0.38, 1.05, 0.32, angle, yellow);
+      for (const side of s.twoSided ? [-1, 1] : [-1]) {
+        heads.push({ lx: ax + Math.sin(angle) * 0.17 * side, lz: az + Math.cos(angle) * 0.17 * side,
+          y: s.y, phase: s.phase + axis * 15 });
+      }
+    }
   }
   if (!poleAcc.empty) { const m = new THREE.Mesh(poleAcc.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 })); m.castShadow = true; group.add(m); }
   const lampG = new THREE.SphereGeometry(0.11, 10, 8);
   const mk = (hex) => new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 3, roughness: 0.3 });
-  const lights = { red: new THREE.InstancedMesh(lampG, mk(0xff2a1f), signals.length * 2), amber: new THREE.InstancedMesh(lampG, mk(0xffa21a), signals.length * 2), green: new THREE.InstancedMesh(lampG, mk(0x3dff8a), signals.length * 2) };
+  // Leave enough headroom for saturation in the color grading pass.
+  const lights = { red: new THREE.InstancedMesh(lampG, mk(0xff4439), heads.length), amber: new THREE.InstancedMesh(lampG, mk(0xffa243), heads.length), green: new THREE.InstancedMesh(lampG, mk(0x3dff8a), heads.length) };
   const offMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.4 });
-  const off = new THREE.InstancedMesh(lampG, offMat, signals.length * 6);
+  const off = new THREE.InstancedMesh(lampG, offMat, heads.length * 2);
   for (const im of [...Object.values(lights), off]) { im.count = 0; im.frustumCulled = false; im.layers.set(1); group.add(im); }
   // ---------------- hydrants and trash cans
   const hydG = (() => { const parts = [new THREE.CylinderGeometry(0.13, 0.15, 0.55, 10), new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.CylinderGeometry(0.05, 0.05, 0.36, 8)]; parts[0].translate(0, 0.28, 0); parts[1].translate(0, 0.55, 0); parts[2].rotateZ(Math.PI / 2); parts[2].translate(0, 0.38, 0); return parts; })();
@@ -206,11 +169,27 @@ export function buildStreet(scene, world) {
 
   const q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   return {
-    group, crossings: nCross, signals: signals.length, updateLighting: makeLampLighting(group, world),
+    group, crossings: nCross, signals: signals.length,
+    signalState,
+    stopsFor(road) {
+      const stops = [];
+      if (!MAJOR.has(road.k)) return stops;
+      for (let i = 0; i < road.seg.length; i++) {
+        const j = junctions.get(signalKey(road.p[2 * i], road.p[2 * i + 1]));
+        if (!j) continue;
+        for (const dir of [-1, 1]) {
+          const edge = dir === 1 ? i - 1 : i;
+          if (edge < 0 || edge >= road.seg.length - 1) continue;
+          const along = Math.abs(j.ux * road.directions[2 * edge] + j.uz * road.directions[2 * edge + 1]);
+          stops.push({ dir, t: road.seg[i] - dir * j.setback, phase: j.phase + (j.cross && along < 0.71 ? 15 : 0) });
+        }
+      }
+      return stops;
+    },
     update(t) {
       let nr = 0, na = 0, ng = 0, no = 0;
-      for (const s of signals) {
-        const cyc = (t + s.phase) % 30; const state = cyc < 13 ? 'green' : cyc < 16 ? 'amber' : 'red';
+      for (const s of heads) {
+        const state = signalState(t, s.phase);
         const ys = { red: 4.85, amber: 4.55, green: 4.25 };
         for (const c of ['red', 'amber', 'green']) {
           m4.compose(p.set(s.lx, s.y + ys[c], s.lz), q, sc);

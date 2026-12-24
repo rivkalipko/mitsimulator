@@ -10,9 +10,20 @@ export const MAT = { SMOOTH: 0, BRICK: 1, CONCRETE: 2, METAL: 3, STONE: 4, SIDIN
 // ground floor treatments
 export const G = { SAME: 0, SHOP: 1, LOBBY: 2, ARCADE: 3, HOUSE: 4 };
 
-const GLSL_COMMON = /* glsl */`
+// These values, especially the room seed, must stay constant across each wall.
+// Even a small interpolation error gets amplified by the procedural hash.
+const FACADE_VARYINGS = /* glsl */`
+#if __VERSION__ >= 300
+flat varying vec4 vFa, vFb, vFc, vFd, vFe;
+#else
+varying vec4 vFa, vFb, vFc, vFd, vFe;
+#endif
+varying vec2 vM;
+`;
+
+const GLSL_COMMON = FACADE_VARYINGS + /* glsl */`
 uniform float uNight;
-varying vec4 vFa; varying vec4 vFb; varying vec4 vFc; varying vec4 vFd; varying vec4 vFe; varying vec2 vM;
+uniform vec3 uRoomUse;
 float fh(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float box1(float x, float a, float b, float aa) {
   float edge = max(aa, 0.0001);
@@ -30,7 +41,7 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
 {
   float bayW = max(vFa.x, 0.16), floorH = max(vFa.y, 0.16), winW = clamp(vFa.z, 0.0, 0.92), winH = clamp(vFa.w, 0.0, 0.96);
   float ftype = floor(vFb.x + 0.5), fmat = floor(vFb.y + 0.5), wallTop = vFb.z, seed = vFb.w;
-  vec3 frame = vFc.rgb; float packed = vFc.w;
+  vec3 frame = vFc.rgb; float packed = floor(vFc.w + 0.5);
   float tint = mod(packed, 10.0), mcols = mod(floor(packed / 10.0), 10.0), mrows = floor(packed / 100.0);
   float plinth = vFd.x, attic = vFd.y, gtype = floor(vFd.z + 0.5), pil = vFd.w;
   vec3 wall = diffuseColor.rgb;
@@ -87,10 +98,9 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
   float aax = fw.x / bayW * 0.8;
   float win = 0.0; vec2 wl = vec2(0.5); // window mask and local coords (0..1) inside the window
   float spandrelLine = 0.0;
-  bool inAttic = attic > 0.0 && y > wallTop - attic;
   bool plainAttic = vFd.y < 0.0;
   float atticH = abs(attic);
-  inAttic = atticH > 0.0 && y > wallTop - atticH;
+  float roomY = pavilion ? y - wallBase : y, rh = floorH;
   if (typ == 3.0) { // giant order: pilasters + multi-storey windows + entablature + attic
     float mainTop = wallTop - atticH - 2.0;
     float mainBottom = max(plinth, wallBase + 0.10);
@@ -101,12 +111,17 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
       fy = (y - mainBottom) / span;
       win = box1(fx, wx0, wx1, aax) * box1(fy, 0.012, 0.985, fw.y / span) * bayFits(wx0, wx1, idx, bayW);
       wl = vec2((fx - wx0) / max(wx1 - wx0, 0.001), fy);
-      float fl = fract((y - plinth) / floorH);
-      spandrelLine = (1.0 - smoothstep(0.0, 0.16 + fw.y / floorH, fl)) * win;
+      // Align the room divisions, transoms and blinds with the spandrels.
+      roomY = y - mainBottom;
+      rh = span / max(1.0, floor(span / floorH + 0.5));
+      wl.y = fract(roomY / rh);
+      spandrelLine = (1.0 - smoothstep(0.0, 0.12 + fw.y / rh, wl.y)) * win;
       if (pilM < 0.5) wc *= 1.07;
     } else if (y < mainTop + 2.0) { // entablature band
       wc *= (y > mainTop + 1.3 ? 1.08 : 1.02); if (abs(y - mainTop - 1.3) < 0.08) wc *= 0.7;
     } else if (!plainAttic && atticH > 0.65) { // attic storey: small windows
+      rh = atticH;
+      roomY = y - (mainTop + 2.0);
       float ay = (y - mainTop - 2.0) / max(atticH, 0.5);
       win = box1(fx, 0.34, 0.66, aax) * box1(ay, 0.25, 0.72, fw.y / max(atticH, 0.5)) * bayFits(0.34, 0.66, idx, bayW);
       wl = vec2((fx - 0.34) / 0.32, (ay - 0.25) / 0.47);
@@ -192,7 +207,7 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
       if (gtype == 1.0) { // shopfront with sign band
         float sign = box1(gy, 0.8, 0.95, gaa) * box1(fx, 0.05, 0.95, aax) * bayFits(0.05, 0.95, idx, bayW);
         vec3 sc = vec3(0.55 + 0.4 * fh(vec2(idx, 3.0) + seed), 0.2 + 0.5 * fh(vec2(idx, 7.0) + seed), 0.2 + 0.5 * fh(vec2(idx, 11.0) + seed));
-        wc = mix(wc, sc, sign); fEmis += sc * sign * uNight * 0.8;
+        wc = mix(wc, sc, sign); fEmis += sc * sign * uNight * (0.08 + 0.72 * uRoomUse.z);
         win = box1(fx, 0.06, 0.94, aax) * box1(gy, 0.04, 0.76, gaa) * bayFits(0.06, 0.94, idx, bayW); wl = vec2((fx - 0.06) / 0.88, (gy - 0.04) / 0.72);
       } else if (gtype == 2.0) { // glass lobby
         win = box1(fx, 0.04, 0.96, aax) * box1(gy, 0.02, 0.96, gaa) * bayFits(0.04, 0.96, idx, bayW); wl = vec2((fx - 0.04) / 0.92, gy);
@@ -219,7 +234,10 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
   vec2 mDx = dFdx(m), mDy = dFdy(m);
   // ---------------- glazing: a fake room behind every window (interior mapping), seen through Fresnel-weighted glass
   if (win > 0.001) {
-    float wid = fh(vec2(idx, floor(y / floorH)) + seed * 1.37);
+    bool lobby = ground && gtype == 2.0, shop = ground && gtype == 1.0;
+    bool grid = typ == 4.0;
+    bool dorm = !lobby && !shop && (grid || gtype == 4.0 || (floorH < 3.35 && (fmat == 1.0 || fmat == 6.0 || typ == 8.0)));
+    float wid = fh(vec2(idx, floor(roomY / rh)) + seed * 1.37);
     // mullions
     float mc = max(mcols, 1.0), mr = max(mrows, 1.0);
     vec2 mq = fract(wl * vec2(mc, mr));
@@ -235,11 +253,18 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
     if (dot(Tv, dpx) * mDx.x + dot(Tv, dpy) * mDy.x < 0.0) Tv = -Tv;
     vec3 Vv = normalize(vViewPosition);
     vec3 rd = -Vv; vec3 dr = vec3(dot(rd, Tv), dot(rd, Uv), max(dot(rd, -Nv), 1e-3));
-    // the room: one bay wide, one storey tall, a few metres deep
-    float rw = bayW, rh = floorH, rdp = clamp(bayW * 1.35, 2.8, 6.5);
-    float roomY = pavilion ? y - wallBase : y;
-    vec2 rid = vec2(floor(m.x / rw), floor(roomY / rh));
-    vec3 o = vec3(fract(m.x / rw) * rw, fract(roomY / rh) * rh, 0.0);
+    // Simmons has nine small windows per room. Long banks of glass share an
+    // interior and a light switch across several bays, with mullions in front.
+    float bays = 1.0;
+    if (grid) { bays = 3.0; rh *= 3.0; }
+    else if (lobby || shop || pavilion || typ == 2.0 || typ == 1.0) {
+      bays = clamp(floor(((lobby || shop || pavilion) ? 6.0 : 4.6) / bayW + 0.5), 1.0, 6.0);
+    }
+    float rw = bayW * bays, rdp = clamp(rw * 1.35, 3.2, 6.5);
+    vec2 room = vec2(m.x / rw, roomY / rh);
+    vec2 rid = floor(room);
+    if (typ == 3.0 && y > wallTop - atticH) rid.y += 100.0;
+    vec3 o = vec3(fract(room) * vec2(rw, rh), 0.0);
     float tx = dr.x > 0.0 ? (rw - o.x) / dr.x : o.x / max(-dr.x, 1e-4);
     float ty = dr.y > 0.0 ? (rh - o.y) / dr.y : o.y / max(-dr.y, 1e-4);
     float tz = rdp / dr.z;
@@ -253,10 +278,16 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
       ic = paint * 0.92;
       // furniture against the back wall: a desk or bench, a bookshelf, a picture or whiteboard
       float desk = box1(hp.y, 0.0, 0.76, 0.02) * box1(hp.x, rw * 0.12, rw * 0.88, 0.02) * step(r1, 0.75);
-      ic = mix(ic, vec3(0.22, 0.17, 0.13), desk * 0.85);
-      float shelf = box1(hp.y, 0.9, rh * 0.72, 0.02) * box1(hp.x, rw * (0.15 + 0.3 * r3), rw * (0.45 + 0.3 * r3), 0.02) * step(0.55, r3);
-      float books = step(0.5, fract(hp.x * 7.0 + floor(hp.y * 3.0) * 0.37));
-      ic = mix(ic, mix(vec3(0.3, 0.2, 0.14), vec3(0.55, 0.25, 0.2) + 0.3 * vec3(r1, r2, r3), books * 0.6), shelf);
+      ic = mix(ic, vec3(0.22, 0.17, 0.13) * (1.0 + 0.65 * step(0.69, hp.y)), desk * 0.9);
+      if (r3 > 0.55) {
+        float shelf = box1(hp.y, 0.82, min(2.26, rh * 0.78), 0.02) * box1(hp.x, rw * (0.15 + 0.3 * r3), rw * (0.45 + 0.3 * r3), 0.02);
+        vec2 book = vec2(hp.x * 11.0, (hp.y - 0.82) / 0.36);
+        float spine = fh(floor(book) + seed);
+        vec3 cover = mix(vec3(0.09, 0.19, 0.21), vec3(0.62, 0.21, 0.09), spine);
+        float books = box1(fract(book.y), 0.08, 0.5 + 0.42 * spine, 0.07);
+        vec3 stack = mix(vec3(0.19, 0.11, 0.06), cover, books);
+        ic = mix(ic, mix(stack, vec3(0.27, 0.16, 0.11), smoothstep(0.03, 0.14, max(fw.x, fw.y))), shelf);
+      }
       float board = box1(hp.y, rh * 0.38, rh * 0.68, 0.02) * box1(hp.x, rw * 0.25, rw * 0.75, 0.02) * step(r3, 0.3);
       ic = mix(ic, vec3(0.9, 0.9, 0.88), board);
     } else if (tt == tx) {
@@ -265,17 +296,57 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
       ic = mix(ic, vec3(0.42, 0.32, 0.22), door);
     } else if (dr.y > 0.0) { ic = vec3(0.86, 0.86, 0.84); isCeil = 1.0; }
     else { ic = floorC; float rug = box1(hp.x, rw * 0.2, rw * 0.8, 0.02) * box1(hp.z, rdp * 0.25, rdp * 0.7, 0.02) * step(0.7, r2); ic = mix(ic, vec3(0.5, 0.2, 0.18), rug); }
-    // blinds: half-drawn on some windows, right behind the glass
-    float blind = step(wid, 0.18) * box1(wl.y, 0.45, 1.0, 0.02);
-    if (blind > 0.5) { ic = vec3(0.74, 0.72, 0.66) * (0.9 + 0.1 * step(0.5, fract(wl.y * floorH * 12.0))); hp = vec3(o.xy, 0.0); }
-    // lighting: dim daylight interiors, warm or cool lamps at night in rooms that are in use
+    // The two other surfaces meeting the one we hit darken its edges.
+    vec3 edgeDist = vec3(min(hp.x, rw - hp.x), min(hp.y, rh - hp.y), rdp - hp.z);
+    float corner = tt == tx ? min(edgeDist.y, edgeDist.z) : min(edgeDist.x, tt == ty ? edgeDist.z : edgeDist.y);
+    ic *= 0.58 + 0.42 * smoothstep(0.0, 0.48, corner);
+    // A stable rank per room staggers switch-off over the evening. Common
+    // areas keep enough light for circulation throughout the night.
+    float rank = fh(rid * vec2(1.7, 3.1) + seed);
+    float use = dorm ? uRoomUse.y : shop ? uRoomUse.z : uRoomUse.x;
+    float lit = lobby ? 0.8 + 0.2 * r2 : smoothstep(rank - 0.008, rank + 0.008, use);
+    float cool = dorm ? 0.48 * r3 : lobby ? 0.22 + 0.22 * r3 : smoothstep(0.05, 0.95, r3);
+    vec3 lc = mix(vec3(1.0, 0.51, 0.22), vec3(0.81, 0.91, 1.0), cool);
     float dayK = 1.0 - clamp(uNight / 2.4, 0.0, 1.0);
-    float lit = step(fh(vec2(idx * 1.7, floor(y / floorH) * 3.1) + seed), 0.36 + 0.2 * step(1.5, gtype));
-    vec3 lc = fh(vec2(idx, floor(y / floorH)) + seed * 2.3) < 0.7 ? vec3(1.0, 0.8, 0.55) : vec3(0.78, 0.88, 1.0);
-    float fall = 1.0 - 0.5 * clamp(hp.z / rdp, 0.0, 1.0);
-    float panel = isCeil * box1(hp.x, rw * 0.3, rw * 0.7, 0.03) * box1(hp.z, rdp * 0.3, rdp * 0.6, 0.03);
+    // Local falloff from the ceiling fixtures or a low, warm reading lamp.
+    bool reading = dorm && r2 < 0.55;
+    vec3 source = vec3(rw * (0.28 + r1 * 0.44), reading ? 1.22 : rh - 0.12, rdp * (reading ? 0.32 : 0.48));
+    vec3 delta = hp - source;
+    float fall = 0.28 + 0.93 / (1.0 + 0.24 * dot(delta, delta));
+    float panel = 0.0;
+    if (!reading && isCeil > 0.5) {
+      float aa = clamp(max(fw.x, fw.y), 0.015, 0.24);
+      float cx = rw > 4.0 ? abs(hp.x - rw * 0.5) - rw * 0.24 : delta.x;
+      panel = box1(cx, -0.25, 0.25, aa) * box1(delta.z, -0.67, 0.67, aa);
+    }
     float officeOn = step(r1, 0.45) * dayK;  // some offices keep their lights on in the day
-    vec3 interior = ic * fall * (0.085 * dayK + (lit * uNight * 0.42 + officeOn * 0.05) * lc) + panel * lc * (lit * uNight * 1.6 + officeOn * 0.25);
+    float lamps = lit * uNight * (0.71 + 0.49 * r1);
+    vec3 ambient = mix(vec3(0.005, 0.009, 0.018), vec3(0.085), dayK);
+    vec3 interior = ic * fall * (ambient + (lamps * 0.46 + officeOn * 0.05) * lc) + panel * lc * (lamps * 1.6 + officeOn * 0.25);
+    // A desk at its own depth passes in front of the back wall as you walk by.
+    // Only trace it where the furniture is resolvable and in front of the hit.
+    if (uNight > 0.0 && fw.x < 0.16 && hp.z > source.z && (reading || r1 > (lobby ? 0.28 : 0.54))) {
+      vec2 q = o.xy + dr.xy * (source.z / dr.z) - vec2(source.x, 0.76);
+      float aa = clamp(max(fw.x, fw.y), 0.012, 0.12);
+      float desk = box1(q.x, -0.88, 0.88, aa) * box1(q.y, -0.07, 0.0, aa);
+      float legs = box1(abs(q.x), 0.66, 0.74, aa) * box1(q.y, -0.76, -0.04, aa);
+      float stem = box1(q.x, -0.031, 0.031, aa) * box1(q.y, -0.02, 0.44, aa);
+      float width = reading ? 0.21 - 0.12 * q.y : 0.32;
+      float top = box1(q.x, -width, width, aa) * box1(q.y, reading ? 0.33 : 0.12, 0.51, aa);
+      vec3 shade = reading ? vec3(1.0, 0.57, 0.24) : vec3(0.016, 0.023, 0.032);
+      float frameMask = max(stem, legs);
+      vec3 front = mix(mix(vec3(0.09, 0.052, 0.025), vec3(0.018), frameMask), shade, top) * lamps;
+      float detail = (1.0 - smoothstep(0.06, 0.16, fw.x)) * (1.0 - dayK);
+      interior = mix(interior, front, max(max(frameMask, desk), top) * detail);
+    }
+    // Roller blinds block both the light fixture and the furnishings. Fade
+    // the fine slats out when their spacing is smaller than a screen pixel.
+    if (wid < 0.25 && !lobby && !shop) {
+      float blind = smoothstep(0.1 + wid * 2.8 - wndFootprint.y, 0.1 + wid * 2.8 + wndFootprint.y, wl.y);
+      float slats = (1.0 - smoothstep(0.018, 0.064, fw.y)) * (step(0.5, fract(y * 12.0)) - 0.5);
+      vec3 fabric = vec3(0.74, 0.72, 0.66) * (0.82 + 0.13 * slats);
+      interior = mix(interior, fabric * (0.07 * dayK + lc * lamps * (0.13 + 0.16 * wid)), blind);
+    }
     // tinted glass transmits less and reflects more
     vec3 trans = tint < 0.5 ? vec3(0.9, 0.93, 0.95) : tint < 1.5 ? vec3(0.62, 0.8, 0.78) : tint < 2.5 ? vec3(0.78, 0.62, 0.45) : vec3(0.42, 0.47, 0.52);
     float F = 0.04 + 0.96 * pow(1.0 - clamp(dot(Vv, Nv), 0.0, 1.0), 5.0);
@@ -304,7 +375,6 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
     fH = mix(fH, -(typ == 2.0 || pavilion ? 0.016 : 0.038) * (1.0 - mull * 0.70), win);
     float transmission = 1.0 - frit * 0.7;
     fEmis += interior * trans * recess * (1.0 - F) * (1.0 - mirror * 0.6) * fWin * transmission;
-    if (ground && gtype > 0.5 && gtype < 2.5) fEmis += vec3(1.0, 0.85, 0.65) * fWin * uNight * 0.6 * transmission;
   } else diffuseColor.rgb = wc;
   // far away: fade to the average so window grids don't shimmer
   float lod = smoothstep(0.18, 0.45, max(fw.x / max(bayW, 0.6), fw.y / max(floorH, 0.6))); fLod = lod;
@@ -320,13 +390,27 @@ float fWin = 0.0; vec3 fEmis = vec3(0.0); float fRough = 0.86; float fMetal = 0.
 `;
 
 export const nightUniform = { value: 0 };
+const roomUse = { value: new THREE.Vector3(0.55, 0.72, 0.92) };
+
+// Approximate schedules for labs, residences and shops. Use an evening that
+// runs past 24:00 so the lighting stays continuous when the clock rolls over.
+export function setWindowTime(minutes) {
+  const hour = (minutes / 60 + 12) % 24 + 12;
+  const fade = (start, end) => THREE.MathUtils.smoothstep(hour, start, end);
+  roomUse.value.set(
+    0.65 - 0.46 * (fade(20, 26.5) - fade(29.5, 32)),
+    0.74 - 0.57 * (fade(21.75, 27) - fade(30, 33)),
+    0.96 - 0.84 * (fade(21, 24) - fade(30, 32)),
+  );
+}
 
 export function makeFacadeMaterial() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, envMapIntensity: 1 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = nightUniform;
+    sh.uniforms.uRoomUse = roomUse;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aFa; attribute vec4 aFb; attribute vec4 aFc; attribute vec4 aFd; attribute vec4 aFe; attribute vec2 aM;\nvarying vec4 vFa; varying vec4 vFb; varying vec4 vFc; varying vec4 vFd; varying vec4 vFe; varying vec2 vM;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 aFa, aFb, aFc, aFd, aFe; attribute vec2 aM;\n' + FACADE_VARYINGS)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFa = aFa; vFb = aFb; vFc = aFc; vFd = aFd; vFe = aFe; vM = aM;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GLSL_COMMON)
@@ -341,7 +425,7 @@ export function makeFacadeMaterial() {
         float det = dot(sx, R1) * faceDirection; vec3 grad = sign(det) * (hx * R1 + hy * R2);
         normal = normalize(abs(det) * normal - grad); }`);
   };
-  mat.customProgramCacheKey = () => 'facade-v7';
+  mat.customProgramCacheKey = () => 'facade-v8';
   return mat;
 }
 

@@ -107,7 +107,12 @@ export class Renderer {
     this.sunMesh.position.copy(this.camera.position).addScaledVector(dir, 3800);
     if (color) this.sunMesh.material.color.copy(color);
   }
-  setExposure(e) { this.r.toneMappingExposure = e; if (this.tone) this.tone.exposure = e; }
+  setExposure(exposure, night = 0, brightness = 1) {
+    // The daytime contrast curve clips the darkest 2% of linear light to
+    // black. Relax it after sunset, before tone mapping, to retain detail.
+    this.contrast.contrast = 0.04 - 0.045 * night;
+    this.r.toneMappingExposure = exposure * (1 + night * (brightness - 1));
+  }
   resize(force = false) {
     const width = Math.max(1, innerWidth), height = Math.max(1, innerHeight);
     const { pixelRatio, pixels } = DRAW_BUFFER_LIMITS[this.quality] ?? DRAW_BUFFER_LIMITS.medium;

@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
-import { RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
-import { makeFacades, makeGround, makeWaterNormal, makeRadial } from './textures.js';
+import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
+import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
@@ -45,7 +45,7 @@ const BUILDING_10_SETBACK = [
   17.745, -35.202, 10.975, -32.223, -4.534, -25.761,
 ];
 const SHORE_REACH = 18;
-const WATER_NIGHT_COLOR = new THREE.Color('#0a1218');
+const WATER_NIGHT_COLOR = new THREE.Color('#192f41');
 const RIVERBED_DAY = new THREE.Color('#244954');
 const RIVERBED_NIGHT = new THREE.Color('#070f14');
 
@@ -254,12 +254,12 @@ const RIVER_SHADING = /* glsl */`
   float mirrorWeight = riverMirrorVisible * (1.0 - smoothstep(190.0, ${RIVER_REFLECTION_RANGE}.0, distance));
   vec3 reflection = riverSkyColor;
   if (mirrorWeight > 0.0) {
-    vec3 mirrorColor = texture2D(mirrorSampler, mirrorCoord.xy / mirrorCoord.w + distortion).rgb;
+    vec3 mirrorColor = riverReflection(mirrorCoord, river, distortion, eyeDirection, surfaceNormal, distance);
     reflection = mix(riverSkyColor, mirrorColor, mirrorWeight);
   }
   float theta = max(dot(eyeDirection, surfaceNormal), 0.0);
   float reflectance = 0.025 + 0.975 * pow(1.0 - theta, 5.0);
-  vec3 shallowsColor = mix(vec3(0.066, 0.102, 0.079), vec3(0.008, 0.015, 0.016), riverNight);
+  vec3 shallowsColor = mix(vec3(0.066, 0.102, 0.079), vec3(0.013, 0.028, 0.034), riverNight);
   vec3 body = mix(waterColor, shallowsColor, 0.82 * shallows) * (0.63 + 0.37 * theta);
   body = (body + diffuseLight * 0.10) * mix(0.7, 1.0, getShadowMask());
   vec3 reflected = reflection * 0.86 + vec3(0.009, 0.016, 0.020) * (1.0 - 0.66 * riverNight);
@@ -1263,6 +1263,7 @@ export class World {
           uniform float riverNight;
           uniform float riverMirrorVisible;
           uniform vec3 riverSkyColor;
+          ${RIVER_MIRROR}
           ${RIVER_TRANSMISSION}`)
         .replace(/vec4 noise = getNoise\( worldPosition\.xz \* size \);[\s\S]*?vec3 outgoingLight = albedo;/, RIVER_SHADING)
         .replace('vec4( outgoingLight, alpha )', 'vec4( outgoingLight, alpha * surfaceAlpha )');
@@ -1329,7 +1330,6 @@ export class World {
     const roadLamps = pts.length / 2;
     this.roadLampCount = roadLamps;
     for (const [x, z] of bridgePoints) pts.push(x, z);
-    const n = pts.length / 2;
     const poleG = new THREE.CylinderGeometry(0.06, 0.1, 4.2, 6); poleG.translate(0, 2.1, 0);
     const capG = new THREE.CylinderGeometry(0.16, 0.24, 0.22, 8); capG.translate(0, 4.75, 0);
     const baseG = new THREE.CylinderGeometry(0.17, 0.2, 0.5, 8); baseG.translate(0, 0.25, 0);
@@ -1338,37 +1338,19 @@ export class World {
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0xf3efe6, emissive: 0xffd29a, emissiveIntensity: 0.0, roughness: 0.3 });
     const poles = new THREE.InstancedMesh(poleG, metal, roadLamps), caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
     const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
-    const poolG = new THREE.PlaneGeometry(16, 16); poolG.rotateX(-Math.PI / 2);
-    this.poolMat = new THREE.MeshBasicMaterial({ map: makeRadial('rgba(255,200,135,0.42)', 'rgba(255,200,135,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
-    const pools = new THREE.InstancedMesh(poolG, this.poolMat, n);
     const m = new THREE.Matrix4();
-    const bridge = this.bridge;
-    const bridgePoolScale = new THREE.Vector3(0.21, 1, 0.9);
-    for (let i = 0; i < n; i++) {
-      const x = pts[i * 2], z = pts[i * 2 + 1];
-      if (i < roadLamps) {
-        const grade = this.gradeAt(x, z);
-        this.addPost(x, z, grade, grade + 0.50, 0.19);
-        this.addPost(x, z, grade + 0.50, grade + 4.17, 0.085);
-        this.addPost(x, z, grade + 4.17, grade + 4.86, 0.23);
-        m.makeTranslation(x, grade, z);
-        poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
-        m.makeTranslation(x, grade + 0.077, z);
-      } else {
-        // Keep the distant glow on the narrow walkway beside the railing.
-        const side = Math.sign(bridge.offsetAt(x, z));
-        const t = bridge.stationAt(x, z), pitch = Math.atan2(bridge.riseAt(t - 1) - bridge.riseAt(t + 1), 2);
-        m.makeRotationFromEuler(new THREE.Euler(pitch, Math.atan2(bridge.ux, bridge.uz), 0, 'YXZ')).scale(bridgePoolScale)
-          .setPosition(x + (BRIDGE_WALK.distance - Math.abs(bridge.offsetAt(x, z))) * side * bridge.px, bridge.riseAt(t) + BRIDGE_WALK.top + 0.014, z + (BRIDGE_WALK.distance - Math.abs(bridge.offsetAt(x, z))) * side * bridge.pz);
-      }
-      pools.setMatrixAt(i, m);
+    for (let i = 0; i < roadLamps; i++) {
+      const x = pts[i * 2], z = pts[i * 2 + 1], grade = this.gradeAt(x, z);
+      this.addPost(x, z, grade, grade + 0.50, 0.19);
+      this.addPost(x, z, grade + 0.50, grade + 4.17, 0.085);
+      this.addPost(x, z, grade + 4.17, grade + 4.86, 0.23);
+      m.makeTranslation(x, grade, z);
+      poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
     }
     poles.castShadow = caps.castShadow = bases.castShadow = true;
-    pools.renderOrder = 2; pools.visible = false;
-    for (const im of [poles, caps, bases, bulbs, pools]) im.computeBoundingSphere();
-    this.pools = pools;
-    for (const im of [caps, bases, bulbs, pools]) im.layers.set(1);
-    this.group.add(poles, caps, bases, bulbs, pools);
+    for (const im of [poles, caps, bases, bulbs]) im.computeBoundingSphere();
+    for (const im of [caps, bases, bulbs]) im.layers.set(1);
+    this.group.add(poles, caps, bases, bulbs);
     this.lampPts = pts;
   }
 
@@ -1572,6 +1554,5 @@ export class World {
     nightUniform.value = k * 2.4;
     this.lampMat.emissiveIntensity = k * 8;
     if (this.bridgeLampMat) this.bridgeLampMat.emissiveIntensity = k * 8;
-    this.poolMat.opacity = k * 0.4; this.pools.visible = k > 0.02;
   }
 }
