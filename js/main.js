@@ -6,6 +6,7 @@ import { Sky, cambridgeNow, seasonFor, weatherFor, tempAt, sunPosition } from '.
 import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
 import { buildPerson, disposePerson, animatePerson, buildBeaver, buildBike, Cyclists, Crowd, Geese, LINES, TIM_LINES, turn, LOOK_OPTIONS, buildHackProp } from './actors.js';
+import { Flight } from './flight.js';
 import { Renderer } from './render.js';
 import { Trees, GrassField, windTime } from './nature.js';
 import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
@@ -280,7 +281,7 @@ async function boot(hot) {
   Object.assign(timState, findOpenSpot(killian.x + 30, killian.z - 10)); timState.target = null;
   bike = buildBike(); bike.root.visible = false; scene.add(bike.root);
 
-  lighting = campusLighting(world, landmarks);
+  lighting = campusLighting(world, landmarks, trees, renderer);
   lighting.apply(scene);
   const h = hot && hot.p ? hot : null;
   teleport(h ? h.p[0] : spawn.x, h ? h.p[2] : spawn.z, h ? h.heading : spawn.heading);
@@ -439,7 +440,7 @@ addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { if (e.code === 'Escape') e.target.blur(); return; }
   if (e.code === 'Space' && e.target === touchHarpoon) return;
-  if (state !== 'play') return;
+  if (state !== 'play' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (overlayOpen()) {
     if (e.code === 'Escape') closeOverlays();
     else if (e.code === 'KeyM' && !$('mapView').hidden) closeOverlays();
@@ -450,7 +451,13 @@ addEventListener('keydown', (e) => {
   if (!e.repeat) pressed.add(e.code);
   keys.add(e.code);
   if (e.repeat) return;
+  if (flight) {
+    if (['KeyC', 'Escape', 'KeyP'].includes(e.code)) toggleFlight();
+    else if (e.code === 'KeyH' && !touch.active) $('flight').hidden = !$('flight').hidden;
+    return;
+  }
   switch (e.code) {
+    case 'KeyC': toggleFlight(); break;
     case 'KeyE': interact(); break;
     case 'KeyB': callBike(); break;
     case 'KeyM': openMap(); break;
@@ -472,7 +479,14 @@ addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyR') endHarpoon('key');
 });
-addEventListener('blur', () => { keys.clear(); stowHarpoon(); });
+addEventListener('blur', () => {
+  keys.clear(); stowHarpoon();
+  if (flight) {
+    flight.up = flight.down = false;
+    touch.x = touch.y = 0; touch.stickId = touch.lookId = null;
+    $('stick').style.display = 'none';
+  }
+});
 
 function readInput() {
   let x = 0, y = 0;
@@ -492,7 +506,12 @@ function readInput() {
 // mouse / touch look
 let drag = null;
 const lookBy = (dx, dy) => {
-  cam.yaw -= dx * .0042 * settings.sens;
+  const lens = flight || cam;
+  lens.yaw -= dx * .0042 * settings.sens;
+  if (flight) {
+    lens.pitch = clamp(lens.pitch + dy * .0036 * settings.sens, -1.55, 1.55);
+    return;
+  }
   const minPitch = harpoon.equipped ? -1.25 : Math.min(-.45, cam.pitch);
   cam.pitch = clamp(cam.pitch + dy * .0036 * settings.sens, minPitch, 1.35);
   cam.lastLook = time;
@@ -544,11 +563,12 @@ document.addEventListener('pointerlockchange', () => {
     drag = null;
   }
 });
-canvas.addEventListener('wheel', (e) => { if (state !== 'play') return; e.preventDefault(); cam.dist = clamp(cam.dist * (e.deltaY > 0 ? 1.12 : 0.89), 2.2, photo ? 120 : 40); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { if (state !== 'play') return; e.preventDefault(); if (flight) return; cam.dist = clamp(cam.dist * (e.deltaY > 0 ? 1.12 : 0.89), 2.2, photo ? 120 : 40); }, { passive: false });
 
 function showTouch() {
   if (!touch.active) $('tipsList').replaceChildren();
-  touch.active = true; $('touch').hidden = photo;
+  touch.active = true; $('touch').hidden = photo && !flight;
+  if (flight) $('flight').hidden = false;
   updateHarpoonControls();
 }
 if (matchMedia('(pointer: coarse)').matches) touch.active = true;
@@ -1029,7 +1049,7 @@ function animateMarkers(t, view) {
   for (const m of markers) {
     if (!m.parent) { markers.delete(m); continue; }
     // At the start line the action prompt replaces the floating diamond.
-    m.visible = view === 'play' && !photo && (m !== wpMarker || !atActivity(m.position)) && (!m.userData.act || (!run && !atActivity(m.position)));
+    m.visible = view === 'play' && !photo && !flight && (m !== wpMarker || !atActivity(m.position)) && (!m.userData.act || (!run && !atActivity(m.position)));
     const gem = m.userData.gem; if (gem) { gem.rotation.y = t * 1.6; gem.position.y = (m.userData.icon ? 3.2 : 2.6) + Math.sin(t * 2.2) * 0.18; }
     m.children[0].material.opacity = 0.75 + Math.sin(t * 3) * 0.25;
     const dcam = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
@@ -1295,7 +1315,7 @@ function placeHack(kind) {
   const gd = world.greatDome; if (!gd) return;
   if (hackProp) scene.remove(hackProp);
   hackProp = buildHackProp(kind);
-  hackProp.position.set(gd.cx, gd.top - 0.15, gd.cz); hackProp.rotation.y = Math.atan2(axis.x, axis.z);
+  hackProp.position.set(gd.cx, world.groundAt(gd.cx, gd.cz, gd.top + 1) + .03, gd.cz); hackProp.rotation.y = Math.atan2(axis.x, axis.z);
   scene.add(hackProp);
 }
 let tourCheckT = 0;
@@ -1669,7 +1689,7 @@ $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel'))
 const KEYMAP = [
   ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
   ['Equip or stow harpoon', 'G'], ['Fire and hold the tether', 'Hold R or left mouse'], ['Reel in faster while swinging', 'Hold Shift'],
-  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
+  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
 ];
 function swatchRow(key, options) {
   return `<div class="swatches">${options.map((c) => `<button class="sw" style="background:${c}" data-k="${key}" data-v="${c}" aria-label="${key} ${c}" aria-pressed="${look[key] === c}"></button>`).join('')}</div>`;
@@ -1691,7 +1711,7 @@ function renderPanel() {
       body.querySelectorAll('[data-fun]').forEach((el) => { el.onchange = () => { settings.fun[el.dataset.fun] = el.checked; saveSettings(); }; });
     } else if (panelTab === 'Display') {
       body.innerHTML = `
-        <label class="row"><span>Graphics quality<small>Lower this if the game feels slow.</small></span><select id="set-quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (no shadows)</option></select></label>
+        <label class="row"><span>Graphics quality<small>Lower this if the game feels slow.</small></span><select id="set-quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (simplified shadows)</option></select></label>
         <label class="row"><span>Time of day<small>Cambridge time follows the real clock in Massachusetts.</small></span><select id="set-time"><option value="live">Cambridge time (live)</option><option value="cycle">Fast day cycle</option><option value="morning">Morning</option><option value="noon">Midday</option><option value="golden">Golden hour</option><option value="night">Night</option></select></label>
         <label class="row"><span>Night brightness<small>Adjusts outdoor light after sunset.</small></span><select id="set-night"><option value="0.65">Dim</option><option value="1">Standard</option><option value="1.65">Bright</option></select></label>
         <label class="row"><span>Snow<small>Weather is simulated from Boston averages for today's date.</small></span><select id="set-snow"><option value="auto">Match the weather</option><option value="on">Always snow</option><option value="off">Never snow</option></select></label>
@@ -1725,6 +1745,12 @@ function renderPanel() {
         if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
         else { b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; }
       };
+    }
+    if (state === 'play' && !photo) {
+      const fly = document.createElement('button');
+      fly.className = 'btn small'; fly.textContent = 'Fly camera';
+      fly.onclick = () => { closeOverlays(); toggleFlight(); };
+      foot.appendChild(fly);
     }
     const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = 'Resume'; done.onclick = closeOverlays; foot.appendChild(done);
     if (state === 'play') { const mm = document.createElement('button'); mm.className = 'btn small'; mm.textContent = 'Customize character'; mm.onclick = () => openPanel('customize'); foot.prepend(mm); }
@@ -1814,7 +1840,51 @@ function updateTips() {
   }
 }
 $('tipsClose').onclick = () => { progress.tipsHidden = true; saveProgress(); $('tips').hidden = true; };
-let photo = false;
+let photo = false, flight = null;
+function toggleFlight() {
+  if (!flight) {
+    if (photo) togglePhoto();
+    if (inside || run || player.riding || player.swimming || !player.onGround) {
+      toast('Fly camera', 'Stand outdoors on foot, outside an activity, to fly.');
+      return;
+    }
+    stowHarpoon();
+    flight = new Flight(camera, cam);
+    const pos = flight.position;
+    const { x0, x1, z0, z1 } = world.bounds;
+    if (pos.x < x0 || pos.x > x1 || pos.z < z0 || pos.z > z1 ||
+        pos.y < world.groundAt(pos.x, pos.z, pos.y) + .58 || world.solidAt(pos.x, pos.y, pos.z)) {
+      pos.set(player.x, player.y + 1.6, player.z);
+    }
+    $('flightHeight').textContent = Math.round(pos.y) + ' m';
+  } else {
+    flight = null;
+    person.root.visible = !cam.fp;
+    $('flyFast').classList.remove('on');
+    $('flyFast').setAttribute('aria-pressed', 'false');
+    resize();
+  }
+  keys.clear(); pressed.clear();
+  touch.jump = touch.jumpPressed = touch.run = false;
+  touch.stickId = touch.lookId = null;
+  $('stick').style.display = 'none';
+  $('tRun').classList.remove('on');
+  $('flight').hidden = !flight;
+  $('touch').classList.toggle('flying', !!flight);
+  $('touch').hidden = !touch.active;
+  $('hud').hidden = $('labels').hidden = !!flight;
+  canvas.focus();
+}
+$('exitFlight').onclick = toggleFlight;
+for (const [id, direction] of [['flyUp', 'up'], ['flyDown', 'down']]) {
+  tb(id, () => { if (flight) flight[direction] = true; }, () => { if (flight) flight[direction] = false; });
+}
+tb('flyFast', () => {
+  if (!flight) return;
+  flight.fast = !flight.fast;
+  $('flyFast').classList.toggle('on', flight.fast);
+  $('flyFast').setAttribute('aria-pressed', String(flight.fast));
+});
 function togglePhoto() {
   photo = !photo;
   if (photo) stowHarpoon();
@@ -1863,19 +1933,24 @@ function buildFlyover() {
   const br = world.bridge || { ax: 178, az: 851, bx: -35, bz: 269 };
   const bm = { x: (br.ax + br.bx) / 2, z: (br.az + br.bz) / 2 };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const pos = [
-    V(court.x + ax * 330 + px * 60, 110, court.z + az * 330 + pz * 60),
-    V(court.x + ax * 70, 26, court.z + az * 70),
-    V(gd.cx + px * 70 + ax * 25, 62, gd.cz + pz * 70 + az * 25),
-    V((gd.cx + st.cx) / 2 - px * 40, 85, (gd.cz + st.cz) / 2 - pz * 40),
-    V(g54.cx + 90, 70, g54.cz + 60),
-    V(bm.x + px * 140, 45, bm.z + pz * 140),
-    V(bm.x - px * 90 - ax * 40, 30, bm.z - pz * 90 - az * 40),
+  // Approach along the axis of Killian Court, arc west over the athletic
+  // complex, then turn past Stata and the Green Building toward the Charles.
+  const shots = [
+    [V(court.x + ax * 330 + px * 60, 110, court.z + az * 330 + pz * 60), V(gd.cx, 28, gd.cz)],
+    [V(court.x + ax * 70, 33, court.z + az * 70), V(gd.cx, 24, gd.cz)],
+    [V(gd.cx + px * 86 + ax * 26, 65, gd.cz + pz * 86 + az * 26), V(gd.cx, 34, gd.cz)],
+    [V(-354, 112, 62), V(-112, 13, 58)],
+    [V(-181, 108, -151), V(4, 19, -55)],
+    [V(st.cx + 45, 108, st.cz - 155), V(st.cx, 23, st.cz)],
+    [V(g54.cx + 165, 98, g54.cz - 104), V(g54.cx, 44, g54.cz)],
+    [V(484, 89, 123), V(92, 26, 12)],
+    [V(410, 65, 415), V(bm.x - 40, 8, bm.z - 270)],
+    [V(bm.x + 195, 54, bm.z + 9), V(bm.x - 30, 10, bm.z - 185)],
   ];
-  const look = [
-    V(gd.cx, 30, gd.cz), V(gd.cx, gd.top * 0.8, gd.cz), V(gd.cx, 40, gd.cz), V(st.cx, 20, st.cz), V(g54.cx, 60, g54.cz), V(bm.x, 5, bm.z), V(court.x, 15, court.z),
-  ];
-  return { pos: new THREE.CatmullRomCurve3(pos, true, 'centripetal'), look: new THREE.CatmullRomCurve3(look, true, 'centripetal') };
+  const curve = i => new THREE.CatmullRomCurve3(shots.map(pair => pair[i]), true, 'centripetal');
+  const pos = curve(0);
+  pos.arcLengthDivisions = 1000;
+  return { pos, look: curve(1) };
 }
 let debugCam = null, debugFollow = null, debugTrack = null;
 function cameraPointBlocked(space, distance) {
@@ -1883,14 +1958,22 @@ function cameraPointBlocked(space, distance) {
   return space.solidAt(x, y, z) || y < space.groundAt(x, z, y) + 0.25;
 }
 function updateCamera(dt, view) {
+  if (flight) {
+    flight.update(camera, world, readInput(), keys.has('KeyQ'), dt);
+    const height = Math.round(camera.position.y) + ' m';
+    if ($('flightHeight').textContent !== height) $('flightHeight').textContent = height;
+    return;
+  }
   if (debugCam) { camera.position.set(debugCam[0], debugCam[1], debugCam[2]); camera.lookAt(debugCam[3], debugCam[4], debugCam[5]); return; }
   if (debugTrack) { const [o, ang, d, h] = debugTrack; const r = o.root || o; const a = r.rotation.y + ang; camera.position.set(r.position.x + Math.sin(a) * d, r.position.y + h, r.position.z + Math.cos(a) * d); camera.lookAt(r.position.x, r.position.y + 0.9, r.position.z); return; }
   if (debugFollow) { const [ang, d, h] = debugFollow; const a = player.heading + ang; camera.position.set(player.x + Math.sin(a) * d, player.y + h, player.z + Math.cos(a) * d); camera.lookAt(player.x, player.y + 0.95, player.z); return; }
   if (view === 'title') {
     if (!flyover) flyover = buildFlyover();
-    const u = (time * 0.0125) % 1;
-    camera.position.copy(flyover.pos.getPointAt(u));
-    camera.lookAt(flyover.look.getPointAt(u));
+    // Share one time parameter so the camera reaches each sightline and
+    // position together even when consecutive shots target the same place.
+    const t = flyover.pos.getUtoTmapping((time / 108) % 1);
+    flyover.pos.getPoint(t, camera.position);
+    camera.lookAt(flyover.look.getPoint(t, camDir));
     return;
   }
   if (view === 'customize') {
@@ -1947,20 +2030,21 @@ document.addEventListener('visibilitychange', () => {
 function renderScene(dt, view) {
   if (harpoon.shot) cam.lastLook = time;
   updateCamera(dt, view);
-  if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
+  if (flight) skyFocus.set(camera.position.x, Math.min(32, camera.position.y), camera.position.z);
+  else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
   world.setNight(night); nightLevel = night;
   setWindowTime(gameMinutes);
-  lighting.update(inside ? 0 : night);
+  lighting.update(inside ? 0 : night, inside ? null : sky.lightDir);
   if (!inside) {
-    const amb = view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
-    crowd.update(dt, player);
+    const amb = flight ? camera.position : view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
+    crowd.update(dt, flight ? camera.position : player);
     street.update(time);
     traffic.update(dt, amb, night, street, time);
     cyclists?.update(dt, amb, night);
     boats.update(dt, time);
-    if (view === 'play') geese.update(dt, player, sfx);
+    if (view === 'play') geese.update(dt, player, flight ? null : sfx);
     birds?.update(dt, time, amb, night); squirrels?.update(dt, amb);
   } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
@@ -2001,9 +2085,10 @@ function renderScene(dt, view) {
     audioT -= dt;
     if (audioT <= 0) {
       audioT = 0.25;
-      let w = 0; if (!inside) for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [0, 0]]) if (world.typeAt(player.x + dx, player.z + dz) === 1) w += 0.2;
-      let cd = 999; if (!inside) for (const c of traffic.cars) { const d = Math.hypot(c.x - player.x, c.z - player.z); if (d < cd) cd = d; }
-      audioEnv = { inside, height: Math.max(0, player.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, carDist: cd, wind: sky.cloud, swimming: player.swimming, season: world.season };
+      const listener = flight ? camera.position : player;
+      let w = 0; if (!inside) for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [0, 0]]) if (world.typeAt(listener.x + dx, listener.z + dz) === 1) w += 0.2;
+      let cd = 999; if (!inside) for (const c of traffic.cars) { const d = Math.hypot(c.x - listener.x, c.z - listener.z, listener.y); if (d < cd) cd = d; }
+      audioEnv = { inside, height: Math.max(0, listener.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, carDist: cd, wind: sky.cloud, swimming: player.swimming, season: world.season };
     }
     if (audioEnv) sfx.update(dt, audioEnv);
     if (inside && corridor.mithenge > 0.5 && !mithengeSounded) { mithengeSounded = true; sfx.pad(); }
@@ -2011,7 +2096,10 @@ function renderScene(dt, view) {
   }
   // The distant title flyover can reuse the close-up vegetation already placed at spawn.
   if (!inside && view !== 'title') {
-    const center = view === 'play' ? player : camera.position;
+    const center = view === 'play' && !flight ? player : camera.position;
+    // Above rooftop level the blades occupy subpixels. Skip resampling
+    // thousands of placements while the free camera traverses campus.
+    grass.mesh.visible = settings.quality === 'high' && camera.position.y < 26;
     if (grass.mesh.visible) grass.update(camera.position.x * 0.3 + center.x * 0.7, camera.position.z * 0.3 + center.z * 0.7);
     trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
   }
@@ -2024,11 +2112,16 @@ function loop(t) {
   const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
   if (settings.time === 'live') gameMinutes += dt / 60;
   else if (settings.time === 'cycle') gameMinutes += dt;
-  if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
+  if (flight) {
+    const eye = flight.position;
+    person.root.visible = Math.hypot(eye.x - player.x, eye.z - player.z) > .68 || eye.y > player.y + 2.2;
+    animatePerson(person, dt, { speed: 0, mode: 'idle' });
+    autoQuality(frameSeconds);
+  } else if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
   else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
   renderScene(dt, state);
   updateToast(dt);
-  if (state === 'play') {
+  if (state === 'play' && !flight) {
     if (!photo) {
       updateLabels();
       // Sample the minimap at 25 Hz while keeping its position responsive.

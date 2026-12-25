@@ -7,7 +7,9 @@ import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './riv
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
+import { domeTier } from './rotunda.js';
 import { buildDuPontCourts, DU_PONT_SURFACES } from './du-pont.js';
 import { buildGrandJunction, GRAND_JUNCTION } from './grand-junction.js';
 import { AUDITED_ROOF_COLORS } from './campus-roof-colors.js';
@@ -126,7 +128,7 @@ function clipBand(ring, g, a, b) { // keep the part of the ring with a <= s <= b
 }
 // buildings whose real roofs are vaults: Rockwell Cage (a converted aircraft hangar)
 // and the Linde Music Building's three brick volumes, whose curved roofs echo Kresge
-const VAULTS = { W33: { rh: 5.5, color: '#a2a7a5', endColor: '#d8d8ce' }, W18: { rh: 3.2, min: 150, color: '#8b4434' } };
+const VAULTS = { W53: { rh: -1 }, W33: { rh: 5.5, color: '#a2a7a5', endColor: '#d8d8ce' }, W18: { rh: 3.2, min: 150, color: '#8b4434' } };
 export function clipHalf(ring, g, side) {
   const out = []; const n = ring.length / 2; const S = (x, z) => ((x - g.ox) * -g.az + (z - g.oz) * g.ax) * side;
   for (let k = 0; k < n; k++) {
@@ -238,15 +240,20 @@ const RIVER_SHADING = /* glsl */`
   float shore = texture2D(shoreSampler, (river - shoreTransform.xy) * shoreTransform.zw).r * ${SHORE_REACH}.0;
   float shallows = 1.0 - smoothstep(1.5, 15.0, shore);
 
-  vec4 noise = getNoise(river * size);
-  // Two oblique wave trains move at different speeds. Fade the finer chop towards the horizon.
-  float swell = dot(river, vec2(0.29, 0.64)) + 0.7 * sin(dot(river, vec2(0.047, -0.069))) - time * 3.4;
-  float chop = dot(river, vec2(-1.2, 1.8)) + 0.58 * sin(swell) - time * 6.8;
-  float chopFade = 1.0 - smoothstep(35.0, 155.0, distance);
-  vec2 slope = vec2(0.36, 0.80) * (0.047 * cos(swell));
-  slope += vec2(-0.55, 0.83) * (0.031 * cos(chop) * chopFade);
-  slope = (noise.xy * 1.08 + slope) * mix(0.72, 1.32, riverWind) * (1.0 - 0.43 * shallows);
-  vec3 surfaceNormal = normalize(vec3(slope.x, noise.z, slope.y));
+  // Wind ripples on the Charles. Shear two moving scales of short waves
+  // with a longer current. Filter each wave before it becomes subpixel.
+  vec2 current = texture2D(normalSampler, river / 163.0 + vec2(.0017, -.002) * time).xy * 2.0 - 1.0;
+  vec2 uv = river + 6.2 * current;
+  vec2 rough = texture2D(normalSampler, uv / vec2(14., 8.) - time * vec2(.019, .06)).xy * 2.0 - 1.0;
+  vec2 ripple = texture2D(normalSampler, (uv + current) / vec2(4.6, 2.8) - time * vec2(-.041, .112)).xy * 2.0 - 1.0;
+  float footprint = max(length(dFdx(river)), length(dFdy(river)));
+  float swell = dot(uv, vec2(.36, .91)) - time * 2.6;
+  float chop = dot(uv, vec2(-1.2, 1.8)) + .58 * sin(swell) - time * 4.3;
+  float chopFade = 1.0 - smoothstep(.24, 1.6, footprint);
+  vec2 slope = vec2(.006, .011) * cos(swell) * (1.0 - smoothstep(.9, 4.0, footprint));
+  slope += .22 * current + (.77 * rough + .46 * ripple) * chopFade;
+  slope *= mix(.65, 1.36, riverWind) * (1.0 - .43 * shallows);
+  vec3 surfaceNormal = normalize(vec3(slope.x, 1.0, slope.y));
 
   vec3 diffuseLight = vec3(0.0), specularLight = vec3(0.0);
   sunLight(surfaceNormal, eyeDirection, mix(145.0, 78.0, riverWind), 0.74, 0.40, diffuseLight, specularLight);
@@ -512,13 +519,18 @@ export class World {
       if (!b.ref && b.n) { const m = /^((?:NE|NW|N|E|W)?\d{1,2}[A-C]?)(?:\s|$)/.exec(b.n); if (m) b.ref = m[1]; }
       const mappedRing = Float64Array.from(b.p);
       const holes = (b.o || []).map((h) => Float64Array.from(h));
-      const [cx, cz] = centroid(mappedRing);
-      const base = b.m || 0, top = Math.max(b.h, base + 0.5);
+      // All the tiers of each rotunda share a center. Averaging the
+      // unequally spaced survey vertices offset the skylight by over a metre.
+      const rotunda = (b.ref === '10' && b.m >= 30 && b.p.length >= 36) ||
+        (b.ref === '7' && b.m >= 27.8 && b.p.length >= 36);
+      const [cx, cz] = rotunda ? (b.ref === '10' ? [9.85, -15.1] : [-80.68, 46.94]) : centroid(mappedRing);
+      const skylight = rotunda && b.mat === 'glass';
+      const base = skylight ? b.m - .46 : b.m || 0, top = Math.max(b.h, base + 0.5);
       const rh = b.r ? Math.min(b.rh || 3, top - base) : 0;
       let R = 0; for (let k = 0; k < mappedRing.length; k += 2) R += Math.hypot(mappedRing[k] - cx, mappedRing[k + 1] - cz); R /= (mappedRing.length / 2);
-      const fittedDome = b.r === 'dome' && (b.ref === '7' || b.ref === '10');
+      const fittedDome = rotunda && b.r === 'dome';
       let ring = mappedRing;
-      if (fittedDome) {
+      if (rotunda) {
         ring = new Float64Array(2 * DOME_COLUMNS);
         for (let j = 0; j < DOME_COLUMNS; j++) {
           const angle = j * DOME_AZIMUTH_STEP;
@@ -529,6 +541,8 @@ export class World {
       const { minX: minx, maxX: maxx, minZ: minz, maxZ: maxz } = footprintBounds(ring);
       let Rmax = 0; for (let k = 0; k < ring.length; k += 2) Rmax = Math.max(Rmax, Math.hypot(ring[k] - cx, ring[k + 1] - cz));
       const rec = { i, ring, holes, minx, minz, maxx, maxz, cx, cz, base, top, wallTop: top - rh, roof: b.r || 'flat', rh, R, Rmax, name: b.n || '', ref: b.ref || '', kind: b.k || '', area: Math.abs(ringArea(ring)), part: !!b.part };
+      if (rotunda) rec.rotunda = true;
+      if (skylight) rec.skylight = true;
       if (fittedDome) rec.roofHeight = (x, z) => builtDomeHeight(rec, x, z);
       this.buildings.push(rec);
       // Curated replacements keep their original index for survey and collision lookups.
@@ -906,7 +920,7 @@ export class World {
       });
     }
     this.wallMat = this.facadeMats.limestone;
-    const bays = [];
+    const bays = [], glass = new Acc();
     this.facadeMat = makeFacadeMaterial();
     this.trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
     this.roofMat = new THREE.MeshStandardMaterial({ map: this.groundTex.roof.map, vertexColors: true, roughness: 0.95 });
@@ -929,13 +943,11 @@ export class World {
       let s = specFor(src, b, i, { boston, domeDist });
       // drums, steps and lanterns of the domes are plain dressed stone
       if ((b.ref === '10' || b.ref === '7') && b.base >= 20) s = { ...s, type: FT.PLAIN, mat: FMAT.SMOOTH, wall: C(b.top - b.base > 5 ? '#d3cbb9' : '#e2dccd'), plinth: 0, attic: 0, ground: 0 };
-      const roundDomeTier = (b.ref === '10' || b.ref === '7') && b.base >= 20 && b.roof === 'flat' && b.ring.length > 40;
-      // The tall drum has a rim. The courses above it are solid stepped stone rings.
-      if (roundDomeTier && b.top - b.base >= 4) {
-        const lip = offsetRing(b.ring, 0.22);
-        addWalls(t.trim, lip, b.wallTop - 0.16, b.wallTop, C('#e2dccd'), 1);
-        addBand(t.trim, b.ring, lip, b.wallTop - 0.16, C('#9c9586'), true);
-        addBand(t.trim, b.ring, lip, b.wallTop, C('#e4dece'));
+      if (b.rotunda && b.roof === 'flat') {
+        b.spec = s;
+        domeTier(t.trim, glass, b);
+        addFlatPoly(t.trim, b.ring, null, b.base, C('#988e7e'), false);
+        return;
       }
       b.spec = s;
       const height = b.top - b.base;
@@ -985,7 +997,6 @@ export class World {
       const roofC = roofColor ? C(roofColor) : pick(roofGrey, hash1(i * 5.5)).clone();
       if (flat) {
         if (main10) addFlatPoly(t.roofs, BUILDING_10_SETBACK, holes, b.top, C('#cfc8b8'));
-        else if (roundDomeTier && height < 4) addFlatPoly(t.trim, b.ring, holes, b.top, s.wall);
         else if (hasRoofTrim) {
           const inner = s.parapet > 0.15 ? fitBuildingOffset(b.ring, -0.28)?.ring : null;
           const pH = inner ? s.parapet : 0;
@@ -1026,16 +1037,18 @@ export class World {
         for (let k = 0; k < sp.length; k += 3) {
           let nx = sn[k] / b.R, ny = sn[k + 1] / Math.max(b.rh, 0.1), nz = sn[k + 2] / b.R; const l = Math.hypot(nx, ny, nz) || 1;
           // faint horizontal stone courses on the domes
-          const course = (b.ref === '10' || b.ref === '7') ? (Math.floor(sp[k + 1] * 9) % 2 ? 0.97 : 1.0) : 1;
+          const course = b.rotunda ? .87 + .09 * sp[k + 1] + .04 * Math.cos(24 * Math.acos(sp[k + 1])) : 1;
           t.trim.v(b.cx + sp[k] * b.R, b.wallTop + sp[k + 1] * b.rh, b.cz + sp[k + 2] * b.R, nx / l, ny / l, nz / l, domeC.clone().multiplyScalar(course));
         }
       } else if (b.roof === 'barrel') {
         const g = b.gable; const prof = (sd) => { const q = Math.min(1, Math.abs(sd) / g.hw); return b.wallTop + b.rh * Math.sqrt(Math.max(0, 1 - q * q)); };
         const sOf = (x, z) => (x - g.ox) * -g.az + (z - g.oz) * g.ax;
         const rc = b.ref === 'W53' ? C('#efeee9') : VAULTS[b.ref]?.color ? C(VAULTS[b.ref].color) : C('#8e9297');
-        const N = 14;
+        // Sample in angle so the steep eaves follow the collision ellipse.
+        const N = 36;
+        const edge = i => -g.hw * Math.cos(Math.PI * i / N);
         for (let k = 0; k < N; k++) {
-          const a = -g.hw + (2 * g.hw * k) / N, bb = -g.hw + (2 * g.hw * (k + 1)) / N;
+          const a = edge(k), bb = edge(k + 1);
           const band = clipBand(b.ring, g, a - (k === 0 ? 1 : 0), bb + (k === N - 1 ? 1 : 0)); if (band.length < 6) continue;
           const contour = []; for (let q = 0; q < band.length; q += 2) contour.push(new THREE.Vector2(band[q], band[q + 1]));
           for (const [p0, p1, p2] of THREE.ShapeUtils.triangulateShape(contour, [])) {
@@ -1108,6 +1121,15 @@ export class World {
       } else addFlatPoly(t.roofs, b.ring, holes, b.top, roofC);
       if (b.base > 0.3) addFlatPoly(t.trim, b.ring, holes, b.base, trimC.clone().multiplyScalar(0.6), false);
     });
+    if (!glass.empty) {
+      this.oculus = new THREE.MeshStandardMaterial({
+        color: 0x6d8f90, metalness: .33, roughness: .22, emissive: 0xffcb86, emissiveIntensity: 0,
+      });
+      const panes = new THREE.Mesh(glass.geometry(), this.oculus);
+      panes.name = 'Barker and Lobby 7 skylights';
+      panes.receiveShadow = true;
+      this.group.add(panes);
+    }
     if (setback10) {
       const { b, lip } = setback10;
       const level = (ring, base, top, climbOverhang = 0) => {
@@ -1133,7 +1155,7 @@ export class World {
     for (const w of d.W) for (let i = 0; i < w.length; i += 2) { gx0 = Math.min(gx0, w[i]); gx1 = Math.max(gx1, w[i]); gz0 = Math.min(gz0, w[i + 1]); gz1 = Math.max(gz1, w[i + 1]); }
     gx0 -= 1400; gz0 -= 1400; gx1 += 1400; gz1 += 1400;
     this.groundRect = [gx0, gz0, gx1, gz1];
-    const seasonGrass = { winter: '#c9cbb3', spring: '#b5d48e', summer: '#aecb86', fall: '#c3c58f' }[this.season];
+    const seasonGrass = { winter: '#ffcdce', spring: '#ddf5ca', summer: '#e5efcb', fall: '#f3dfc1' }[this.season];
     const macro = (x, z, base, amt) => { const n = vnoise(x / 37, z / 37) * 0.6 + vnoise(x / 9, z / 9) * 0.4; return base.clone().multiplyScalar(1 - amt / 2 + n * amt); };
     const cutters = triangulateTerrainCuts(this.terrainCuts);
     const groundMesh = (surface) => cutGroundGeometry(surface.geometry(), cutters);
@@ -1155,6 +1177,8 @@ export class World {
     const lawn = new Acc(true, GT.grass.size);
     this.lawnPlacement = new LawnPlacement(d.G);
     const grassC = C(seasonGrass);
+    if (this.season === 'winter') grassC.multiplyScalar(1.27);
+    this.grassTint = grassC;
     d.G.forEach((g) => { if (!kresgeOvalMatches(g)) addFlatPoly(lawn, g, null, LAWN_LEVEL, grassC, true, (x, z) => macro(x, z, grassC, 0.32)); });
     for (const s of d.S) addFlatPoly(lawn, s, null, 0.025, C('#e2d3ad'));
     const lawnMat = new THREE.MeshStandardMaterial({ map: GT.grass.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetUnits: -2 });
@@ -1166,9 +1190,21 @@ export class World {
     const turf = new Acc(true, GT.turf.size), track = new Acc(true, GT.grass.size);
     for (const p of d.P) {
       const sp = p.s || '', sf = p.sf || '';
+      // The stadium already has a surveyed track and infield.
+      if ((sp === 'athletics' || sp.includes('american_football')) && p.p[0] < -390 && p.p[0] > -570) continue;
       if (sp.includes('running') || sp === 'athletics' || sf === 'tartan') addFlatPoly(track, p.p, null, 0.03, C('#b25a44'));
       else if (sp.includes('tennis') || sp.includes('basketball')) addFlatPoly(track, p.p, null, 0.03, C(sp.includes('tennis') ? '#4b7a8e' : '#b88f62'));
-      else addFlatPoly(turf, p.p, null, 0.03, C('#ffffff'));
+      else {
+        const first = turf.pos.length;
+        const tint = sf === 'artificial_turf' ? '#c4e6ff' : sf === 'grass' && sp !== 'baseball' ? seasonGrass : '#ffe8f2';
+        addFlatPoly(turf, fieldBoundary(p), null, 0.03, C(tint));
+        // Align mowing passes with the long axis of the fields along Vassar St.
+        for (let i = first; i < turf.pos.length; i += 3) {
+          const x = turf.pos[i], z = turf.pos[i + 2], k = i / 3 * 2;
+          turf.uv[k] = (.912 * x - .41 * z) / turf.uvs;
+          turf.uv[k + 1] = (-.41 * x - .912 * z) / turf.uvs;
+        }
+      }
     }
     const turfMat = new THREE.MeshStandardMaterial({ map: GT.turf.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetUnits: -3 });
     const trackMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetUnits: -3 });
@@ -1217,6 +1253,14 @@ export class World {
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -8 });
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -8 });
+    // Preserve crisp lane paint near the camera. For distant slivers,
+    // blend toward the road albedo as the pixel footprint exceeds the line.
+    markMat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        float lanePixel = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition)));
+        float laneCoverage = .14 + .86 * min(1., .115 / max(.001, lanePixel));
+        diffuseColor.rgb = mix(vec3(.092, .095, .10), diffuseColor.rgb, laneCoverage);`);
+    };
     const roadCuts = this.site?.roadCuts ?? [];
     const roadCutters = roadCuts.length ? [...cutters, ...triangulateTerrainCuts(roadCuts)] : cutters;
     // Crosswalk bars belong on asphalt. Stop sidewalk ribbons at the curb
@@ -1233,6 +1277,7 @@ export class World {
     this.roadMat = roadMat;
     buildGrandJunction(this);
     buildRobertsStadium(this);
+    buildAthleticFields(this);
     buildDuPontCourts(this);
     this.site?.build(this);
     buildNextCourtyard(this);
@@ -1277,7 +1322,7 @@ export class World {
     if (low && !this.simpleWater) {
       // The reflective shader samples the same texture in world coordinates, independent of this UV transform.
       this.waterNormal.repeat.set((x1 - x0) / 30, (z1 - z0) / 30);
-      const material = new THREE.MeshStandardMaterial({ color: 0x2e5a74, roughness: 0.06, metalness: 0.1, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.4, 0.4) });
+      const material = new THREE.MeshStandardMaterial({ color: 0x405b63, roughness: 0.06, metalness: 0.1, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.4, 0.4) });
       material.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\n' + RIVER_TRANSMISSION)
@@ -1292,7 +1337,6 @@ export class World {
         waterNormals: this.waterNormal, sunDirection: new THREE.Vector3(0.3, 0.6, 0.2).normalize(), sunColor: 0xffffff, waterColor: 0x1d3a48, distortionScale: 1.6, fog: true,
       });
       const shore = shoreDistanceMap(this.data.W), material = water.material;
-      material.uniforms.size.value = 2.2;
       material.uniforms.shoreSampler = { value: shore.texture };
       material.uniforms.shoreTransform = { value: shore.transform };
       material.uniforms.riverWind = { value: 0.35 };
@@ -1577,7 +1621,7 @@ export class World {
       if (sky) {
         u.sunDirection.value.copy(sky.lightDir || sky.u.sunDir.value).normalize();
         u.sunColor.value.copy(sky.sun.color).multiplyScalar(Math.min(1, sky.sun.intensity / 2.5));
-        u.waterColor.value.set('#2c5a70').lerp(WATER_NIGHT_COLOR, sky.nightK);
+        u.waterColor.value.set('#345961').lerp(WATER_NIGHT_COLOR, sky.nightK);
         u.riverNight.value = sky.nightK;
         u.riverSkyColor.value.copy(sky.u.fogColor.value).multiplyScalar(.85);
         u.riverWind.value = 0.22 + 0.68 * sky.cloud;
@@ -1618,6 +1662,7 @@ export class World {
   }
   setNight(k) {
     for (const m of Object.values(this.facadeMats)) m.emissiveIntensity = k * 2.6;
+    if (this.oculus) this.oculus.emissiveIntensity = k * .46;
     nightUniform.value = k * 2.4;
     this.lampMat.emissiveIntensity = k * 8;
     if (this.bridgeLampMat) this.bridgeLampMat.emissiveIntensity = k * 8;

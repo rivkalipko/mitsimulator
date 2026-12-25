@@ -351,17 +351,9 @@ export function buildLandmarks(scene, world) {
 
   // ---------------- Killian Court axis, Building 10's colonnade, the drum and the Great Dome
   if (gd) {
-    let best = null;
-    const guess = { x: gd.cx + 0.39 * 95, z: gd.cz + 0.92 * 95 };
-    for (const g of world.data.G) {
-      let sx = 0, sz = 0; const n = g.length / 2; for (let i = 0; i < g.length; i += 2) { sx += g[i]; sz += g[i + 1]; }
-      const cx = sx / n, cz = sz / n; const d = Math.hypot(cx - guess.x, cz - guess.z);
-      const a = Math.abs(ringArea(g));
-      if (d < 70 && a > 1500 && (!best || a > best.a)) best = { cx, cz, a, ring: g };
-    }
-    const court = best ? { x: best.cx, z: best.cz } : guess;
-    let ux = court.x - gd.cx, uz = court.z - gd.cz; const L = Math.hypot(ux, uz); ux /= L; uz /= L;
-    out.court = court; out.axis = { x: ux, z: uz };
+    // Use the portico normal. Averaging lawn vertices displaces the view
+    // toward Building 4 because the two edges have different point counts.
+    const ux = .410, uz = .912;
     const strip = world.portico10;
     let F, W;
     if (strip) {
@@ -374,6 +366,9 @@ export function buildLandmarks(scene, world) {
       F = frameAt(cxm, czm, nx, nz);
       world.removeBuildings((b) => b === strip);
     } else { const f = exitPoint(world, '10', gd.cx, gd.cz, ux, uz, 20); F = frameAt(f.x, f.z, ux, uz); W = 43.6; }
+    const [courtX, courtZ] = F.at(0, 73);
+    const court = out.court = { x: courtX, z: courtZ };
+    out.axis = { x: F.ux, z: F.uz };
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     // three broad steps up to the stylobate
     for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; solid(0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D); }
@@ -402,21 +397,17 @@ export function buildLandmarks(scene, world) {
     out.portico = { x: F.cx, z: F.cz };
     out.porticoTop = ey + 5.25;
     const [lx, lz] = F.at(0, 5.5); out.lobby10 = { x: lx, z: lz, ux: F.ux, uz: F.uz };
-    // the drum: plain dressed stone with a cornice, a base moulding and the MCMXVI tablet
-    const parts10 = world.byRef.get('10')?.parts || [];
-    const drum = parts10.filter((q) => q.base >= 27 && q.base < 33 && q.top > 36 && q.top < 43).sort((a, b) => b.area - a.area)[0];
+    // Framed date tablet on the court side of the limestone drum.
+    const drum = world.byRef.get('10')?.parts.find(q => q.rotunda && q.top - q.base > 5);
     if (drum) {
-      const R = drum.R, cx = drum.cx, cz = drum.cz;
-      const ringBand = (y1, r1, y2, r2, col) => { const seg = 72; for (let i = 0; i < seg; i++) { const a0 = (i / seg) * TAU, a1 = ((i + 1) / seg) * TAU; const p = (a, y, r) => [cx + Math.cos(a) * r, y, cz + Math.sin(a) * r]; stone.tri(...p(a0, y1, r1), ...p(a1, y2, r2), ...p(a1, y1, r1), col); stone.tri(...p(a0, y1, r1), ...p(a0, y2, r2), ...p(a1, y2, r2), col); } };
-      ringBand(drum.top - 1.1, R + 0.05, drum.top - 0.75, R + 0.35, STONE_L); ringBand(drum.top - 0.75, R + 0.35, drum.top - 0.05, R + 0.55, STONE);
-      ringBand(drum.top - 0.05, R + 0.55, drum.top - 0.05, R - 0.4, STONE_L);
-      ringBand(drum.top - 2.0, R + 0.02, drum.top - 1.85, R + 0.12, STONE_D);
-      ringBand(drum.base + 0.2, R + 0.35, drum.base + 1.0, R + 0.05, STONE_D);
-      const TF = frameAt(cx + F.ux * (R + 0.03), cz + F.uz * (R + 0.03), F.ux, F.uz);
-      fbox(stone, TF, 0, 0.05, drum.top - 4.0, 7.2, 1.9, 0.12, STONE_L);
-      inscription(group, 'MCMXVI', TF, 0, 0.14, drum.top - 4.0, 6.4, 1.4, { spacing: 0.3 });
-      const domeBaseR = gd.R;
-      ringBand(gd.wallTop + 0.05, domeBaseR + 0.25, gd.wallTop + 0.4, domeBaseR, STONE_L);
+      const { R, cx, cz, top } = drum;
+      const TF = frameAt(cx + F.ux * R, cz + F.uz * R, F.ux, F.uz);
+      fbox(stone, TF, 0, -.13, top - 4.35, 7.2, 2.3, .54, STONE_D);
+      for (const sign of [-1, 1]) {
+        fbox(stone, TF, sign * 3.52, .16, top - 4.35, .16, 2.3, .15, STONE_L);
+        fbox(stone, TF, 0, .16, top - 4.35 + sign * 1.07, 7.2, .16, .15, STONE_L);
+      }
+      inscription(group, 'MCMXVI', TF, 0, .16, top - 4.35, 6.4, 1.7, { spacing: .18 });
     }
     out.courtFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
     out.courtWidth = W;

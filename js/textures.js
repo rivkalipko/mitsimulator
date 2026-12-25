@@ -444,7 +444,7 @@ export function makeGround(quality) {
   // grass, 5 m tile
   {
     seed = 23; const [c, g] = cv(S);
-    g.fillStyle = '#6f7f4a'; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#869655'; g.fillRect(0, 0, S, S);
     blotches(g, S, S, 70, 'rgba(60,80,30,1)', [30, 120], 0.18);
     blotches(g, S, S, 50, 'rgba(150,140,80,1)', [20, 90], 0.12);
     for (let i = 0; i < 26000; i++) {
@@ -471,7 +471,7 @@ export function makeGround(quality) {
   // flat roofing membrane with gravel, 8 m tile
   {
     seed = 25; const [c, g] = cv(S / 2);
-    const s = S / 2; g.fillStyle = '#9fa0a1'; g.fillRect(0, 0, s, s);
+    const s = S / 2; g.fillStyle = '#cdcdcb'; g.fillRect(0, 0, s, s);
     speckle(g, s, s, 30000, ['#86878a', '#b7b8ba', '#909193', '#c4c2bb'], [1, 2], 0.5);
     blotches(g, s, s, 30, 'rgba(30,30,30,1)', [10, 60], 0.12);
     g.strokeStyle = 'rgba(0,0,0,0.15)'; for (let x = 0; x < s; x += s / 6) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x, 0, 2, s); }
@@ -480,7 +480,7 @@ export function makeGround(quality) {
   // sports turf with mowing stripes, 20 m tile
   {
     seed = 26; const [c, g] = cv(S / 2); const s = S / 2;
-    g.fillStyle = '#4f8a43'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#597d48'; g.fillRect(0, 0, s, s);
     g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(0, 0, s / 2, s);
     speckle(g, s, s, 20000, ['#3f7535', '#5f9a52'], [1, 2], 0.4);
     res.turf = { map: tex(c), size: 20 };
@@ -489,11 +489,56 @@ export function makeGround(quality) {
 }
 
 // ------------------------------------------------------------------ foliage and misc
+// Alpha-tested foliage loses its entire silhouette once the averaged alpha
+// of a mip level drops below the cutoff. Filter in premultiplied space, then
+// recover coverage independently at each level, including in the shadow pass.
+function canopyMap(source, boost) {
+  const t = new THREE.CanvasTexture(source);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.generateMipmaps = false;
+  t.mipmaps = [source];
+  let prev = source;
+  for (let size = source.width / 2, level = 1; size >= 1; size /= 2, level++) {
+    const [raw, g] = cv(size);
+    g.drawImage(prev, 0, 0, size, size);
+    prev = raw;
+    const img = g.getImageData(0, 0, size, size);
+    const gain = 1 + boost * THREE.MathUtils.smoothstep(level, 0, 6);
+    for (let i = 3; i < img.data.length; i += 4) img.data[i] *= gain;
+    const [map, out] = cv(size);
+    out.putImageData(img, 0, 0);
+    t.mipmaps.push(map);
+  }
+  return t;
+}
+
+export function makeTwigTexture() {
+  const [canvas, g] = cv(256);
+  seed = 489;
+  g.lineCap = 'round';
+  function fork(x, y, length, direction, depth) {
+    const tx = x + length * Math.sin(direction), ty = y - length * Math.cos(direction);
+    g.lineWidth = 0.55 + length * 0.055;
+    g.strokeStyle = depth > 3 ? '#65594c' : '#594b40';
+    g.beginPath(); g.moveTo(x,y); g.lineTo(tx,ty); g.stroke();
+    if (depth === 0) return;
+    fork(tx, ty, length * rr(.62, .76), direction * .82 + rr(-.21, .21), depth - 1);
+    for (const side of [-1, 1]) {
+      const f = rr(.48, .94);
+      fork(x + (tx - x) * f, y + (ty - y) * f, length * rr(.48, .73),
+        direction * .76 + side * rr(.34, .86), depth - 1);
+    }
+  }
+  for (const a of [-.67, 0, .65]) fork(128, 256, a ? 51 : 72, a, 5);
+  return canopyMap(canvas, .20);
+}
+
 export function makeLeafTexture() {
   const S = 256; const [c, g] = cv(S);
   seed = 31;
   g.clearRect(0, 0, S, S);
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 355; i++) {
     const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * S * 0.46;
     const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r;
     const l = rr(9, 18), w = l * 0.5, rot = rnd() * Math.PI * 2;
@@ -504,8 +549,7 @@ export function makeLeafTexture() {
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(-l / 2, -0.4, l, 0.8);
     g.restore();
   }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
+  return canopyMap(c, 1.02);
 }
 export function makeBarkTexture() {
   const [c, g] = cv(128, 256); seed = 41;

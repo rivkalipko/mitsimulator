@@ -560,7 +560,7 @@ export class EastCampus {
     const mulch = new Acc(true, world.groundTex.roof.size), granite = new Acc(true, 2.05), checker = new Acc(true, 2.22);
     const planting = new Acc();
     const surfaceColors = { lot: color('#eeeee9').multiplyScalar(1.66), plaza: color(STONE),
-      garden: color('#b5bb8a'), mulch: color('#817054'), granite: color('#c3c1b8'), checker: color('#ffffff'),
+      garden: world.grassTint.clone().multiplyScalar(.86), mulch: color('#817054'), granite: color('#c3c1b8'), checker: color('#ffffff'),
       cycleway: color('#d4d1cb').multiplyScalar(1.35), cycleEdge: color('#b9b5a9'),
       outfinite: color('#ffffff'), outfiniteBay: color('#d5d5d0'), outfiniteEntry: color('#c0c0b9') };
     const wall = color('#c8bb9f');

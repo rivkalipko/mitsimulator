@@ -3,6 +3,7 @@
 // load time. Height and the receiving surface normal are evaluated in-game,
 // so the same light reaches the pavement, a passing rider and nearby walls.
 import * as THREE from 'three';
+import { campusShadows, DISTANT_SHADE, APPLY_SHADE } from './campus-shadows.js';
 
 function lampField(world) {
   const cell = 1.5, pad = 24;
@@ -99,7 +100,8 @@ vec3 floodlight(vec3 p, vec3 n) {
 }
 `;
 
-export function campusLighting(world, landmarks) {
+export function campusLighting(world, landmarks, trees, renderer) {
+  const shadows = campusShadows(world, trees, renderer);
   const { map, transform } = lampField(world);
   const power = { value: 0 };
   const uniforms = { uLampField: { value: map }, uLampTransform: { value: transform }, uCampusLights: power };
@@ -122,6 +124,11 @@ export function campusLighting(world, landmarks) {
       compile.call(this, sh, renderer);
       if (sh.uniforms.uCampusLights) return; // swimmer wraps the original student material
       Object.assign(sh.uniforms, uniforms);
+      if (shadows) {
+        Object.assign(sh.uniforms, shadows.uniforms);
+        sh.fragmentShader = DISTANT_SHADE + '\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>',
+          '#include <lights_fragment_begin>\n' + APPLY_SHADE);
+      }
       sh.fragmentShader = STREET + (architecture ? ARCHITECTURE : '') + sh.fragmentShader
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
           if (uCampusLights > 0.0) {
@@ -138,6 +145,9 @@ export function campusLighting(world, landmarks) {
         else if (material) bind(material);
       });
     },
-    update(night) { power.value = THREE.MathUtils.smoothstep(night, 0.01, 0.65); },
+    update(night, lightDir) {
+      power.value = THREE.MathUtils.smoothstep(night, 0.01, 0.65);
+      if (lightDir) shadows?.update(lightDir);
+    },
   };
 }

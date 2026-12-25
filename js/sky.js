@@ -220,7 +220,7 @@ export class Sky {
     this.snow = new THREE.Points(sgeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, map: flake, transparent: true, opacity: 0.95, depthWrite: false }));
     this.snow.frustumCulled = false; this.snow.visible = false; scene.add(this.snow);
     // lighting balance: more direct sun and less flat ambient fill than before, for depth and readable shadows
-    this.tune = { sun: 1.25, amb: 0.72, exp: 1.0, env: 0.78 };
+    this.tune = { sun: 1.08, amb: 0.87, exp: 1.0, env: 0.81 };
     this.cloud = 0; this.elev = 30; this.nightK = 0; this.cloudTime = Math.random() * 500;
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.envScene = new THREE.Scene(); this.envDome = new THREE.Mesh(this.dome.geometry, mat); this.envScene.add(this.envDome);
@@ -271,7 +271,7 @@ export class Sky {
     u.fogColor.value.copy(fogC);
     this.scene.fog.color.copy(fogC);
     const snowing = snowMode === 'on' || (snowMode === 'auto' && weatherKind === 'Light snow');
-    this.scene.fog.density = snowing ? 0.0038 : 0.00026 + cloud * 0.00026 + night * 0.0001 + golden * 0.00012;
+    this.scene.fog.density = snowing ? 0.0038 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
     // lights
     const day = smooth(-2.5, 6, elev);
     const zen = preetham(new THREE.Vector3(0, 1, 0), dir, P, [0, 0, 0]);

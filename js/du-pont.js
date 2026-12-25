@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fieldPaint } from './field-paint.js';
 import { Acc, addFlatPoly, addRibbon } from './world.js';
 
 // The two acrylic banks and intervening concrete entry are clear in the 2025 MassGIS aerial.
@@ -59,16 +60,16 @@ export function buildDuPontCourts(world) {
   for (const [acc, units, name] of [
     [surface, -9, 'Acrylic and concrete aprons'],
     [squares, -11, 'Blue doubles courts'],
-    [lines, -14, 'Doubles and service court markings'],
   ]) {
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: units,
     });
     const mesh = new THREE.Mesh(acc.geometry(), material);
-    if (acc !== lines) world.lawnPlacement?.addGround(mesh.geometry, true);
+    world.lawnPlacement?.addGround(mesh.geometry, true);
     mesh.name = name;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  fieldPaint(group, lines, 'Doubles and service court markings', world.quality);
   world.group.add(group);
 }

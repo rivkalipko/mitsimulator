@@ -1,7 +1,7 @@
 // Trees (instanced leaf-card crowns with wind) and a field of grass tufts that follows the player.
 import * as THREE from 'three';
 import { hash1 } from './world.js';
-import { makeLeafTexture, makeBarkTexture } from './textures.js';
+import { makeLeafTexture, makeTwigTexture, makeBarkTexture } from './textures.js';
 import { fixtureLanes } from './fixture-clearance.js';
 
 export const windTime = { value: 0 };
@@ -15,6 +15,17 @@ function windify(mat, amount, mode = 'tree') {
       sh.fragmentShader = 'uniform vec3 uSunDir; uniform vec3 uSunCol; varying vec3 vLeafW;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         { vec3 V = normalize(cameraPosition - vLeafW); float back = pow(max(dot(-V, uSunDir), 0.0), 4.0);
           totalEmissiveRadiance += diffuseColor.rgb * uSunCol * (0.08 + back * 0.9); }`);
+      // The normals describe the crown, independent of which side of a leaf we see.
+      if (mat.side === THREE.DoubleSide) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\nnormal *= faceDirection;');
+    } else if (mode === 'branch') {
+      // Dither the coverage of subpixel twigs instead of turning a spray
+      // of branches into a solid brown card as the viewer backs away.
+      sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', `
+        vec3 hash = fract(gl_FragCoord.xyx * vec3(.1031,.1030,.0973));
+        hash += dot(hash, hash.yzx + 33.33);
+        float threshold = fract((hash.x + hash.y) * hash.z);
+        if (diffuseColor.a < .07 + .91 * threshold) discard;`);
     } else if (mode === 'grass') {
       // Both sides of a blade share the meadow's upward lighting normal.
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
@@ -65,7 +76,7 @@ function crownGeometry(seed, { rx, ry, clusters, perCluster, size, cy }) {
   const arr = { pos: [], nor: [], uv: [], col: [] };
   const center = new THREE.Vector3(0, cy, 0);
   for (let c = 0; c < clusters; c++) {
-    const a = R() * Math.PI * 2, el = (R() - 0.35) * 1.2, rr = 0.35 + R() * 0.55;
+    const a = c * 2.4 + R() * .8, el = c === 0 ? 1.32 : (R() - .42) * 1.35, rr = .56 + R() * .36;
     const cc = new THREE.Vector3(Math.cos(a) * Math.cos(el) * rx * rr, cy + Math.sin(el) * ry * rr, Math.sin(a) * Math.cos(el) * rx * rr);
     for (let i = 0; i < perCluster; i++) {
       const p = cc.clone().add(new THREE.Vector3((R() - 0.5) * rx * 0.8, (R() - 0.5) * ry * 0.7, (R() - 0.5) * rx * 0.8));
@@ -110,7 +121,7 @@ function branch(from, to, r0, r1) {
   g.translate(from.x, from.y, from.z);
   return g;
 }
-function trunkGeometry(seed, h, bare) {
+function trunkGeometry(seed, h, bare, twigs) {
   let s = seed; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
   const geos = [branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, h, 0), 0.24, 0.14)];
   const n = bare ? 6 : 4;
@@ -123,6 +134,13 @@ function trunkGeometry(seed, h, bare) {
       const b2 = from.clone().lerp(to, 0.5 + R() * 0.5);
       const to2 = b2.clone().add(new THREE.Vector3((R() - 0.5) * 2.4, 0.8 + R() * 1.6, (R() - 0.5) * 2.4));
       geos.push(branch(b2, to2, 0.05, 0.015));
+      // Root each fan at the tip of an actual branch, sharing its rotation.
+      const spray = new THREE.PlaneGeometry(4.4, 4.65);
+      spray.translate(0, 2.27, 0);
+      spray.rotateY(a + k * 1.98);
+      const dir = to2.clone().sub(b2).normalize();
+      spray.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+      twigs.push(spray.translate(to2.x, to2.y, to2.z));
     }
   }
   return mergeGeos(geos);
@@ -136,6 +154,16 @@ const SEASON_LEAVES = {
   summer: ['#5f8f3c', '#6a9a43', '#557f35', '#78a74c', '#4e7a33'],
 };
 const crownColorIndex = (id, length) => Math.floor(hash1(id * 3.3) * length);
+
+// The double rows along Killian Court and the river have mature, broad
+// crowns. Keep new street plantings smaller and leave trunk clearance intact.
+function canopyScale(x, z) {
+  const side = Math.abs((x - 10) * .912 - (z + 15) * .410);
+  const along = (x - 10) * .410 + (z + 15) * .912;
+  if (side < 44 && along > 40 && along < 193) return along < 55 ? 1.5 : 2.13;
+  const memorial = z + .445 * x;
+  return memorial > 210 && memorial < 300 ? 1.76 : 1.27;
+}
 
 function plantGradeAt(world, x, z, fallback, cut = world.terrainCutAt(x, z)) {
   if (cut) return cut.planting?.(x, z) ?? null;
@@ -163,7 +191,7 @@ function placeMappedTrees(world) {
     return true;
   };
   const clear = (x, z) => {
-    if (!world.isLand(x, z) || lanes.near(x, z, 0.27)) return false;
+    if (!world.isLand(x, z) || lanes.near(x, z, Math.max(.27, .21 * 1.24 * canopyScale(x, z)))) return false;
     const cut = world.terrainCutAt(x, z);
     const grade = cut ? cut.planting?.(x, z) : world.surfaceGradeAt(x, z);
     return grade != null && !world.solidAt(x, grade + 0.75, z);
@@ -223,21 +251,49 @@ export class Trees {
       else groups[Math.floor(hash1(i * 2.9) * variants.length)].push(i);
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
+    const scale = new Float32Array(n);
+    for (let i = 0; i < n; i++) scale[i] = (.82 + hash1(i * 1.3) * .42) * canopyScale(T[i * 2], T[i * 2 + 1]);
+    for (const i of conifers) scale[i] *= .84;
     const place = (mesh, list, trunkHeight = 0, colorFn) => {
       list.forEach((i, j) => {
-        const s = 0.78 + hash1(i * 1.3) * 0.55;
+        const s = scale[i];
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash1(i * 7.7) * Math.PI * 2);
         const x = T[i * 2], z = T[i * 2 + 1];
         const grade = world.terrainCutAt(x, z)?.planting?.(x, z) ?? world.gradeAt(x, z);
         m.compose(p.set(x, grade, z), q, sc.set(s, s * (0.9 + hash1(i * 5.1) * 0.25), s));
-        if (trunkHeight) world.addPost(x, z, grade - 0.2 * sc.y, grade + trunkHeight * sc.y, 0.21 * s);
+        if (trunkHeight) {
+          world.addPost(x, z, grade - 0.2 * sc.y, grade + trunkHeight * sc.y, .21 * s);
+        }
         mesh.setMatrixAt(j, m);
         if (colorFn) mesh.setColorAt(j, colorFn(i, col));
       });
       mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     };
+    // A campus-wide instance batch passes every camera frustum test. Keep
+    // meshes shared but cull whole blocks for both the main and shadow views.
     this.meshes = [];
+    const register = (source) => {
+      const put = mesh => { scene.add(mesh); this.meshes.push(mesh); };
+      if (source.count < 350) return put(source);
+      const cells = new Map(), a = source.instanceMatrix.array;
+      for (let i = 0; i < source.count; i++) {
+        const key = Math.floor(a[16 * i + 12] / 375) * 100 + Math.floor(a[16 * i + 14] / 375);
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(i);
+      }
+      for (const indices of cells.values()) {
+        const batch = new THREE.InstancedMesh(source.geometry, source.material, indices.length);
+        batch.castShadow = source.castShadow; batch.receiveShadow = source.receiveShadow;
+        batch.customDepthMaterial = source.customDepthMaterial;
+        indices.forEach((index, k) => {
+          source.getMatrixAt(index, m); batch.setMatrixAt(k, m);
+          if (source.instanceColor) { source.getColorAt(index, col); batch.setColorAt(k, col); }
+        });
+        batch.computeBoundingSphere();
+        put(batch);
+      }
+    };
     variants.forEach((v, k) => {
       const list = groups[k]; if (!list.length) return;
       const crown = new THREE.InstancedMesh(crownGeometry(100 + k * 31, v), leafMat, list.length);
@@ -246,18 +302,18 @@ export class Trees {
       const trunk = new THREE.InstancedMesh(trunkGeometry(200 + k, v.h, false), barkMat, list.length);
       trunk.castShadow = true; trunk.receiveShadow = true;
       place(trunk, list, v.h);
-      scene.add(crown, trunk); this.meshes.push(crown, trunk);
+      register(crown); register(trunk);
     });
     if (bare.length) {
-      const bm = new THREE.InstancedMesh(trunkGeometry(300, 4.4, true), barkMat, bare.length); bm.castShadow = true;
-      place(bm, bare, 4.4); scene.add(bm); this.meshes.push(bm);
-      if (season === 'fall' || season === 'winter') {
-        // a few clinging leaves on bare trees
-        const sparse = new THREE.InstancedMesh(crownGeometry(400, { rx: 3, ry: 2.6, clusters: 4, perCluster: 4, size: 1.8, cy: 6.4 }), leafMat, bare.length);
-        sparse.customDepthMaterial = depthMat; sparse.castShadow = true;
-        place(sparse, bare, 0, (i, c) => c.copy(pal[Math.floor(hash1(i * 6.1) * pal.length)]).multiplyScalar(0.8));
-        scene.add(sparse); this.meshes.push(sparse);
-      }
+      const twigs = [];
+      const bm = new THREE.InstancedMesh(trunkGeometry(300, 4.4, true, twigs), barkMat, bare.length); bm.castShadow = true;
+      place(bm, bare, 4.4); register(bm);
+      const twigMat = new THREE.MeshStandardMaterial({ map: makeTwigTexture(), alphaTest: .31, side: THREE.DoubleSide, roughness: .95 });
+      windify(twigMat, .02, 'branch');
+      const tips = new THREE.InstancedMesh(mergeGeos(twigs), twigMat, bare.length);
+      tips.castShadow = true;
+      place(tips, bare);
+      register(tips);
     }
     if (conifers.length) {
       const tiers = [0, 1, 2, 3, 4].map((k) => crownGeometry(600 + k, { rx: 2.5 - k * 0.45, ry: 0.9, clusters: 6 - k, perCluster: 6, size: 1.7, cy: 2.4 + k * 1.55 }));
@@ -268,7 +324,7 @@ export class Trees {
       const mesh = new THREE.InstancedMesh(cg, leafMat, conifers.length); mesh.customDepthMaterial = depthMat; mesh.castShadow = true; mesh.receiveShadow = true;
       place(mesh, conifers, 0, (i, c) => c.set('#2f4a30').multiplyScalar(0.9 + hash1(i) * 0.3));
       const tr = new THREE.InstancedMesh(trunkGeometry(500, 2.2, false), barkMat, conifers.length); place(tr, conifers, 2.2);
-      scene.add(mesh, tr); this.meshes.push(mesh, tr);
+      register(mesh); register(tr);
     }
     if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...bare], T);
   }
@@ -398,14 +454,14 @@ export class GrassField {
     let s = 7; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     for (let b = 0; b < blades; b++) {
       const a = R() * Math.PI * 2, r = R() * 0.26, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const h = 0.055 + R() * 0.065, w = 0.003 + R() * 0.004, lean = (R() - 0.5) * 0.085, rot = R() * Math.PI;
+      const h = 0.042 + R() * 0.052, w = 0.004 + R() * 0.005, lean = (R() - 0.5) * 0.085, rot = R() * Math.PI;
       const dx = Math.cos(rot) * w, dz = Math.sin(rot) * w;
       const tipx = x + Math.cos(a) * lean, tipz = z + Math.sin(a) * lean;
       const v = [[x - dx, 0, z - dz, 0], [x + dx, 0, z + dz, 0], [tipx, h, tipz, 1]];
       for (const [px, py, pz, t] of v) {
         this.bladeReach = Math.max(this.bladeReach, Math.hypot(px, pz) + worstWind * py * py);
         this.bladeHeight = Math.max(this.bladeHeight, py);
-        pos.push(px, py, pz); nor.push(0, 1, 0); const k = 0.55 + t * 1.05; col.push(k, k, k);
+        pos.push(px, py, pz); nor.push(0, 1, 0); const k = .78 + t * .83; col.push(k, k, k);
       }
     }
     const g = new THREE.BufferGeometry();
@@ -413,20 +469,20 @@ export class GrassField {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     // Match the grass texture times the lawn's seasonal tint. Apply color once per tuft.
-    const base = { winter: '#64693f', spring: '#536e2e', summer: '#50682a', fall: '#626531' }[season];
+    const base = new THREE.Color('#819352').multiply(world.grassTint);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     windify(mat, windAmount, 'grass');
     this.mesh = new THREE.InstancedMesh(g, mat, count);
     this.mesh.name = 'Grass tufts';
     this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.count = 0; this.mesh.layers.set(1);
-    this.colors = [new THREE.Color(base).multiplyScalar(0.9), new THREE.Color(base).multiplyScalar(1.1), new THREE.Color(base).lerp(new THREE.Color('#988c44'), 0.18)];
+    this.colors = [base.clone().multiplyScalar(.94), base.clone().multiplyScalar(1.09), base.lerp(new THREE.Color('#988c44'), season === 'winter' ? .32 : .15)];
     scene.add(this.mesh);
     this.last = { x: 1e9, z: 1e9 };
   }
   update(px, pz) {
     if (Math.hypot(px - this.last.x, pz - this.last.z) < 3) return;
     this.last = { x: px, z: pz };
-    const R = 24, step = 0.42;
+    const R = 18, step = 0.42;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tilt = new THREE.Quaternion();
     const s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), normal = new THREE.Vector3();
     let n = 0;

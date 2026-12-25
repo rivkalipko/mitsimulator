@@ -238,6 +238,14 @@ input[type="text"] { width: 100%; }
 .map-credit { position: absolute; right: var(--gxr); bottom: max(10px, env(safe-area-inset-bottom, 0px)); font-size: 11px; color: #3b3d42; background: rgba(255,255,255,0.75); padding: 3px 7px; border-radius: 6px; }
 
 /* touch */
+#flight { position: fixed; top: max(14px, env(safe-area-inset-top, 0px)); right: var(--gxr); left: var(--gx);
+  z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
+#flight button { pointer-events: auto; }
+#flightHeight { font: 500 13px var(--mono); min-width: 7ch; color: var(--signal); }
+#flightKeys { pointer-events: none; }
+#touch.flying :is(.tbtns:not(.flight-buttons), .harpoon-touch), #touch:not(.flying) .flight-buttons { display: none; }
+#touch .flight-buttons { right: var(--gxr); bottom: max(18px, env(safe-area-inset-bottom, 0px)); grid-template-columns: 58px; }
+@media (max-width: 760px), (pointer: coarse) { #flightKeys { display: none; } }
 #touch { position: fixed; inset: 0; z-index: 9; pointer-events: none; }
 #touch .stick { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); background: rgba(0,0,0,0.15); pointer-events: none; display: none; }
 #touch .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: rgba(255,255,255,0.75); }
@@ -346,6 +354,7 @@ input[type="text"] { width: 100%; }
     <kbd>B</kbd><span>Call a bike</span>
     <kbd>G</kbd><span>Equip harpoon</span>
     <kbd>Mouse</kbd><span>Click to look around</span>
+    <kbd>C</kbd><span>Fly camera</span>
     <kbd>P</kbd><span>Photo mode</span>
     <kbd>H</kbd><span>Hide this</span>
   </div>
@@ -392,7 +401,16 @@ input[type="text"] { width: 100%; }
   </div>
 </div>
 
+<div id="flight" hidden>
+  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast · H hide</span></div>
+  <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
+</div>
 <div id="touch" hidden>
+  <div class="tbtns flight-buttons">
+    <button class="tbtn" id="flyUp">Up</button>
+    <button class="tbtn" id="flyDown">Down</button>
+    <button class="tbtn" id="flyFast" aria-pressed="false">Fast</button>
+  </div>
   <div class="stick" id="stick"><div class="knob" id="knob"></div></div>
   <button class="tbtn harpoon-touch" id="tHarpoon" aria-label="Harpoon" aria-pressed="false">Harpoon<small>Hold</small></button>
   <div class="tbtns">
@@ -414,6 +432,6 @@ input[type="text"] { width: 100%; }
     retry.hidden = false;
   };
 </script>
-<script type="module" src="js/main.js?v=analytics-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
+<script type="module" src="js/main.js?v=flight-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
 </body>
 </html>

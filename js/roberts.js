@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fieldPaint } from './field-paint.js';
 import { Acc, STEP, addBox, addFlatPoly, addRibbon } from './world.js';
 
 // MassGIS spring 2025 ortho, rectified to the field’s painted baselines.
@@ -277,7 +278,7 @@ export function buildRobertsStadium(world) {
   world.lawnPlacement?.addGround(fieldGeometry, true);
   paintTrack(paintwork);
   paintFootball(paintwork);
-  addSurface(group, paintwork, 'Running lanes and field paint', { polygonOffsetFactor: -7, polygonOffsetUnits: -12 });
+  fieldPaint(group, paintwork, 'Running lanes and field paint', world.quality);
   buildGrandstand(group, world);
   world.group.add(group);
 }
