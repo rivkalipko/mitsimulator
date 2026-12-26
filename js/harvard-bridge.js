@@ -38,7 +38,7 @@ export function createHarvardBridge(survey, roads = []) {
     return t >= -BRIDGE_DECK.endExtension - margin && t <= L + BRIDGE_DECK.endExtension + margin &&
       Math.abs(offsetAt(x, z)) <= BRIDGE_DECK.width / 2 + margin;
   }
-  const passage = esplanadePassage(pointAt, offsetAt);
+  const passage = esplanadePassage(pointAt, offsetAt, stationAt);
   const storrow = storrowUnderpass(roads, offsetAt);
   return { ax, az, bx, bz, L, ux, uz, px, pz, cambridgeBank, riseAt, stationAt, offsetAt, onDeck, pointAt, passage,
     storrow,
@@ -66,24 +66,40 @@ function storrowUnderpass(roads, offsetAt) {
 
 // Stations along the mapped Paul Dudley White Path in the bridge frame.
 // A single outline cuts the ground, road overlays and hidden water plane.
-function esplanadePassage(pointAt, offsetAt) {
-  const stations = [[-30,22.05,0.054],[-15,19.3,-1.22],[-11,18.82,-1.35],
+function esplanadePassage(pointAt, offsetAt, stationAt) {
+  // Level the landing at the west spur. Include its steps in this same
+  // terrain cut so neither pavement nor water spans the stairwell.
+  const stairs = { west: -13.8, east: -11.5, bottom: -1.3, top: .06, count: 8, tread: .36, start: 19 + 1.64 };
+  const { west, east, bottom, top, count, tread, start } = stairs;
+  const stations = [[-30,22.05,0.054],[-15,19.3,-1.22],[west,19,bottom],[east,19,bottom],[-11,18.82,-1.35],
     [7,17.75,-1.35],[14,16.58,-1.35],[18.7,15.35,-1.25],[25.2,13.56,0.054]];
   const edge = side => stations.map(([u,t,y]) => {
     const {x,z} = pointAt(t + side * 1.64, u, 0);
     return [x,y,z];
   });
   const left = edge(-1), right = edge(1);
-  const ring = [...left, ...right.slice().reverse()].flatMap(([x,,z]) => [x,z]);
+  stairs.index = stations.findIndex(([u]) => u === west);
+  stairs.level = i => THREE.MathUtils.lerp(bottom, top, i / count);
+  stairs.point = (u, i, y) => {
+    const {x,z} = pointAt(start + i * tread, u, 0);
+    return [x,y,z];
+  };
+  const bank = right.slice();
+  bank.splice(stairs.index + 1, 0, stairs.point(west, count, top), stairs.point(east, count, top));
+  const ring = [...left, ...bank.reverse()].flatMap(([x,,z]) => [x,z]);
   function height(x,z) {
     const u = offsetAt(x,z);
+    if (u >= west && u <= east) {
+      const d = stationAt(x,z) - start;
+      if (d > 0) return stairs.level(Math.min(count, Math.ceil(d / tread)));
+    }
     for (let i=1; i<stations.length; i++) {
       const [a,,lo] = stations[i-1], [b,,hi] = stations[i];
       if (u <= b) return THREE.MathUtils.lerp(lo, hi, (u-a)/(b-a));
     }
     return stations.at(-1)[2];
   }
-  return {left,right,ring,height};
+  return {left,right,ring,height,stairs};
 }
 
 // A few mapped sidewalk ways cross the river and continue along the bank.
@@ -323,17 +339,35 @@ function buildStorrow(world) {
 }
 
 function buildEsplanade(world, concrete, steel) {
-  const br = world.bridge, {left, right} = br.passage;
+  const br = world.bridge, {left, right, stairs} = br.passage;
   const path = new Acc(), asphalt = color('#57595a'), stone = color('#aaa799'), iron = color('#3b514a');
   for (let i=1; i<left.length; i++) {
     const j = i-1;
     path.quad(left[j], left[i], right[i], right[j], asphalt);
     for (const edge of [left,right]) {
+      if (edge === right && j === stairs.index) continue;
       const [ax,ay,az] = edge[j], [bx,by,bz] = edge[i];
       path.quad(edge[j],edge[i],[bx,.08,bz],[ax,.08,az],stone);
       // Taper to the connecting pavement at both entrances.
       world.addRail(ax,az,bx,bz,Math.min(ay,by),.05,.10);
     }
+  }
+  const {west, east, count, point, level: stepY} = stairs;
+  const granite = color('#c1bdae'), nosing = color('#797970');
+  for (let i = 0; i < count; i++) {
+    const y = stepY(i+1);
+    path.quad(point(west,i,stepY(i)),point(east,i,stepY(i)),point(east,i,y),point(west,i,y),stone);
+    const lip = i + .04 / stairs.tread;
+    path.quad(point(west,i,y),point(east,i,y),point(east,lip,y),point(west,lip,y),nosing);
+    path.quad(point(west,lip,y),point(east,lip,y),point(east,i+1,y),point(west,i+1,y),granite);
+    for (const u of [west,east]) path.quad(point(u,i,y),point(u,i+1,y),point(u,i+1,.08),point(u,i,.08),stone);
+  }
+  for (const u of [west + .08,east - .08]) {
+    const handle = i => vec(...point(u,i,stepY(i)+1.04));
+    tube(path,handle(0),handle(count),.036,.036,iron);
+    for (const i of [0,count/2,count]) tube(path,vec(...point(u,i,stepY(i))),handle(i),.035,.035,iron);
+    const a = handle(0), b = handle(count);
+    world.addRail(a.x,a.z,b.x,b.z,stairs.bottom,b.y,.09);
   }
   const lining = new THREE.Mesh(path.geometry(), standard({side:THREE.DoubleSide}));
   lining.name = 'Esplanade path and retaining walls';

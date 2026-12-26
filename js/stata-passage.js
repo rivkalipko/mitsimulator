@@ -41,7 +41,11 @@ export function registerStataPassage(site) {
 
 // The survey fills the recessed lobby all the way down to the portal.
 const lobbyScanFaces = new Set([279, 280, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892]);
-const canopyClearance = 8.68;
+export const canopyClearance = 8.68;
+// The enclosed link begins at the glazing. Its projecting soffit and the
+// thinner folded canopy in front have their own walkable collision surfaces.
+export const linkOutline = [[-4.61,9.4],[-3.92,26.55],[4.37,26.38],[4.37,9.05],[-.75,9.05]]
+  .flatMap(([s,d]) => plan(s,d));
 export const isDreyfoosCanopyFace = id => lobbyScanFaces.has(id);
 
 export function withinStataPassage(x, y, z) {
@@ -179,6 +183,11 @@ export function buildStataPassage(world) {
     [-4.40,9.33], [-3.89,9.13], [-.52,8.98]].flatMap(([s,d]) => plan(s,d));
   addFlatPoly(walls, ceiling, null, soffit, shadow, false);
   addFlatPoly(walls, ceiling, null, soffit + .08, shadow);
+  for (let i = 0; i < ceiling.length; i+=2) {
+    const j = (i+2) % ceiling.length;
+    walls.quad([ceiling[i],soffit,ceiling[i+1]], [ceiling[i],soffit+.08,ceiling[i+1]],
+      [ceiling[j],soffit+.08,ceiling[j+1]], [ceiling[j],soffit,ceiling[j+1]], shadow);
+  }
   // The adjacent Fairchild wall forms the west side of the underpass.
   box(walls, -3.93, 2.63, 17.96, .74, 4.87, 17.24, concrete);
   const returnEdge = [plan(-3.56, 9.32), plan(-3.56, 26.59)];
@@ -249,11 +258,12 @@ export function buildStataPassage(world) {
   }
   for (const y of [5.45,7.23]) box(trim, -.20, y, 9.05, 8.18, .069, .12, trimColor);
 
-  const sheetEdges = new Set();
+  const panels = [], sheetEdges = new Set();
   const underside = color('#444a47');
   const panel = (corners, tint) => {
     const top = corners.map(v => point(...v));
     const bottom = corners.map(([s,y,d]) => point(s,y - .135,d));
+    panels.push(top);
     sheets.quad(...top, tint);
     sheets.quad(bottom[0],bottom[3],bottom[2],bottom[1], underside);
     for (let i = 0; i < 4; i++) {
@@ -287,7 +297,9 @@ export function buildStataPassage(world) {
   const linkTop = linkEdge.map(edge => point(...edge));
   const linkBottom = linkEdge.map(([s,y,d]) => point(s,y - .135,d));
   for (let i = 1; i < eaves.length; i++) {
-    canopySoffit.quad(eaveTop[i - 1], eaveTop[i], linkTop[i], linkTop[i - 1], trimColor);
+    const cap = [eaveTop[i - 1], eaveTop[i], linkTop[i], linkTop[i - 1]];
+    panels.push(cap);
+    canopySoffit.quad(...cap, trimColor);
     canopySoffit.quad(eaveBottom[i - 1], linkBottom[i - 1], linkBottom[i], eaveBottom[i], underside);
   }
   // The returns close the angled side seams between the new ceiling and the
@@ -310,7 +322,7 @@ export function buildStataPassage(world) {
     [[3.32,5.01,9.84],[.58,8.55,-2.02]],
   ]) tube(a,b,.073,.057,ribs,8);
 
-  buildDreyfoosBays(world, group, point);
+  const shells = buildDreyfoosBays(world, group, point);
 
   const columns = [
     [[6.24,.151,.80],[5.17,7.54,2.58],.54,.49],
@@ -359,4 +371,12 @@ export function buildStataPassage(world) {
   addMesh(lights,'Recessed canopy lights', { emissive:0xffe3a0, emissiveIntensity:.31 }, false);
   finish();
   world.group.add(group);
+  shells.push({ ring:ceiling, base:soffit, top:soffit + .08 });
+  // The two projecting lintels modelled above the entrance glazing.
+  const lintel = (l,r,d1,d2,base,top) => shells.push({
+    ring:[...plan(l,d1), ...plan(r,d1), ...plan(r,d2), ...plan(l,d2)], base, top,
+  });
+  lintel(4.32,8.07,4.61,5.03,7.095,8.725);
+  lintel(4.09,8.07,4.865,9.615,7.135,10.285);
+  return { shells, panels };
 }

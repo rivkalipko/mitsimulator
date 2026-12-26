@@ -95,7 +95,7 @@ export function joinGroundPaths(roads) {
   const keyFor = ({ road, at }) => {
     const p = road.p;
     const bridge = !!(road.b && road.n === 'Massachusetts Avenue');
-    return `${p[at]},${p[at + 1]}|${pathStyle(road)}|${road.w}|${bridge}`;
+    return `${p[at]},${p[at + 1]}|${pathStyle(road)}|${road.w}|${bridge}|${!!road.raisedWalk}`;
   };
   const ends = new Map();
   const eligible = (road) => road.p.length >= 4 && !road.vassarCycleTrack && pathStyle(road) !== null;

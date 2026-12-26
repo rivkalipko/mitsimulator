@@ -55,6 +55,7 @@ const stairStart = [126.27,-157.06], stairFinish = [124.91,-176.03];
 const stairFrame = edgeBetween(stairStart,stairFinish);
 export const comptonStairHalfWidth = 1.79;
 const landingEnd = 21.06, landingLevel = 5.88;
+export const comptonSoffit = 9.19;
 const stairOpening = (x,z) => {
   const dx=x-stairStart[0], dz=z-stairStart[1];
   return [dx*stairFrame.nz-dz*stairFrame.nx, dx*stairFrame.nx+dz*stairFrame.nz];
@@ -157,7 +158,7 @@ function addBeam(acc, a, b, width, tint) {
 // planes meet the stair at about 12.9 and 16.35 m. The collision recess
 // continues to 21.06 m, so the doors belong at its back, clear of the stairs.
 function buildComptonStairEntry(trim, glass) {
-  const w = comptonStairHalfWidth, end = landingEnd, soffit = 9.19;
+  const w = comptonStairHalfWidth, end = landingEnd, soffit = comptonSoffit;
   const at = (d,y,side) => stairFrame.at(d/stairFrame.length, y, side);
   const block = (d0,d1,y0,y1,side,depth,tint) => {
     addBox(trim, ...at((d0+d1)/2,(y0+y1)/2,side), d1-d0,y1-y0,depth,stairFrame.yaw,tint);
@@ -183,6 +184,11 @@ function buildComptonStairEntry(trim, glass) {
   const point = side => { const [x,,z]=at(end,0,side); return [x,z]; };
   block(end,end+.07,landingLevel,9.24,0,2*w,seam);
   glazedFace(trim,glass,point(-w),point(w),landingLevel,soffit,4,[1,2]);
+  const ring = [[16.30,-w],[end,-w],[end,w],[16.30,w]].flatMap(([d,s]) => {
+    const [x,,z] = at(d,soffit,s);
+    return [x,z];
+  });
+  return { ring, base:soffit, top:9.24 };
 }
 
 function buildCampusEntrance(acc, glass, canopy) {
@@ -295,7 +301,7 @@ function buildTerraceRails(world, acc) {
 export function buildStataCampusCourt(world, group) {
   const trim=new Acc(), glass=new Acc(), canopy=new Acc(), ground=new Acc();
   buildCampusEntrance(trim,glass,canopy);
-  buildComptonStairEntry(trim,glass);
+  const landingRoof = buildComptonStairEntry(trim,glass);
   buildCourtFence(world,trim);
   buildPlayArea(trim);
   buildTerraceRails(world,trim);
@@ -317,4 +323,5 @@ export function buildStataCampusCourt(world, group) {
     court.add(mesh);
   }
   group.add(court);
+  return landingRoof;
 }

@@ -379,21 +379,24 @@ function edgertonEntrance(s, f, world) {
   const gateStart = split + 0.08, gateEnd = width - 0.29;
   const pier = width - 0.28;
   box(s.trim,bottom,pier,2.38,0.015,0.40,4.75,0.45,stone);
-  for (let u = gateStart; u <= gateEnd; u += 0.161) {
-    box(s.trim,bottom,u,1.36,0.025,0.032,2.56,0.039,gate);
-  }
-  for (const y of [0.12,1.34,2.65]) {
-    box(s.trim,bottom,(gateStart+gateEnd)/2,y,0.035,gateEnd-gateStart,0.060,0.060,gate);
-  }
-  for (const u of [gateStart,(gateStart+gateEnd)/2,gateEnd]) {
-    box(s.trim,bottom,u,1.38,0.032,0.075,2.63,0.083,gate);
+  // Open both leaves into the court, parallel to the sides of the
+  // entrance. The collision segments follow the hinged leaves.
+  const leaf = (gateEnd - gateStart) / 2;
+  for (const u of [gateStart,gateEnd]) {
+    for (let i = 1; i < 13; i++) {
+      box(s.trim,bottom,u,1.36,-leaf*i/13,.039,2.56,.032,gate);
+    }
+    for (const y of [.12,1.34,2.65]) box(s.trim,bottom,u,y,-leaf/2,.06,.06,leaf,gate);
+    for (const v of [0,-leaf]) box(s.trim,bottom,u,1.38,v,.083,2.63,.075,gate);
+    const [x,,z] = face(u,0,0), [endX,,endZ] = face(u,-leaf,0);
+    world.addRail(x,z,endX,endZ,0,2.68,.12);
   }
   const hood = (t, d) => face(a - 0.42 + (b-a+0.84)*t,d,2.77+0.40*Math.sin(t*Math.PI));
   for (let i = 0; i < 14; i++) {
     const from = i/14, to = (i+1)/14;
     s.trim.quad(hood(from,0.05),hood(to,0.05),hood(to,0.61),hood(from,0.61),gate);
   }
-  for (const [lo,hi,base,top,depth] of [[0,split,0,4.53,0.25],[gateStart,gateEnd,0,2.68,0.12],[width-0.47,width,0,4.68,0.33],[0,width,4.53,6.69,0.24]]) {
+  for (const [lo,hi,base,top,depth] of [[0,split,0,4.53,0.25],[width-0.47,width,0,4.68,0.33],[0,width,4.53,6.69,0.24]]) {
     const [x,,z] = face(lo,0.03,0),[endX,,endZ] = face(hi,0.03,0);
     world.addRail(x,z,endX,endZ,base,top,depth);
   }

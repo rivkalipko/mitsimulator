@@ -689,6 +689,7 @@ function vassarEntrance(world, lab, stone, trim, glass, paving) {
     [30.70, 12.64], [10.35, 12.74], [7.42, 9.48], [7.42, 8.33], [0.02, 8.33]]);
   plate(paving, terrace, landing, landing, color('#bdb6a7'));
   addSolid(world, terrace, 0, landing, '', 'Picower entrance terrace');
+  world.addWalkSurface(terrace, landing);
   const lawns = [footprint([[10.80, 3.14], [10.69, 5.77], [7.67, 5.53], [7.57, 9.21], [32.58, 3.74], [32.56, 3.02]]),
     footprint([[30.58, 7.42], [30.54, 12.41], [10.66, 12.49], [10.65, 11.78]])];
   for (const lawn of lawns) plate(paving, lawn, landing + 0.12, 0.12, color('#6d7650'));
@@ -702,6 +703,7 @@ function vassarEntrance(world, lab, stone, trim, glass, paving) {
       const tread = rectangle(f, u0, u1, v0, v1);
       plate(paving, tread, height, height, color(i % 2 ? '#c2b9ab' : '#c9c1b2'));
       addSolid(world, tread, 0, height, '', 'Vassar entry stair');
+      world.addWalkSurface(tread, height);
       box(trim, f, mid, v1 - 0.035, height + 0.014, width - 0.11, 0.062, 0.026, color('#90877a'));
     }
     for (const u of [u0 + 0.20, u1 - 0.2]) {

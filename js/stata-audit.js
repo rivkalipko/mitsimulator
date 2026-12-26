@@ -3,33 +3,35 @@ import { Acc, addBox, hash1 } from './world.js';
 import { FacadeAcc, T, MAT, G } from './facade.js';
 import { STATA_POINTS, STATA_SECTIONS, STATA_TRIANGLES, STATA_WALL_PLANES } from './stata-geometry.js';
 import { cutStataGarageWall, keepDertouzosStageClear, withinStataGaragePortal } from './central-campus-grades.js';
-import { buildStataPassage, cutStataPassage, isDreyfoosCanopyFace, stataDreyfoosSections, withinStataPassage } from './stata-passage.js';
+import { linkOutline, buildStataPassage, cutStataPassage, isDreyfoosCanopyFace, stataDreyfoosSections, withinStataPassage } from './stata-passage.js';
 import {
-  buildStataVassarFacades, fitStataTwinCollision, stataGiraffeFaces, stataTwinTriangles, stataVassarBrickFaces, stataVassarCurtainFaces,
+  buildStataVassarFacades, fitStataTwinCollision, twinShells, stataGiraffeFaces, stataTwinTriangles, stataVassarBrickFaces, stataVassarCurtainFaces,
 } from './stata-vassar-facades.js';
 import { buildStataGatesVassar, fitStataVassarCanopyCollision, stataVassarCanopyTriangles } from './stata-gates-vassar.js';
 import { buildStataEastFacades, stataEastBrickFaces, stataEastFoldFaces, stataEastReplacedTriangles } from './stata-east-facades.js';
 import { buildStataCampusCourt, cutStataComptonStairs, stataCourtRoofFinish, stataCourtWallFinish, withinStataComptonStairs } from './stata-campus-court.js';
+import { fitStataSurfaces, terraceLevel } from './stata-surfaces.js';
 
 const REF = '32';
 const C = (hex) => new THREE.Color(hex);
 const dreyfoosRoofIds = [1020, 1024, 1025, 1021];
 
-function fitDreyfoosRoof(sections) {
+function fitStataOutlines(sections) {
   const corners = dreyfoosRoofIds.map(i => new THREE.Vector3().fromArray(STATA_POINTS, i * 3));
-  const [a, b, c, d] = corners;
-  const facets = [[a, b, c], [a, c, d]].map(points => new THREE.Plane().setFromCoplanarPoints(...points));
-  // The two planes meet in a convex ridge. Each gives the lower height
-  // on its own side, exactly matching the two triangles used for rendering.
-  const roofHeight = (x, z) => {
-    const height = ({ normal: n, constant }) => -(n.x * x + n.z * z + constant) / n.y;
-    return Math.min(height(facets[0]), height(facets[1]));
-  };
   const ring = corners.flatMap(p => [p.x, p.z]);
   return sections.map((section, i) => {
-    // These two course slices are the same four surveyed brick walls.
+    // Retain the small change of direction in the childcare court wall.
+    // The simplified ground outline skipped this corner of terrace face 1350.
+    if (i === 0) {
+      const outline = section[2].slice();
+      const corner = outline.findIndex((x,j) => !(j%2) && x===109.34 && outline[j+1]===-181);
+      if (corner >= 0) outline.splice(corner,2,105.402,-181.095,109.33,-181.013);
+      return [section[0],section[1],outline,section[3]];
+    }
+    if (i === 3) return [section[0], section[1], linkOutline, []];
+    // Both course slices follow the same four surveyed Dreyfoos brick walls.
     if (i === 7) return [section[0], section[1], ring, []];
-    if (i === 13) return [section[0], Math.max(...corners.map(p => p.y)), ring, [], roofHeight];
+    if (i === 13) return [section[0], Math.max(...corners.map(p => p.y)), ring, []];
     return section;
   });
 }
@@ -39,9 +41,10 @@ export function prepareStataBuilding(data) {
   if (i < 0 || data.B[i].surveyedStata) return;
   keepDertouzosStageClear(data);
   const original = data.B[i], next = data.B.filter((b) => b.ref !== REF && b.n !== 'Dertouzos Amphitheater');
-  const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(fitDreyfoosRoof(STATA_SECTIONS))), ...stataDreyfoosSections];
-  next.splice(i, 0, ...sections.map(([base, top, ring, holes, roofHeight]) => ({
-    n: original.n, ref: REF, p: ring, o: holes, m: base, h: top, k: 'university', part: 1, surveyedStata: true, roofHeight,
+  const sections = [...fitStataVassarCanopyCollision(fitStataTwinCollision(fitStataOutlines(STATA_SECTIONS))), ...stataDreyfoosSections];
+  next.splice(i, 0, ...sections.map(([base, top, ring, holes, twin]) => ({
+    n: original.n, ref: REF, p: ring, o: holes, m: base, h: top === 5.55 ? terraceLevel : top, k: 'university', part: 1, surveyedStata: true,
+    mappedOnly: base >= 5.55 || twin,
   })));
   data.B = next;
 }
@@ -183,17 +186,16 @@ function windowBays(ids, n, surface, trim) {
 export function buildStataBuilding(world) {
   const parts = world.byRef.get(REF)?.parts;
   if (!parts) return;
-  for (const part of parts) {
-    const roofHeight = world.data.B[part.i]?.roofHeight;
-    if (roofHeight) part.roofHeight = roofHeight;
-  }
+
   const group = new THREE.Group();
   group.name = 'Stata Center surveyed exterior';
   const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc();
   const silverRoof = C('#a8abad'), paleRoof = C('#bfc1bb'), concrete = C('#8e8b7e'), soffit = C('#777976');
   // Paired boundary edges from the Cambridge mesh. Reuse the survey vertices
   // so the missing panels meet the tilted façades and terrace exactly.
+  const closures = [];
   const closure = (i, j, k, finish) => {
+    closures.push([i,j,k]);
     const vertex = index => STATA_POINTS.slice(index * 3, index * 3 + 3);
     terrain.tri(...vertex(i), ...vertex(j), ...vertex(k), finish);
   };
@@ -225,6 +227,9 @@ export function buildStataBuilding(world) {
     const s = { ...surface, seed, type:T.PLAIN };
     for (const id of ids) skins[id] = s;
   }
+  // Cap only shared roof/wall edges. Diagonals within a triangulated roof
+  // and inside corners where the next story begins have no exposed flashing.
+  const roofEdges = new Set(), wallEdges = new Map();
   for (let i = 0; i < STATA_TRIANGLES.length; i += 3) {
     if (isReplacedTriangle(i / 3)) continue;
     a.fromArray(STATA_POINTS, STATA_TRIANGLES[i] * 3);
@@ -234,6 +239,15 @@ export function buildStataBuilding(world) {
     normal.subVectors(b, a).cross(edge.subVectors(c, a));
     if (normal.lengthSq() < 0.000025) continue;
     normal.normalize();
+    if (Math.max(a.y,b.y,c.y) >= 10) {
+      for (let j=0; j<3; j++) {
+        const v0=STATA_TRIANGLES[i+j], v1=STATA_TRIANGLES[i+(j+1)%3];
+        const key=Math.min(v0,v1)*STATA_POINTS.length+Math.max(v0,v1);
+        if (normal.y>.95) roofEdges.add(key);
+        else if (Math.abs(normal.y)<.35 && STATA_POINTS[STATA_TRIANGLES[i+(j+2)%3]*3+1] < STATA_POINTS[v0*3+1]-.1)
+          wallEdges.set(key,[v0,v1]);
+      }
+    }
     const clipped = cutStataGarageWall([a, b, c]).flatMap(points => cutStataPassage(points, i / 3)).flatMap(cutStataComptonStairs);
     const facePoints = clipped.flatMap(points => points.slice(1, -1).flatMap((point,k) => [points[0], point, points[k+2]]));
     const y = (a.y + b.y + c.y) / 3;
@@ -251,6 +265,14 @@ export function buildStataBuilding(world) {
       walls.vert(p.x, p.y, p.z, normal.x, normal.y, normal.z, u, p.y, s);
     }
   }
+  const flashing = C('#929a98');
+  for (const [key,[v0,v1]] of wallEdges) {
+    if (!roofEdges.has(key)) continue;
+    a.fromArray(STATA_POINTS,v0*3); b.fromArray(STATA_POINTS,v1*3);
+    if (a.y<10 || Math.abs(a.y-b.y)>.02 || a.distanceTo(b)<.15) continue;
+    addBox(trim,(a.x+b.x)/2,a.y-.036,(a.z+b.z)/2,a.distanceTo(b)+.05,.132,.175,
+      Math.atan2(a.z-b.z,b.x-a.x),flashing);
+  }
   for (const [acc, name, mat] of [
     [walls, 'Surveyed brick and aluminum façades', world.facadeMat],
     [terrain, 'Surveyed roofs, terraces and soffits', new THREE.MeshStandardMaterial({ vertexColors:true, roughness:0.78, metalness:0.13 })],
@@ -262,11 +284,12 @@ export function buildStataBuilding(world) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
-  buildStataVassarFacades(world, group);
+  const windbreak = buildStataVassarFacades(world, group);
   buildStataEastFacades(group);
   buildStataGatesVassar(world, group);
-  buildStataCampusCourt(world, group);
+  const landingRoof = buildStataCampusCourt(world, group);
   world.group.add(group);
-  buildStataPassage(world);
+  const { shells:bays, panels } = buildStataPassage(world);
+  fitStataSurfaces(world, parts, closures, [...twinShells(), ...bays, ...windbreak, landingRoof], panels);
   return group;
 }

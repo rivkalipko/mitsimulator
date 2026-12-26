@@ -480,6 +480,7 @@ export class World {
     this.site = opts.site;
     this.terrainCuts = (opts.terrainCuts ?? []).map(cut => ({ ...cut, ...footprintBounds(cut.ring) }));
     this.rails = new Map();
+    this.walkSurfaces = new Map();
     this.bridge = createHarvardBridge(data.bridge, data.R);
     if (this.bridge) for (const cut of [this.bridge.passage, this.bridge.storrow]) {
       if (cut) this.terrainCuts.push({ ...cut, ...footprintBounds(cut.ring) });
@@ -738,6 +739,21 @@ export class World {
     return hit;
   }
 
+  // Some pedestrian routes climb a stair or a plaza built above the terrain.
+  // Index the actual tread polygons for walkers and map arrivals. The ceiling
+  // keeps a player beneath an elevated landing on the lower level.
+  addWalkSurface(ring, y) {
+    const b = footprintBounds(ring);
+    const surface = { ring, y, ...b };
+    for (let x = Math.floor(b.minX / CELL); x <= Math.floor(b.maxX / CELL); x++) {
+      for (let z = Math.floor(b.minZ / CELL); z <= Math.floor(b.maxZ / CELL); z++) {
+        const key = x * 100003 + z;
+        if (!this.walkSurfaces.has(key)) this.walkSurfaces.set(key, []);
+        this.walkSurfaces.get(key).push(surface);
+      }
+    }
+  }
+
   groundSurfaceAt(x, z, ceiling = Infinity) {
     const bridge = this.bridge;
     const onBridge = bridge?.onDeck(x, z);
@@ -764,6 +780,11 @@ export class World {
       if (Math.abs(across - BRIDGE_CURB.distance) <= BRIDGE_CURB.width / 2 && rise + BRIDGE_CURB.top <= ceiling) {
         ground = Math.max(ground, rise + BRIDGE_CURB.top);
       }
+    }
+    const surfaces = this.walkSurfaces.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL));
+    if (surfaces) for (const s of surfaces) {
+      if (s.y > ground && s.y <= ceiling && x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ &&
+          pip(x, z, s.ring)) ground = s.y;
     }
     return ground;
   }
@@ -1226,7 +1247,8 @@ export class World {
       if (r.vassarCycleTrack) continue;
       const onBridge = r.b && r.n === 'Massachusetts Avenue';
       if (['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k)) {
-        const y = onBridge ? 0.14 : 0.06;
+        // Parking lot asphalt tops out at .066 m, above the default walk.
+        const y = onBridge ? 0.14 : r.raisedWalk ? 0.087 : 0.06;
         if (r.k === 'pedestrian') addRibbon(bricks, r.p, r.w, y + 0.007, C('#ffffff'));
         else if (r.k === 'path') addRibbon(unpavedPaths, r.p, r.w, y, C('#d8c8a8'));
         else if (r.k === 'cycleway') addRibbon(cycles, r.p, r.w, y - 0.006, C('#c48a7c'));
@@ -1630,6 +1652,7 @@ export class World {
   }
   // Back Bay swell fronts: round bows and angled bays climbing the street faces of the rowhouses
   addBows(t, b, s, i, out) {
+    const lanes = fixtureLanes(this);
     const r = b.ring, n = r.length / 2; let ar = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length; ar += r[k] * r[j + 1] - r[j] * r[k + 1]; }
     const sg = ar > 0 ? 1 : -1; const q = [0, 0];
     const trim = s.mat === FMAT.BRICK ? C('#cfc4b0') : s.wall.clone().multiplyScalar(0.9);
@@ -1651,12 +1674,20 @@ export class World {
         const px = ax + ux * tc, pz = az + uz * tc; const pts = [];
         if (h < 0.62) for (let a = 0; a <= 8; a++) { const th = Math.PI * a / 8; pts.push(px - ux * Math.cos(th) * half + nx * Math.sin(th) * dep, pz - uz * Math.cos(th) * half + nz * Math.sin(th) * dep); }
         else { const f = half * 0.55; pts.push(px - ux * half, pz - uz * half, px - ux * f + nx * dep, pz - uz * f + nz * dep, px + ux * f + nx * dep, pz + uz * f + nz * dep, px + ux * half, pz + uz * half); }
-        const ring = Float64Array.from(pts); const top = b.wallTop - (h > 0.86 ? 3.4 : 0.45);
-        t.fac.walls(ring, 0, top, { ...s, ground: 0, plinth: 0, top, smoothTurn: h < 0.62 ? 0.5 : 0.12 }, 1);
+        const ring = Float64Array.from(pts);
+        // Narrow sidewalks get an upper-storey oriel instead of a full-height
+        // bow. Keep the original wall at grade and close the exposed soffit.
+        const base = lanes.overlap(ring, true) ? Math.max(2.9, s.floorH) : 0;
+        const top = b.wallTop - (h > 0.86 && b.wallTop - base > 6 ? 3.4 : 0.45);
+        if (base) {
+          addFlatPoly(t.trim, ring, null, base, trim, false);
+          addWalls(t.trim, ring, base, base + 0.22, trim, 1);
+        }
+        t.fac.walls(ring, base ? base + 0.22 : 0, top, { ...s, ground: 0, plinth: 0, top, smoothTurn: h < 0.62 ? 0.5 : 0.12 }, 1);
         addFlatPoly(t.trim, ring, null, top + 0.05, trim);
         addWalls(t.trim, offsetRing(ring, 0.1), top - 0.3, top + 0.05, trim, 1);
         let minx = Infinity, minz = Infinity, maxx = -Infinity, maxz = -Infinity; for (let p = 0; p < ring.length; p += 2) { minx = Math.min(minx, ring[p]); maxx = Math.max(maxx, ring[p]); minz = Math.min(minz, ring[p + 1]); maxz = Math.max(maxz, ring[p + 1]); }
-        out.push({ i: -1, holes: [], ring, minx, minz, maxx, maxz, cx: px + nx * dep / 2, cz: pz + nz * dep / 2, base: 0, top, wallTop: top, roof: 'flat', rh: 0, R: 1, Rmax: 1.8, name: '', ref: '', kind: 'bay', area: Math.abs(ringArea(ring)), part: true });
+        out.push({ i: -1, holes: [], ring, minx, minz, maxx, maxz, cx: px + nx * dep / 2, cz: pz + nz * dep / 2, base, top, wallTop: top, roof: 'flat', rh: 0, R: 1, Rmax: 1.8, name: '', ref: '', kind: 'bay', area: Math.abs(ringArea(ring)), part: true });
       }
     }
   }

@@ -91,7 +91,7 @@ function alignWestPaths(roads) {
     } else if (start === '-830.5,-162.6') {
       // Follow the outside of the same office's rounded corner.
       p.splice(10, 0, -758.35,-251.34, -757.01,-253.65);
-    } else if (start === '-842.6,596.8') {
+    } else if (start === '-842.6,596.8' && p[2] === -726.1) {
       // Pass outside the Next House perimeter and seat wall.
       p.splice(2,0,-830.3,593.9,-760,561.95,-750,555.3);
     } else if (start === '-571.7,160.8') {

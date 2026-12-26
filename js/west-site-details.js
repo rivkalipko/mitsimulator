@@ -70,7 +70,7 @@ function slab(a,ring,base,top,tone) {
 }
 
 function walkable(world,ring,level) {
-  (world.extraGround??=[]).push((x,z)=>pip(x,z,ring)?level:null);
+  world.addWalkSurface(ring, level);
 }
 
 function rail(world,m,f,u0,u1,v0,v1,y,joinEnd=false) {
@@ -118,6 +118,14 @@ function studFront(world,m) {
   }
   const stairApron=rect(stud,22.8,60.0,3.14,5.04);
   slab(m.ground,stairApron,0.016,land,paving); walkable(world,stairApron,land);
+  // Continue the broad steps around the projecting apron. Otherwise the
+  // first step down crosses four risers at once at the foot of each flight.
+  for (let k=0; k<6; k++) {
+    const v=5.04+k*.42, ring=rect(stud,22.45,60.43,v,v+.42);
+    const y=land-.145*(k+1);
+    slab(m.ground,ring,.015,y,k%3===2?granite:paving);
+    walkable(world,ring,y);
+  }
   const ramp=rect(stud,-3.26,0.65,-4.65,6.26);
   const grade = (v)=>THREE.MathUtils.lerp(land,0.09,(v+4.65)/10.91);
   const a=point(stud,-3.26,-4.65,land),b=point(stud,0.65,-4.65,land),

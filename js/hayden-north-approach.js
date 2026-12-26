@@ -42,9 +42,11 @@ export function registerHaydenNorthApproach(site) {
   const nw = connector;
   const lowerPath = transition(nw.v, -6.0, -1.90, 0.068, connectorLow);
   site.add(nw.rect(-2.0, 1.92, -6.0, -1.90), lowerPath, 'granite');
-  site.steps(nw.rect(-1.71, 1.77, -1.90, 1.04), nw.at(0, -1.90), nw.at(0, 1.04),
+  // Leave a full turning landing between the last post and the library.
+  // Move both ends of the eight-riser flight to keep its original pitch.
+  site.steps(nw.rect(-1.71, 1.77, -2.84, .10), nw.at(0, -2.84), nw.at(0, .10),
     connectorLow, connectorHigh, 8, 'granite');
-  site.add(nw.rect(-3.20, 1.77, 1.04, 1.24), connectorHigh, 'granite');
+  site.add(nw.rect(-3.20, 1.77, .10, 1.24), connectorHigh, 'granite');
 
   // Keep the west turning landing clear of the Building 2 wall and connect
   // both runs to their corresponding ends of the stairs and campus path.
@@ -92,7 +94,7 @@ export function drawHaydenNorthFixtures(world, group) {
       }
     }
   };
-  for (const u of [-1.62, 1.66]) rail(connector, u, -1.74, u, 0.70, connectorLow, connectorHigh);
+  for (const u of [-1.62, 1.66]) rail(connector, u, -2.67, u, 0.02, connectorLow, connectorHigh);
   rail(connector, -13.62, -1.70, -6.41, -1.70, connectorTurn, connectorLow);
   rail(connector, -15.36, -1.68, -15.36, 0.90, connectorTurn, connectorTurn);
   rail(connector, -13.62, -0.41, -3.23, -0.41, connectorTurn, connectorHigh);

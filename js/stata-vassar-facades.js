@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loftSection } from './stata-profiles.js';
 import { FacadeAcc, MAT, T } from './facade.js';
 import { Acc, addBox } from './world.js';
 import { STATA_WALL_PLANES } from './stata-geometry.js';
@@ -97,12 +98,21 @@ export function fitStataTwinCollision(surveySections) {
       const segments = roof ? twinSegments : 32;
       const points = Array.from({ length: segments }, (_, p) => shellPoint(twin, section, p * 2 * Math.PI / segments));
       const ring = points.flatMap(({ x, z }) => [x, z]);
-      // The entire cap lies on the same inclined plane as the visible triangle fan.
-      const roofHeight = roof ? (x, z) => high + twin.tilt[0] * (x - twin.x) + twin.tilt[1] * (z - twin.z) : undefined;
-      sections.push([base, roof ? Math.max(...points.map(p => p.y)) : high, ring, [], roofHeight]);
+      // The map uses the band outline. The player uses the full loft below.
+      sections.push([base, roof ? Math.max(...points.map(p => p.y)) : high, ring, [], true]);
     }
   }
   return sections;
+}
+
+export function twinShells() {
+  const shells = [];
+  for (const twin of twinCladding) {
+    const rings = twin.profile.map(row => Array.from({ length:twinSegments }, (_, i) =>
+      shellPoint(twin, row, i*2*Math.PI/twinSegments)));
+    for (let i=1; i<rings.length; i++) shells.push(loftSection(rings[i-1],rings[i]));
+  }
+  return shells;
 }
 
 function buildTwins(clad, caps, trim) {
@@ -150,23 +160,35 @@ function buildTwins(clad, caps, trim) {
   }
 }
 
-function buildWindbreak(world, solid) {
+function buildWindbreak(clad, solid) {
   // The upper windbreak closes the view between the two terraced tower cores.
   // The opening under it remains glazed at the walkway and courtyard levels.
   const [ax, az] = [101.6, -238.54];
   const [bx, bz] = [121.2, -249.55];
   const width = Math.hypot(bx - ax, bz - az), yaw = Math.atan2(az - bz, bx - ax);
   const base = 20.6, top = 35.55, x = (ax + bx) / 2, z = (az + bz) / 2;
-  addBox(solid, x, (base + top) / 2, z, width, top - base, .45, yaw, C('#c4c8c3'));
+  // Carry the folded metal finish across both sides and close the ends.
+  const normal = new THREE.Vector3((az-bz)/width,0,(bx-ax)/width);
+  const corners = (y,half=.225) => [[ax,az,-1],[bx,bz,-1],[bx,bz,1],[ax,az,1]].map(([px,pz,s]) =>
+    new THREE.Vector3(px,y,pz).addScaledVector(normal,s*half));
+  const bottom = corners(base), upper = corners(top);
+  for (let i=0; i<4; i++) {
+    const j=(i+1)%4;
+    clad.quad(bottom[i].toArray(),bottom[j].toArray(),upper[j].toArray(),upper[i].toArray(),cladding,[x,base,z]);
+  }
   addBox(solid, x, top + .008, z, width + .05, .045, .59, yaw, C('#adb3b0'));
   addBox(solid, x, base + .06, z, width, .12, .54, yaw, C('#a9b0ad'));
-  world.addRail(ax, az, bx, bz, base, top, .45);
+  return [loftSection(bottom,upper),loftSection(corners(top-.0145,.295),corners(top+.0305,.295))];
 }
 
 export function buildStataVassarFacades(world, group) {
   const clad = new FacadeAcc(), caps = new Acc(), trim = new Acc();
   buildTwins(clad, caps, trim);
-  buildWindbreak(world, caps);
+  // The curved lower Twin pulls away from the straight edge of surveyed
+  // terrace 1505. Close the exposed reveal up to the wall on that terrace.
+  clad.quad([110.674,5.686,-246.851], [109.96,5.686,-247.72],
+    [109.96,16.799,-247.72], [110.674,16.799,-246.851], cladding, [106.067,6,-240.679]);
+  const windbreak = buildWindbreak(clad, caps);
   for (const [acc, name, material] of [
     [clad, 'Twins curved stainless steel façades', world.facadeMat],
     [caps, 'Twins roof caps and windbreak', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .62, metalness: .30 })],
@@ -177,4 +199,5 @@ export function buildStataVassarFacades(world, group) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
+  return windbreak;
 }

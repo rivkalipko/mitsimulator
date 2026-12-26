@@ -1,3 +1,6 @@
+import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
+import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
+import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
@@ -184,6 +187,9 @@ async function boot(hot) {
   prepareCampusRiverDetails(data);
   preparePrudentialEntrance(data);
   prepareComptonCourt(data);
+  prepareCambridgePaths(data);
+  prepareBostonEastPaths(data);
+  prepareBostonWestPaths(data);
   omitDetachedCanopies(data);
   const site = new EastCampus();
   registerComptonCourtPaving(site);
@@ -193,7 +199,7 @@ async function boot(hot) {
       ...LANDMARK_REFS, ...WEST_CAMPUS_REFS, ...WEST_BUILDING_AUDIT_REFS, ...CENTRAL_AUDIT_REFS,
       ...EAST_BUILDING_AUDIT_REFS, ...NORTH_BUILDING_AUDIT_REFS, ...CENTRAL_FACADE_DETAILS_REFS, ...COGENERATION_AUDIT_REFS,
       ...CAMPUS_RIVER_DETAILS_REFS, PRUDENTIAL_ENTRANCE_REF,
-      'N4', '32', '45', '46', 'W18', 'W70',
+      'N4', '32', '45', '46', 'W18', 'W70', 'Kenmore',
     ], site, terrainCuts: [...stataGarageGradeCuts, ...kendallTransitCuts, ...comptonCourtCuts, ...lindeGarageCuts] });
   await world.build(setLoad);
   setLoad(0.9, 'Planting trees…');
@@ -231,6 +237,9 @@ async function boot(hot) {
   buildSkyline(scene, world);
   citgoSign = buildCitgoSign(scene, world);
   buildPrudentialEntrance(world);
+  buildCampusEntries(world);
+  buildKenmoreStation(world);
+  buildHynesEntrance(world);
   buildFiller(scene, world);
   rats = new Rats(scene, world, progress);
   setLoad(0.96, 'Getting the campus ready…');

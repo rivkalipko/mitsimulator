@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loftSection } from './stata-profiles.js';
 import { Acc } from './world.js';
 import { FacadeAcc, G, MAT, T } from './facade.js';
 
@@ -52,6 +53,7 @@ export function dreyfoosBaySections(point) {
 }
 
 export function buildDreyfoosBays(world, group, point) {
+  const shells = [];
   const skin = new FacadeAcc(), metal = new Acc(), glass = new Acc();
   const pale = color('#a7aaa5'), charcoal = color('#53605e'), pane = color('#556c73');
   const facet = (acc, vertices, tint) => acc.quad(...vertices.map(v => point(...v)), tint);
@@ -77,7 +79,11 @@ export function buildDreyfoosBays(world, group, point) {
       const edge = ({ y, low, high, tilt = 0 }) => [face(low, y + tilt * .5), face(high, y - tilt * .5)];
       const [a,b] = edge(base), [d,c] = edge(top);
       const rear = ([s,y]) => [s,y,back];
+      const corners = (left,right) => [left,right,rear(right),rear(left)].map(v=>new THREE.Vector3(...point(...v)));
+      shells.push(loftSection(corners(a,b),corners(d,c)));
       wallQuad([a,b,c,d], true);
+      // Unlike the main shaft, the narrow bays stand proud of the brick wing.
+      if (profile !== main) wallQuad([rear(a),rear(b),rear(c),rear(d)], false);
       wallQuad([a,d,rear(d),rear(a)], true, { ...steel, wall:color('#919b9a') });
       wallQuad([b,rear(b),rear(c),c], true, { ...steel, wall:color('#a8adaa') });
       if (i === 1) facet(metal,[a,b,rear(b),rear(a)],charcoal);
@@ -127,4 +133,5 @@ export function buildDreyfoosBays(world, group, point) {
   add(skin,'Dreyfoos sloped stainless-steel bays',world.facadeMat);
   add(metal,'Dreyfoos projecting window surrounds',new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.46, metalness:.27 }));
   add(glass,'Dreyfoos windows and stair glazing',new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.29, metalness:.16 }));
+  return shells;
 }

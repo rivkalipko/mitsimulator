@@ -335,11 +335,12 @@ function radomeCollision(dome) {
   return { ring: contactRing(y, y).slice(), base: y + elevations[0], top: y + elevations.at(-1), contactRing, roofHeight };
 }
 
-function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color) {
+function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color, walkable = false) {
   fbox(acc, F, t, d, y, width, height, depth, color);
   const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([side, end]) =>
     F.at(t + side * width / 2, d + end * depth / 2));
   synthetic(world, { ring, base: y - height / 2, top: y + height / 2 });
+  if (walkable) world.addWalkSurface(ring, y + height / 2);
 }
 
 export function buildLandmarks(scene, world) {
@@ -371,7 +372,7 @@ export function buildLandmarks(scene, world) {
     out.axis = { x: F.ux, z: F.uz };
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     // three broad steps up to the stylobate
-    for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; solid(0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D); }
+    for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; solid(0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D, true); }
     const y0 = 0.9, colD = 3.3, colH = 14.6;
     for (let i = 0; i < 10; i++) {
       const t = -W / 2 + 2.4 + i * (W - 4.8) / 9;
@@ -452,8 +453,8 @@ export function buildLandmarks(scene, world) {
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 10, stD = 0.42, styl = 3.8;
-    solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D);
-    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D); }
+    solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
+    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D, true); }
     for (const s of [-1, 1]) solid(s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE);
     const y0 = stH, colH = 12.4;
     for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(stone, world, F, t, 2.0, y0, colH, 0.72);
@@ -780,7 +781,7 @@ export function buildLandmarks(scene, world) {
       const colH = Math.min(10.5, Math.max(6.5, (main.wallTop - stH) * 0.5)), rr = 0.55;
       // porch floor and steps down to the lawn
       fbox(stone, F, 0, porch / 2, stH / 2, pw + 2.4, stH, porch, STONE_D);
-      for (let k = 0; k < nS; k++) { const h = stH - k * stH / nS; fbox(stone, F, 0, porch + (k + 0.5) * stD, h / 2, pw * 0.7 - k * 0.15, h, stD + 0.01, k % 2 ? STONE : STONE_D); }
+      for (let k = 0; k < nS; k++) { const h = stH - k * stH / nS; fbox(stone, F, 0, porch + (k + 0.5) * stD, h / 2, pw * 0.7 - k * 0.15, h, stD + 0.01, k % 2 ? STONE : STONE_D, true); }
       // antae closing the porch at each end
       for (const s of [-1, 1]) { fbox(stone, F, s * (pw / 2 + 0.6), porch / 2, stH + colH / 2, 1.2, colH, porch, STONE); const [x, z] = F.at(s * (pw / 2 + 0.6), porch / 2); colliders.push({ x, z, r: 1.2, base: 0, top: stH + colH }); }
       for (let k = 0; k < 6; k++) { const t = -pw / 2 + pw * (k + 0.5) / 6; tuscanColumn(stone, F, t, porch - 0.9, stH, colH, rr); const [x, z] = F.at(t, porch - 0.9); colliders.push({ x, z, r: 0.7, base: 0, top: stH + colH }); }
