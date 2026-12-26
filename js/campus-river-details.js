@@ -335,7 +335,20 @@ function pool(world,root,parts,m){
         box(m.trim,f,u,2.54,0.36,3.1,0.11,0.63,darkFrame);
       }
     }else if(f.part.top>11 && f.nz>0.79 && f.L>26) {
-      pane(m,f,f.lo+2.02,f.hi-2.02,7.15,10.76,Math.max(1,Math.round((f.hi-f.lo)/1.63)),C('#6c8584'),0.031,0.61);
+      // The Alumni Pool faces the stepped garden with a five-row glass
+      // wall extending nearly to the deck, below a ribbed aluminum fascia.
+      const a=f.lo+1.42,b=f.hi-1.42,sill=1.48,head=10.25;
+      const cols=18,silver=C('#c2c3bb');
+      pane(m,f,a,b,sill,head,cols,C('#46636a'),0.031,0.60);
+      for(let i=0;i<=cols;i++){
+        box(m.trim,f,a+i*(b-a)/cols,(sill+head)/2,-0.022,0.091,head-sill,0.157,silver);
+      }
+      for(let j=0;j<=5;j++){
+        box(m.trim,f,(a+b)/2,sill+j*(head-sill)/5,0.010,b-a+0.14,j===0||j===5?0.17:0.09,0.16,silver);
+      }
+      const top=f.part.top-0.04;
+      box(m.trim,f,(a+b)/2,(top+head)/2,0.04,b-a+0.16,top-head,0.114,C('#9f9e91'));
+      for(let i=0;i<=90;i++)box(m.trim,f,a+i*(b-a)/90,(top+head)/2,0.108,0.042,top-head,0.044,silver);
     }
   }
   for(const p of parts) horizontal(m,p,C('#747d77'));

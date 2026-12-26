@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addRibbon, addWalls, hash1, pip, ringArea } from './world.js';
+import { buildAtrium, atriumLevel } from './bcs-atrium.js';
 import { textTexture } from './textures.js';
 
 const color = (s) => new THREE.Color(s);
@@ -597,14 +598,19 @@ function albanyStreetFront(world, stone, trim, glass, roof) {
 
 const atriumRoof = [23.67, -293.04, 44.74, -308.26, 54.56, -292.49, 30.51, -279.02];
 
-function atriumSkylight(world, roof, trim, glass) {
+function atriumSkylight(world, lab, roof, trim, glass) {
   // The atrium spans the rail tunnel. Follow the adjacent lab walls up
   // from the existing tunnel deck and glaze the two exposed ends.
   const enclosure = [16.3,-289.8, 12.4,-294.4, 43.6,-314.8, 58.5,-292.5,
     60.2,-291.96, 47.8,-284, 43.9,-281.5, 28.6108,-271.7126];
-  addSolid(world, enclosure, 6, 35.5, '46', 'Building 46 atrium');
+  addSolid(world, enclosure, 6, atriumLevel, '46', 'Building 46 atrium floor');
+  const shell = addSolid(world, enclosure, atriumLevel, 35.28, '', 'Building 46 atrium walls');
+  const cap = addSolid(world, enclosure, 35.28, 35.5, '46', 'Building 46 atrium roof');
+  cap.holes = [atriumRoof];
   addFlatPoly(roof, enclosure, null, 5.995, color('#817f75'), false);
-  plate(roof, enclosure, 35.5, .22, color('#969891'));
+  addFlatPoly(roof, enclosure, cap.holes, 35.50, color('#969891'));
+  addWalls(roof, enclosure, 35.28, 35.50, color('#898d88'), 1);
+  addWalls(roof, atriumRoof, 35.28, 35.70, color('#b5b0a5'), -1);
   exposedFaces(enclosure, (f, edge) => {
     if (edge === 0 || edge === 6) curtainWall(glass, trim, f, 0, f.length, 0, 5.995, 35.28);
     // This face rises above the lower neighbouring laboratory.
@@ -619,14 +625,17 @@ function atriumSkylight(world, roof, trim, glass) {
   const steel = color('#afb7b6'), joist = color('#718382');
   const glazing = color('#789099');
   const panels = [];
-  addWalls(roof, atriumRoof, 35.5, 35.70, color('#b5b0a5'), 1);
-  addFlatPoly(roof, atriumRoof, null, 35.70, color('#b5b0a5'));
+  const panes = new Acc();
   for (let u = 0; u < 15; u++) for (let v = 0; v < 10; v++) {
     const a = u / 15, b = (u + 1) / 15, c = v / 10, d = (v + 1) / 10;
     const corners = [bilinear(a, c, 0.08), bilinear(a, d, 0.08), bilinear(b, d, 0.08), bilinear(b, c, 0.08)];
-    glass.quad(...corners, glazing.clone().multiplyScalar(0.82 + hash1(u * 4.68 + v * 0.39) * 0.22));
+    panes.quad(...corners, glazing.clone().multiplyScalar(0.82 + hash1(u * 4.68 + v * 0.39) * 0.22));
     panels.push([corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]);
   }
+  mesh(lab, panes, { side: THREE.DoubleSide, transparent: true, opacity: .28,
+    depthWrite: false, roughness: .18, metalness: .12 });
+  world.bcsAtrium = buildAtrium(world, lab, bilinear, atriumRoof);
+  shell.holes = [world.bcsAtrium.room];
   // Close the four sides of the vault down to the perimeter curb.
   // Each return follows the same subdivisions as the arched glazing.
   function fascia(a, b) {
@@ -718,6 +727,14 @@ function laboratoryFront(stone, trim, glass, f, top) {
 }
 
 function vassarLimestoneWing(stone, trim, glass, f, top) {
+  // The top corner window turns onto the short return toward the
+  // recessed entrance. Stop the normal grid below the corner glazing.
+  if (f.nx > .79 && f.nz < -.45 && f.length > 15 && f.length < 17) {
+    slottedWing(stone,glass,trim,f,0.08,26.14);
+    ashlarFace(stone,trim,f,0,f.length,.037,26.14,top);
+    curtainWall(glass,trim,f,0,7.2,.086,26.67,top-.48);
+    return;
+  }
   if (f.nz < 0.78 || f.length < 32) {
     slottedWing(stone, glass, trim, f, 0.08, top - 0.02);
     return;
@@ -734,8 +751,8 @@ function vassarLimestoneWing(stone, trim, glass, f, top) {
     }
   }
   show(1.13, 5.6, 0.16, 2.84);
-  show(4.1, 11.25, 27.42, 5.52);
-  for (const u of [21.5, 31.5]) show(u, 1.68, 29.68, 1.95);
+  show(L-8.14, 8.14, 26.67, top-27.15);
+  for (const u of [4.1, 18.55]) show(u, 1.68, 29.68, 1.95);
   box(stone, f, L * 0.48, 0.34, 11.64, 2.27, 0.65, 2.31, color('#c0bbad'));
   curtainWall(glass, trim, f, L * 0.48 - 0.93, L * 0.48 + 0.93, 0.69, 10.71, 12.62, false);
 }
@@ -763,17 +780,44 @@ function roofExhaust(roof, trim, b) {
 function vassarEntrance(world, lab, stone, trim, glass, paving) {
   const f = face(56.5, -273.7, 65.1, -279.4), W = f.length, center = W / 2;
   const aluminum = color('#a2a6a6'), jamb = color('#777f81'), frame = color('#424b4f');
-  const top = 5.9, landing = 1.04;
-  curtainWall(glass, trim, f, 0.45, W - 0.45, -0.18, landing, 4.58, false);
-  for (const u of [0.19, W - 0.19]) box(trim, f, u, 0.39, (landing + top) / 2, 0.38, 1.26, top - landing, jamb);
-  box(trim, f, center, 0.43, (4.58 + top) / 2, W + 0.04, 1.34, top - 4.58, aluminum);
-  box(stone, f, center, 0.43, 4.62, W - 0.61, 1.31, 0.18, color('#7f8480'));
-  for (const u of [center - 2.58, center - 0.90, center + 0.90, center + 2.58]) {
-    box(trim, f, u, -0.102, landing + 1.26, 0.078, 0.16, 2.52, frame);
+  // The Picower entrance is a double-height glazed portal. The mapped
+  // entrance mass stops at the first slab. Return the metal frame around
+  // the upper panes to the recessed laboratory glazing.
+  const top = 12.65, landing = 1.04, head = top - 1.12;
+  const [x, , z] = f.at(center, 2.65, landing);
+  world.bcsAtrium.entrance = { x, z, heading: Math.atan2(f.nx, f.nz), level: landing };
+  for (const u of [0.44, W-0.44]) {
+    box(trim, f, u, 0.38, (landing+head)/2, .88, 1.53, head-landing, jamb);
+    addSolid(world, rectangle(f,u-.44,u+.44,-.385,1.145), landing, head, '', 'Picower portal pier');
   }
-  for (let j = 0; j < 6; j++) box(trim, f, center, -0.10, 3.64 + j * 0.13, 6.78, 0.14, 0.04, frame);
-  for (const u of [center - 1.83, center + 1.80]) box(trim, f, u, -0.045, 2.08, 0.28, 0.07, 0.056, color('#c5c2b9'));
-  sign(lab, f, center, 1.109, 5.27, 'THE PICOWER INSTITUTE', 6.06, 0.58, '#f0eee6', '#787c7c');
+  box(trim, f, center, .38, (head+top)/2, W, 1.53, top-head, aluminum);
+  addSolid(world, rectangle(f,0,W,-.385,1.145), head, top, '', 'Picower portal lintel');
+  sign(lab, f, center, 1.15, (head+top)/2, 'THE PICOWER INSTITUTE', 6.22, .61, '#f0eee6', '#787c7c');
+  const light = color('#98adb2');
+  const bay = (W-1.76)/6;
+  for (let i=0;i<6;i++) {
+    const left=.88+i*bay, right=left+bay;
+    for (let j=0;j<4;j++) {
+      const lo=landing+j*(head-landing)/4, hi=landing+(j+1)*(head-landing)/4;
+      panel(glass,f,left,right,.13,lo,hi,color(j===0?'#47616a':'#617c84').multiplyScalar(.85+.29*hash1(i+j*4.37)));
+      box(trim,f,(left+right)/2,.19,lo+.05,bay,.15,.10,frame);
+    }
+    box(trim,f,left,.21,(head+landing)/2,.069,.20,head-landing,jamb);
+    if (i===0 || i===5) continue;
+    box(trim,f,(left+right)/2,.24,landing+1.05,bay-.08,.13,.09,light);
+    const u = i%2 ? right-.14 : left+.14;
+    box(trim,f,u,.34,landing+1.08,.044,.055,.53,aluminum);
+    box(trim,f,(left+right)/2,.26,landing+.14,bay-.06,.076,.21,jamb);
+  }
+  box(trim,f,W-.88,.21,(head+landing)/2,.069,.20,head-landing,jamb);
+  // Back of the glazed section above the mapped vestibule.
+  const upper = rectangle(f,.865,W-.865,-1.92,.09);
+  addSolid(world,upper,6,head,'','Picower upper glazing');
+  addWalls(trim,upper,6,head,frame,1);
+  addFlatPoly(trim,upper,null,6,frame,false);
+  const lid=rectangle(f,0,W,-1.92,-.385);
+  plate(trim,lid,top,top-head,aluminum);
+  addSolid(world,lid,head,top,'','Picower portal cap');
 
   const footprint = (corners) => corners.flatMap(([u, v]) => {
     const [x, , z] = f.at(u, v, 0);
@@ -901,7 +945,7 @@ function buildBrainAndCognitiveSciences(world, group) {
     }
   }
   albanyStreetFront(world, stone, trim, glass, roof);
-  atriumSkylight(world, roof, trim, glass);
+  atriumSkylight(world, lab, roof, trim, glass);
   vassarEntrance(world, lab, stone, trim, glass, paving);
 
   // The long low hedge and banks of bicycle racks line the glass labs along Vassar.

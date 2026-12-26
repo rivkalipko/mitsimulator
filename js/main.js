@@ -350,15 +350,15 @@ function resetPlayerStride() {
   player.prevHeading = player.heading;
 }
 
-function teleport(x, z, heading, atGrade = false) {
+function teleport(x, z, heading, atGrade = false, level) {
   stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
-  let y = world.groundAt(x, z, atGrade ? world.groundSurfaceAt(x, z) : 400);
+  let y = world.groundAt(x, z, level ?? (atGrade ? world.groundSurfaceAt(x, z) : 400));
   const parkedTop = world.site?.parkedTopAt(x, z) ?? 0;
   if ((parkedTop > 0 && Math.abs(y - parkedTop) < 0.05) || traffic?.carAt(x, z, 0.34, y)) {
     const open = findOpenSpot(x, z);
-    x = open.x; z = open.z; y = world.groundAt(x, z, atGrade ? world.groundSurfaceAt(x, z) : 400);
+    x = open.x; z = open.z; y = world.groundAt(x, z, level ?? (atGrade ? world.groundSurfaceAt(x, z) : 400));
   }
   player.x = x; player.z = z; player.vx = player.vz = player.vy = 0;
   player.y = y;
@@ -857,6 +857,7 @@ function nearbyBikeSpot(radius, distance, side, footprintHeading) {
 
 function callBike() {
   if (inside || player.riding || player.swimming || state !== 'play') return;
+  if (world.bcsAtrium?.contains(player)) { toast('Bike', 'Return to Vassar Street to call your bike.'); return; }
   const spot = nearbyBikeSpot(0.45, 1.3, -2, player.heading) ?? freeGroundSpot(player.x, player.z, player.y, 0.45, player.heading);
   if (!spot) { toast('Bike', 'There’s no room for a bike here.'); return; }
   Object.assign(bike, spot, { heading: player.heading });
@@ -1007,6 +1008,15 @@ function findInteraction() {
     return null;
   }
   if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
+  const transfer = !run && world.bcsAtrium?.interaction(player);
+  if (transfer) return { key: 'E', text: transfer.text, act: () => {
+    const { x, z, heading, level, pitch } = transfer.to;
+    teleport(x, z, heading, false, level);
+    player.wall = null;
+    cam.yaw = heading + Math.PI; cam.pitch = pitch ?? .1;
+    toast(transfer.title, transfer.hint);
+  } };
+  if (world.bcsAtrium?.contains(player)) return null;
   if (Math.hypot(timState.x - player.x, timState.z - player.z) < 3) return { key: 'E', text: 'Say hi to Tim the Beaver', act: talkTim };
   const n = crowd.nearest(player.x, player.z, 2.6);
   if (n && Math.abs(player.y) < 1) return { key: 'E', text: `Talk to ${n.npc.name}`, act: () => talkTo(n.npc) };
@@ -1399,7 +1409,9 @@ function updateLocation() {
   const roofB = player.onGround && player.y > 2.5 ? world.solidAt(x, player.y - 0.3, z) : null;
   if (player.swimming) { badge = '≈'; cls = 'water'; name = 'Charles River'; sub = 'Swimming. Not recommended.'; }
   else if (world.bridge?.onDeck(x, z)) { badge = 'HB'; cls = 'water'; name = 'Harvard Bridge'; sub = `${clamp(smootsAt(x, z), 0, 364.4).toFixed(1)} smoots from Boston`; }
-  else if (roofB && (roofB.ref || roofB.name)) {
+  else if (world.bcsAtrium?.contains(player)) {
+    badge = '46'; cls = ''; name = 'Brain and Cognitive Sciences'; sub = world.bcsAtrium.location(player);
+  } else if (roofB && (roofB.ref || roofB.name)) {
     const g = world.byRef.get(roofB.ref);
     badge = roofB.ref || initials(roofB.name); cls = roofB.ref ? '' : 'place';
     name = 'Roof of ' + (roofB.ref ? (g?.label || `Building ${roofB.ref}`) : roofB.name); sub = `${player.y.toFixed(0)} m up · ${district(x, z)}`;
@@ -2043,6 +2055,7 @@ function renderScene(dt, view) {
   else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
+  if (world.bcsAtrium?.contains(camera.position)) sky.snow.visible = false;
   world.setNight(night); nightLevel = night;
   setWindowTime(gameMinutes);
   lighting.update(inside ? 0 : night, inside ? null : sky.lightDir);
@@ -2075,6 +2088,7 @@ function renderScene(dt, view) {
   world.update(dt, time, sky); landmarks?.update?.(dt, time, night);
   westBuildings?.update(dt, time, night); lindeMusic?.update(night); computingBuilding?.update(night);
   eastBuildingAudit?.update(night);
+  world.bcsAtrium?.update(night, sky);
   // Kenmore Square's LEDs run from dusk until midnight, including during a time-lapse.
   const evening = gameMinutes % 1440 >= 12 * 60;
   citgoSign.update(time, evening ? night : 0);

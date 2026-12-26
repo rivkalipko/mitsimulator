@@ -41,6 +41,13 @@ export function prepareWestBuildingAudit(data) {
   prepareWestStreetFacades(data);
   prepareWestRiverWalk(data);
   const rows = data.B;
+  for (const row of rows) {
+    if (row.ref === 'W15' && row.h === 10) row.streetFacade = 'chapel';
+    if (WESTGATE_ROWS.includes(row.ref) || (row.ref === 'W31' && row.h === 19) ||
+        (row.ref === 'W32' && row.h === 11.1) || (row.ref === 'W35' && row.h === 20)) {
+      row.streetFacade = row.ref;
+    }
+  }
   const additions = [];
   for (const [ref, tower, penthouse, mainTop, towerTop, penthouseTop] of [
     ['W87', graduateEastTower, graduateEastPenthouse, 16.55, 30.88, 34.50],
@@ -247,6 +254,28 @@ function graduateFacade(f, brick, solid, trim, glass, ref, primaryTop) {
   }
 }
 
+// The painted Mass Ave elevation has round lights below the corbels,
+// leaving an uninterrupted brick band for the warehouse lettering.
+// https://capitalprojects.mit.edu/projects/metropolitan-warehouse
+function warehouseLights(f, trim, glass) {
+  const y = 17.61, count = Math.floor((f.hi - f.lo) / 1.17);
+  const rim = C('#aa8a78'), pane = C('#354751');
+  for (let j = 0; j < count; j++) {
+    const center = THREE.MathUtils.lerp(f.lo, f.hi, (j + 0.5) / count);
+    const point = (i, radius, depth) => {
+      const angle = Math.PI * i / 8, u = center + radius * Math.cos(angle);
+      return [f.x + f.tx*u + f.nx*depth, y + radius*Math.sin(angle), f.z + f.tz*u + f.nz*depth];
+    };
+    for (let i = 0; i < 16; i++) {
+      const a = point(i, 0.39, 0.07), b = point(i + 1, 0.39, 0.07);
+      const c = point(i + 1, 0.31, 0.025), d = point(i, 0.31, 0.025);
+      trim.quad(a, b, c, d, rim);
+      trim.quad(a, point(i, 0.39, -0.01), point(i + 1, 0.39, -0.01), b, graphite);
+      glass.tri(...point(0, 0, 0.025), ...d, ...c, pane);
+    }
+  }
+}
+
 function metropolitanFacade(f, brick, trim, glass, names) {
   const bottom=f.low,top=f.high;
   if (f.part.base > 3) return;
@@ -256,6 +285,11 @@ function metropolitanFacade(f, brick, trim, glass, names) {
   const isTower=f.part.top>23;
   const facesVassar=f.nx>0.38 && f.nz>0.65;
   const longMassAve=along<0.47 && f.nx>0.60 && x>-271;
+  const signedWall = longMassAve && f.L > 17;
+  if (signedWall && bottom < 17.2 && top > 18) {
+    warehouseLights(f, trim, glass);
+    names.push(f);
+  }
   const shade=metRed.clone().multiplyScalar(0.93+0.11*hash1(f.x));
   panel(brick,f,f.lo,f.hi,bottom,top,0,shade);
   if (f.L<1.2) return;
@@ -286,11 +320,11 @@ function metropolitanFacade(f, brick, trim, glass, names) {
     if (u<f.lo+0.42 || u>f.hi-0.36 || (glassWidth && u<f.lo+glassWidth+2.1 && u>f.lo+1.05)) continue;
     const unit = longMassAve || facesVassar ? (i%3===1 ? 1.12 : 0.65) : (i%4===2 ? 0.98 : 0.47);
     for (const y of [2.15,5.9,9.76,13.1,16.45,19.05,21.35]) {
+      if (signedWall && y === 16.45) continue;
       const high=y+(unit>0.85?1.24:0.92);
       if (y>bottom+0.12 && high<top-1.16) sash(f,trim,glass,u-unit/2,u+unit/2,y,high,0.042,z+i,unit>0.85?1:2,1,C('#59524e'));
     }
   }
-  if (longMassAve && f.L>17 && bottom<0.2) names.push(f);
 }
 
 function label(group, f, text, y, width, height) {
@@ -312,10 +346,237 @@ function label(group, f, text, y, width, height) {
   group.add(mesh);
 }
 
+// MIT campus map exterior photographs are keyed by building number:
+// https://web.mit.edu/campus-map/objimgs/object-W85DE.jpg
+// Use the normal building roofs and collision polygons. Only the facade
+// on the selected block is replaced, so the adjoining hall stays intact.
+const WESTGATE_ROWS = ['W85ABC', 'W85DE', 'W85FG', 'W85HJK'];
+const WEST_FACADES = ['W31', 'W32', 'W35', ...WESTGATE_ROWS];
+
+function westgateRow(f, brick, solid, trim, glass) {
+  const span = f.hi - f.lo;
+  const concrete = C('#9f9482'), brickColor = C('#945c48');
+  panel(brick, f, f.lo, f.hi, f.low, f.high, 0, brickColor);
+  faceBox(solid, f, (f.lo + f.hi) / 2, 0.35, span, 0.70, 0.08, 0.02, concrete);
+  if (span < 0.7) return;
+  faceBox(solid, f, (f.lo + f.hi) / 2, f.high - 0.57, span, 0.24, 0.68, 0.31, concrete);
+  const longSide = f.part.ref === 'W85ABC' || f.part.ref === 'W85HJK'
+    ? Math.abs(f.nx) > 0.8 : Math.abs(f.nz) > 0.8;
+  if (!longSide || span < 6) return;
+  const sections = Math.max(1, Math.round(span / 16.7)), pitch = span / sections;
+  for (let j = 0; j < sections; j++) {
+    const center = f.lo + (j + 0.5) * pitch;
+    const lobby = pitch > 9.5;
+    if (lobby) {
+      faceBox(solid, f, center, 5, 2.68, 9.22, 0.13, 0.046, concrete);
+      sash(f, trim, glass, center - 1.15, center + 1.15, 0.11, 2.65, 0.148, j, 2, 1);
+      faceBox(solid, f, center, 2.81, 2.82, 0.16, 0.95, 0.43, concrete);
+      for (const y of [4.51, 7.46]) sash(f, trim, glass,
+        center - 0.88, center + 0.88, y, y + 1.45, 0.142, j, 2, 1, silver);
+    }
+    for (const sign of [-1, 1]) {
+      const a = center + sign * (lobby ? 1.48 : 0.14), b = center + sign * (pitch / 2 - 0.24);
+      const mid = (a + b) / 2, len = Math.abs(a - b);
+      faceBox(solid, f, b, 5.06, 0.19, 8.95, 0.17, 0.069, concrete);
+      for (let row = 0; row < 3; row++) {
+        const y = 1.42 + row * 2.95;
+        faceBox(solid, f, mid, y - 0.115, len, 0.17, 0.16, 0.065, concrete);
+        sash(f, trim, glass, mid - len / 2 + 0.08, mid + len / 2 - 0.13,
+          y, y + 1.53, 0.066, j + row, Math.round(len / 1.17), 1);
+      }
+    }
+  }
+}
+
+// 120 Mass Ave. The armory entrance is centered between the projecting
+// turrets. Its shallow segmental arch sits over a glazed transom.
+function armoryPortal(f, solid, trim, glass, center) {
+  const stone = C('#b6ab96'), metal = C('#2c2d28');
+  const at = (t, y, depth) => [f.x + f.tx * t + f.nx * depth, y, f.z + f.tz * t + f.nz * depth];
+  const spring = 4.36;
+  const arch = (u, inner) => at(center + u * (inner ? 1.78 : 2.29),
+    spring + (inner ? 0 : 0.49) + 0.60 * (1 - u * u), inner ? 0.125 : 0.174);
+  faceBox(trim, f, center, spring / 2, 3.56, spring, 0.12, 0.047, metal);
+  for (const sign of [-1, 1]) {
+    faceBox(solid, f, center + sign * 2.035, spring / 2 + 0.245, 0.51, spring + 0.49, 0.22, 0.065, stone);
+    panel(glass, f, center + sign * 0.87 - 0.76, center + sign * 0.87 + 0.76, 0.51, 3.29, 0.134, C('#36454b'));
+    faceBox(trim, f, center + sign * 0.20, 1.42, 0.06, 0.47, 0.11, 0.157, silver);
+    faceBox(trim, f, center + sign * 2.84, 4, 0.24, 0.72, 0.27, 0.12, metal);
+    panel(solid, f, center + sign * 2.84 - 0.08, center + sign * 2.84 + 0.08, 3.82, 4.23, 0.269, C('#f0d495'));
+  }
+  for (let i = 0; i < 20; i++) {
+    const a = (i - 10) / 10, b = (i - 9) / 10;
+    solid.quad(arch(a, true), arch(b, true), arch(b, false), arch(a, false), stone);
+    glass.quad(at(center + a * 1.78, 3.49, 0.125), at(center + b * 1.78, 3.49, 0.125),
+      arch(b, true), arch(a, true), C('#29363b'));
+  }
+  for (let i = -4; i <= 4; i++) {
+    const h = 1.47 - 0.60 * (i / 5) ** 2;
+    faceBox(trim, f, center + i * 0.356, 3.48 + h / 2, 0.052, h, 0.08, 0.127, metal);
+  }
+  faceBox(solid, f, center, 6.15, 0.62, 1.69, 0.20, 0.09, stone);
+}
+
+function duPontFacade(f, brick, solid, trim, glass) {
+  const center = (f.lo + f.hi) / 2, span = f.hi - f.lo;
+  const gym = f.part.ref === 'W31', front = f.nx > 0.86 && f.nz < -0.30;
+  const masonry = C(gym ? '#824335' : '#925244');
+  if (!gym && front && span > 15) {
+    // The athletic center next door has a pale gridded end screen.
+    panel(solid, f, f.lo, f.hi, f.low, f.high, 0, C('#b7b7a9'));
+    for (let n = 1; n < 14; n++) faceBox(trim, f, f.lo + span * n / 14, f.high / 2, 0.063, f.high, 0.11, 0.04, silver);
+    for (let n = 1; n < 5; n++) faceBox(trim, f, center, f.high * n / 5, span, 0.095, 0.12, 0.05, silver);
+    return;
+  }
+  panel(brick, f, f.lo, f.hi, f.low, f.high, 0, masonry);
+  if (!gym || span < 0.36 || f.low > 0) return;
+  const stone = C('#ac9d85');
+  for (const [y, h] of [[0.38, 0.76], [3.25, 0.15], [7.20, 0.32], [8.43, 0.12], [16.95, 0.18]]) {
+    const cut = front && span > 11 && y < 6;
+    const edge = cut ? span / 2 - 2.25 : span;
+    if (cut) {
+      for (const side of [-1, 1]) faceBox(solid, f, center + side * (span - edge) / 2, y, edge, h, 0.25, 0.10, stone);
+    } else faceBox(solid, f, center, y, edge, h, 0.22, 0.085, stone);
+  }
+  if (span < 2.4) return;
+  const entry = front && span > 11;
+  if (entry) armoryPortal(f, solid, trim, glass, center);
+  const bays = entry ? 5 : Math.round(span / 3.05);
+  for (let i = 0; i < bays; i++) {
+    const u = f.lo + (i + 0.5) * span / bays;
+    for (const [sill, height] of [[0.8, 1.08], [3.42, 2.36], [8.62, 2.28], [12.61, 2.18]]) {
+      if (entry && sill < 8 && Math.abs(u - center) < 3) continue;
+      sash(f, trim, glass, u - 0.38, u + 0.38, sill, sill + height, 0.042, i, sill < 2 ? 3 : 1, 2);
+      faceBox(solid, f, u, sill - 0.041, 1.00, 0.10, 0.19, 0.075, stone);
+    }
+  }
+  const teeth = Math.ceil(span / 0.78);
+  for (let i = 0; i < teeth; i++) faceBox(brick, f, f.lo + (i + 0.5) * span / teeth,
+    16.58, 0.28, 0.55, 0.28, 0.125, masonry);
+}
+
+// The Z Center's curved south wall has a single ribbon of glass below
+// the aluminum screen. Continue the horizontal joints around the curve.
+function zesigerFacade(f, solid, trim, glass) {
+  const span = f.hi - f.lo, center = (f.hi + f.lo) / 2;
+  const concrete = C('#bdb6a8'), seam = C('#878e8c');
+  if (f.nz < 0.7 || f.low >= 6) {
+    panel(solid, f, f.lo, f.hi, f.low, f.high, 0, C('#a0a7a5'));
+    if (f.low === 0) curtain(f, trim, glass, f.lo, f.hi, 0.31, Math.min(f.high, 13.5));
+    return;
+  }
+  panel(solid, f, f.lo, f.hi, 0, 4.25, 0, concrete);
+  panel(glass, f, f.lo, f.hi, 4.25, 6.15, 0, C('#344649'));
+  const bays = Math.max(1, Math.round(span / 1.52));
+  for (let i = 0; i < bays; i++) {
+    const u = f.lo + i * span / bays;
+    faceBox(trim, f, u + 0.04, 5.20, 0.08, 1.92, 0.14, 0.05, graphite);
+  }
+  for (let i = 0; i < 2; i++) {
+    const a = f.lo + i * span / 2 + 0.42, b = a + span / 2 - 0.84;
+    if (b <= a) continue;
+    if (f.x > -275) curtain(f, trim, glass, a, b, 0.21, 3.10);
+    else {
+      panel(solid, f, a, b, 0.12, 3.02, 0.047, C('#9b978d'));
+      faceBox(solid, f, (a+b)/2, 3.14, b-a+0.14, 0.21, 0.45, 0.21, concrete);
+    }
+  }
+  faceBox(solid, f, center, 4.13, span, 0.22, 0.49, 0.22, concrete);
+  const cols = Math.ceil(span / 1.74);
+  panel(trim, f, f.lo, f.hi, 6.15, f.high, 0, seam);
+  for (let i = 0; i < cols; i++) for (let y = 6.15; y < f.high - 0.055; y += 1.64) {
+    const a = f.lo + span * i / cols, b = f.lo + span * (i + 1) / cols;
+    const color = C('#909999').multiplyScalar(0.96 + 0.08 * hash1(a + f.z + y * 3.84));
+    panel(trim, f, a + 0.013, b - 0.013, y + 0.013, Math.min(f.high, y + 1.62), 0.035, color);
+  }
+}
+
+// The chapel is a windowless drum with irregular openings onto the moat.
+// Keep the surveyed outline at every vertex and measure the arches along
+// it, crossing polygon edges without a seam in either circular brick course.
+function chapelDrum(part, brick, solid) {
+  const { ring, cx, cz } = part;
+  const lengths = [0];
+  for (let i = 0; i < ring.length; i += 2) {
+    const j = (i + 2) % ring.length;
+    lengths.push(lengths[lengths.length - 1] + Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]));
+  }
+  // The last chord joins the neck of the entrance. The three principal
+  // arches are centered on the opposite side facing Kresge Oval.
+  const mid = lengths[lengths.length - 2] / 2;
+  const arches = [[0, 0.82, 0.96]];
+  for (const sign of [-1, 1]) {
+    for (const [u, half, rise] of [[3.40, 2.13, 2.04], [7.45, 1.58, 0.49], [11.1, 1.47, 0.86],
+      [14.53, 1.53, 1.32], [18.32, 1.84, 1.71], [21.85, 1.25, 0.85]]) arches.push([sign * u, half, rise]);
+  }
+  const face = C('#75483d'), intrados = C('#593730'), plaster = C('#ccba93');
+  const cuts = lengths.slice();
+  for (const [u, half] of arches) for (let i = 0; i <= 18; i++) {
+    cuts.push(mid + u - half * Math.cos(Math.PI * i / 18));
+  }
+  cuts.sort((a, b) => a - b);
+  let edge = 0;
+  const sample = (s) => {
+    while (edge + 2 < lengths.length && s > lengths[edge + 1]) edge++;
+    const t = (s - lengths[edge]) / (lengths[edge + 1] - lengths[edge]);
+    const i = edge * 2, j = (i + 2) % ring.length;
+    const x = THREE.MathUtils.lerp(ring[i], ring[j], t), z = THREE.MathUtils.lerp(ring[i + 1], ring[j + 1], t);
+    const radius = Math.hypot(x - cx, z - cz);
+    const at = (y, inset = 0) => [x - (x - cx) * inset / radius, y, z - (z - cz) * inset / radius];
+    return { s, at, nx: (x - cx) / radius, nz: (z - cz) / radius };
+  };
+  let a = sample(0);
+  for (const cut of cuts.slice(1)) {
+    if (cut - a.s < 0.0001) continue;
+    const b = sample(cut);
+    const arch = arches.find(([center, half]) => Math.abs((a.s + cut) / 2 - mid - center) < half);
+    const profile = (p) => arch ? 0.32 + arch[2] * Math.sqrt(Math.max(0, 1 - ((p.s - mid - arch[0]) / arch[1]) ** 2)) : 0;
+    const lowA = profile(a), lowB = profile(b);
+    for (const [p, y] of [[a, lowA], [b, lowB], [b, part.wallTop], [a, lowA], [b, part.wallTop], [a, part.wallTop]]) {
+      brick.v(...p.at(y), p.nx, 0, p.nz, face, p.s, y);
+    }
+    if (arch) {
+      const depth = 0.47;
+      solid.quad(a.at(lowA), a.at(lowA, depth), b.at(lowB, depth), b.at(lowB), intrados);
+      solid.quad(a.at(0, depth), b.at(0, depth), b.at(lowB, depth), a.at(lowA, depth), plaster);
+      if (Math.abs(a.s - mid - arch[0] + arch[1]) < 0.001)
+        solid.quad(a.at(0), a.at(0, depth), a.at(lowA, depth), a.at(lowA), intrados);
+      if (Math.abs(b.s - mid - arch[0] - arch[1]) < 0.001)
+        solid.quad(b.at(0, depth), b.at(0), b.at(lowB), b.at(lowB, depth), intrados);
+      for (const y of [0.06, 0.18]) solid.quad(a.at(lowA + y, -0.017), b.at(lowB + y, -0.017),
+        b.at(lowB + y + 0.035, -0.017), a.at(lowA + y + 0.035, -0.017), intrados);
+    }
+    a = b;
+  }
+}
+
+function westPhotoFacades(world, brick, solid, trim, glass) {
+  const chapel = world.byRef.get('W15')?.parts.find(part => world.data.B[part.i]?.streetFacade === 'chapel');
+  if (chapel) chapelDrum(chapel, brick, solid);
+  for (const ref of WEST_FACADES) {
+    const parts = world.byRef.get(ref)?.parts;
+    if (!parts?.length) continue;
+    for (const f of exposedFaces(world, parts, ref)) {
+      if (!world.data.B[f.part.i]?.streetFacade) continue;
+      if (ref === 'W35') zesigerFacade(f, solid, trim, glass);
+      else if (ref === 'W31' || ref === 'W32') duPontFacade(f, brick, solid, trim, glass);
+      else westgateRow(f, brick, solid, trim, glass);
+    }
+  }
+  const johnson = world.byRef.get('W34')?.parts;
+  // The track side of Johnson is blank brick except for the shaded slit.
+  if (johnson) for (const f of exposedFaces(world, johnson, 'W34')) {
+    if (f.nx > -0.89 || f.low > 0 || f.hi - f.lo < 65) continue;
+    const center = (f.lo + f.hi) / 2;
+    sash(f, trim, glass, center - 9.4, center + 9.4, 4.31, 6.44, 0.082, 15, 11, 1);
+    faceBox(trim, f, center, 6.67, 20.15, 0.21, 1.37, 0.64, graphite);
+  }
+}
+
 function macGregor(f, brick, solid, trim, glass) {
   const y0=f.low,y1=f.high,len=f.hi-f.lo;
   const brickTone=C('#744a3d').multiplyScalar(.94+.12*hash1(f.x));
-  const spandrel=C('#d2cbba');
+  const spandrel=C('#bcb6a6');
   panel(brick,f,f.lo,f.hi,y0,y1,0,brickTone);
   if(len<1.25)return;
   if(f.part.top<6){
@@ -324,23 +585,32 @@ function macGregor(f, brick, solid, trim, glass) {
   }
   const tower=f.part.top>35;
   const length=f.L;
-  if(tower && (length<1.9 || length>11.7 && f.nz>.65)) return;
-  const light=tower && Math.abs(f.nz)<.69;
+  // MacGregor's long elevations alternate unbroken concrete spandrels
+  // and glazing. Its narrower ends have solid brick stair and service walls.
+  if (tower && (length < 2 || f.part.top > 51)) return;
+  const end = tower && Math.abs(f.nz) > 0.75;
   const pitch=tower?2.78:2.91;
   let y=tower?4.86:1.62;
   for(;y+1.69<f.part.top-.34;y+=pitch){
     if(y<y0+.11 || y+1.65>y1-.12) continue;
     const inset=length>7.1 ? .35:.18;
-    const a=f.lo+inset,b=f.hi-inset;
+    let a=f.lo+inset,b=f.hi-inset;
+    if (end && length > 7.6) {
+      if (f.nz > 0) a += length * 0.51;
+      else b -= length * 0.51;
+    }
     if(b-a<1.23) continue;
-    const base=light ? spandrel : C('#a9a18c');
-    panel(solid,f,a,b,y-.25,y+.04,.048,base);
-    const count = Math.max(1,Math.round((b-a)/(light?1.76:2.3)));
+    const base=tower ? spandrel : C('#a9a18c');
+    if (tower) {
+      faceBox(solid, f, (a+b)/2, y - 0.4175, b-a, 0.905, 0.15, 0.061, base);
+      panel(solid, f, a, b, y + 0.035, y + 1.43, 0.043, graphite);
+    } else panel(solid,f,a,b,y-.25,y+.04,.048,base);
+    const count = Math.max(1,Math.round((b-a)/(tower?1.76:2.3)));
     for(let j=0;j<count;j++){
       const u=a+j*(b-a)/count,v=a+(j+1)*(b-a)/count;
       sash(f,trim,glass,u+.073,v-.074,y+.06,y+1.41,.058,f.x+j,1,1,C('#3c4445'));
     }
-    if(light) panel(solid,f,a,b,y+1.47,y+1.72,.044,spandrel);
+    if(tower) faceBox(solid, f, (a+b)/2, y + 1.655, b-a, 0.48, 0.15, 0.061, spandrel);
   }
 }
 
@@ -488,10 +758,11 @@ export function buildWestBuildingAudit(world) {
       if(low) solarArray(trim,low.cx,low.cz,low.top+.02,8,6,2.19,graduateU,(x,z)=>world.inside(low,x,z));
     }
   }
+  westPhotoFacades(world, brick, solid, trim, glass);
   const letters=names.sort((a,b)=>b.L-a.L)[0];
   if(letters){
-    label(group,letters,'METROPOLITAN',17.25,Math.min(22.0,letters.hi-letters.lo-0.5),1.1);
-    label(group,letters,'STORAGE WAREHOUSE',14.65,Math.min(24.0,letters.hi-letters.lo-0.5),1.1);
+    label(group,letters,'METROPOLITAN',16.44,Math.min(15.5,letters.hi-letters.lo-0.5),1.1);
+    label(group,letters,'STORAGE WAREHOUSE',15.10,Math.min(24.0,letters.hi-letters.lo-0.5),1.1);
     label(group,letters,'FIRE PROOF',11.9,Math.min(16.4,letters.hi-letters.lo-1.0),1.1);
   }
   graduatePlaza(world,surfaces,solid);

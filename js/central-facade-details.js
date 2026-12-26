@@ -197,6 +197,46 @@ function fairchildEntranceFace(parts, f) {
   front(parts.trim, f, hi - 0.060, hi, nearDoor && Math.abs(hi - door) < 0.84 ? openingY : sill, roof, 0.018, frame);
 }
 
+// The court elevation at Sloan Lab starts at the stair tower on the Mass
+// Ave corner. Broad windows in that bay follow the landings. Below the
+// four rows of paired sashes a strip of glass spans two bays at a time.
+function sloanCourt(world, parts, f, s) {
+  const { lo, hi, low, high, L } = f;
+  const wall = C(s.wall), concrete = C('#a49e91');
+  const tower = 4.68, pitch = (L - tower) / 8;
+  const strip = (x0, x1, rows, color) => {
+    const left = Math.max(x0, lo), right = Math.min(x1, hi);
+    if (right <= left) return;
+    let bottom = low;
+    for (const [y0,y1,n,width,columns,horizontal,depth] of rows) {
+      if (y0 < low || y1 > high) continue;
+      front(parts.brick,f,left,right,bottom,y0,0,color);
+      const step = (x1-x0) / n;
+      let edge = left;
+      for (let i = 0; i < n; i++) {
+        const center = x0 + (i+0.5)*step;
+        const a = center - width/2, b = center + width/2;
+        if (a < left || b > right || !facadeOpeningClear(world,f.part,(u,v)=>fp(f,u,0,v),a,b,y0,y1,depth)) continue;
+        front(parts.brick,f,edge,a,y0,y1,0,color);
+        opening(parts.trim,parts.glass,parts.trim,f,a,b,y0,y1,
+          { ...s, columns, rows:horizontal, depth, frame:'#cfc9b8', mullionWidth:0.064, glass:'#425259' });
+        edge = b;
+      }
+      front(parts.brick,f,edge,right,y0,y1,0,color);
+      bottom = y1;
+    }
+    front(parts.brick,f,left,right,bottom,high,0,color);
+  };
+  strip(0,tower,Array.from({ length:5 },(_,i)=>[0.54+i*3.95,3.22+i*3.95,1,tower-0.84,2,1,0.31]),concrete);
+  const bays = [[0.30,2.59,4,2*pitch-0.61,6,2,0.24]];
+  for (let i=0;i<4;i++) bays.push([3.92+i*3.95,6.31+i*3.95,8,2.16,2,3,0.17]);
+  strip(tower,L,bays,wall);
+  if (low < 2.73 && high > 2.93 && hi > tower) {
+    const start = Math.max(lo,tower);
+    box(parts.trim,f,(start+hi)/2,2.79,hi-start,0.18,0.22,0.055,concrete);
+  }
+}
+
 function facadeFace(world, parts, ref, source, f) {
   if (source.comptonLink) {
     const { lo, hi, low, high, L } = f;
@@ -228,6 +268,10 @@ function facadeFace(world, parts, ref, source, f) {
   const step = L / count;
   const ground = low < 0.25 && !!s.ground && f.nz > -0.66;
   const sloan = ref === '35';
+  if (sloan && f.x < -175 && f.nx > 0.45 && f.nz > 0.78 && f.L > 28 && f.part.base < 0.1) {
+    sloanCourt(world, parts, f, s);
+    return;
+  }
   const sloanStreetEnd = sloan && f.nx < -0.78 && f.x < -175;
   const foundation = ground && (ref === '9' || ref === '31') ? (ref === '9' ? 0.59 : 0.15) : 0.35;
   const courses = [];

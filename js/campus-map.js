@@ -64,7 +64,7 @@ export function mapLanding(world, traffic, x, z, place) {
       // Stand far enough back to see the building. Prefer an unobstructed
       // camera arm and a paved walkway over an equally close patch of turf.
       let cost = r;
-      if (building) {
+      if (building && !(place?.ref === '46' && world.bcsAtrium && r === 0)) {
         const dx = px - building.cx, dz = pz - building.cz;
         const distance = Math.hypot(dx, dz) || 1;
         for (const d of [2, 4, 6]) {
@@ -86,6 +86,7 @@ export function mapLanding(world, traffic, x, z, place) {
 
 const names = {
   '7': 'Lobby 7 · Rogers Building', '10': 'Great Dome · Lobby 10', '12': 'MIT.nano · Su Building',
+  '46': 'Brain and Cognitive Sciences · Atrium',
   '14': 'Hayden Library', '62': 'East Campus', '64': 'East Campus', E28: 'MIT Museum',
   E62: 'Sloan School of Management', W35: 'Z Center · Zesiger Sports & Fitness Center',
 };
@@ -96,13 +97,15 @@ export function campusDirectory(world, landmarks, areas) {
   for (const g of world.byRef.values()) {
     const label = names[g.ref] || g.label || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
     let x = g.cx, z = g.cz;
-    // Use the pedestrian approach for the two main entrances.
+    // Use the pedestrian approach for buildings with modeled entrances.
     if (g.ref === '7' && landmarks.lobby7) {
       const f = landmarks.lobby7;
       x = f.x + f.ux * 11; z = f.z + f.uz * 11;
     } else if (g.ref === '10' && landmarks.lobby10) {
       const f = landmarks.lobby10;
       x = f.x + f.ux * 14; z = f.z + f.uz * 14;
+    } else if (g.ref === '46' && world.bcsAtrium) {
+      ({ x, z } = world.bcsAtrium.entrance);
     }
     places.push({ ref: g.ref, name: label, x, z, lookX: g.cx, lookZ: g.cz, area: g.area });
   }

@@ -141,13 +141,52 @@ function sceneMesh(group, acc, name, options = {}, material = null, cast = true)
   return mesh;
 }
 
+// New Vassar, the two orange stair-step blocks directly opposite the
+// bleachers. Recesses measured as fractions of each bay in Maltzan's view.
+// https://www.mmaltzan.com/wp-content/uploads/2021/10/michael_maltzan_architecture_vassar_street_2.jpg
+function vassarLounge(f, brick, trim, glass, tone, right, low) {
+  // Each row shares a sill, head, and one or more separately framed lights.
+  const rows = right ? [
+    [5.58, 11.12, [[0.11, 0.40, 2], [0.86, 0.993, 1]]],
+    [12.43, 14.38, [[0.49, 0.81, 2]]],
+    [15.94, 17.91, [[0.11, 0.23, 1]]],
+  ] : [
+    [5.58, 7.42, [[0.08, 0.60, 4]]],
+    [8.84, 14.38, [[0.40, 0.992, 3]]],
+  ];
+  const frame = C('#343f40'), pane = C('#5f777b'), pale = C('#96a6a0');
+  let y = low;
+  for (const [y0, y1, openings] of rows) {
+    if (y0 < low || y1 > f.high) continue;
+    faceRect(brick, f, f.lo, f.hi, y, y0, tone);
+    let x = f.lo;
+    for (const [start, end, count] of openings) {
+      const a = start * f.L, b = end * f.L;
+      if (a < x || b > f.hi) continue;
+      faceRect(brick, f, x, a, y0, y1, tone);
+      windowOpening(trim, glass, f, a, b, y0, y1, 0.2, frame, pane);
+      const mid = (y0 + y1) / 2;
+      if (y1 - y0 > 3) {
+        faceRect(trim, f, a, b, mid - 0.47, mid + 0.47, frame, -0.177);
+        faceRect(glass, f, a, b, mid + 0.47, y1 - 0.04, pale, -0.177);
+      }
+      for (let i = 1; i < count; i++) faceBox(trim, f,
+        THREE.MathUtils.lerp(a, b, i / count), mid, 0.078, y1 - y0, -0.16, 0.1, frame);
+      x = b;
+    }
+    faceRect(brick, f, x, f.hi, y0, y1, tone);
+    y = y1;
+  }
+  faceRect(brick, f, f.lo, f.hi, y, f.high, tone);
+}
+
 function buildVassar(scene, world) {
   const ref = 'W46', parts = world.byRef.get(ref)?.parts;
   if (!parts?.length) return null;
   const group = new THREE.Group();
   group.name = 'New Vassar Residence Hall';
   const brick = new Acc(true), trim = new Acc(), glass = new Acc(), roofs = new Acc(true, world.groundTex.roof.size);
-  const white = C('#deddd5'), terracotta = C('#ce7953'), blue = C('#4c94bd'), window = C('#536b75');
+  const white = C('#deddd5'), terracotta = C('#bc603f'), blue = C('#478fa8'), window = C('#536b75');
   const metal = C('#c2cbcd'), plinth = C('#aca9a0'), curtain = C('#637a80');
   for (const f of exposedFaces(world, parts, ref)) {
     const src = world.data.B[f.part.i], mid = framePoint(f, (f.lo + f.hi) / 2, 0);
@@ -182,6 +221,11 @@ function buildVassar(scene, world) {
     }
     const lower = Math.max(low, isCantilever ? f.part.base : 4.68);
     if (high <= lower + 0.03) continue;
+    const street = f.nx * 0.55 + f.nz * 0.835 > 0.97;
+    if (street && setback > 22 && along > 70 && along < 85) {
+      vassarLounge(f, brick, trim, glass, terracotta, along > 78, lower);
+      continue;
+    }
     const rows = [5.47, 8.91, 12.35, 15.80];
     const pitch = f.L / Math.max(1, Math.round(f.L / (tone === blue ? 3.15 : 3.72)));
     const roofEquipment = f.part.base > 18 || (f.part.area < 92 && high > 21 && f.L < 10 && isTrackSide);
@@ -200,8 +244,12 @@ function buildVassar(scene, world) {
         faceRect(brick, f, t, a, yy, yy + h, tone);
         const d = 0.16, reveal = tone.clone().multiplyScalar(0.83);
         windowOpening(trim, glass, f, a, b, yy, yy + h, d, reveal, window.clone().multiplyScalar(0.66 + hash1(center + f.x + yy * 3.1) * 0.68));
-        faceBox(trim, f, center, yy + h + 0.06, w + 0.18, 0.09, 0.07, 0.22, isTrackSide ? SILL : metal);
-        faceBox(trim, f, center, yy + h * 0.42, w, 0.051, -d + 0.023, 0.049, STEEL);
+        if (street) {
+          // White and terracotta projecting brise-soleil on the sunny elevation.
+          faceBox(trim, f, center, yy + h + 0.065, w + 0.08, 0.09, 0.28, 0.62, tone);
+          faceBox(trim, f, center, yy + h - 0.10, w + 0.08, 0.28, 0.55, 0.075, tone);
+        } else faceBox(trim, f, center, yy + h + 0.06, w + 0.18, 0.09, 0.07, 0.22, isTrackSide ? SILL : metal);
+        faceBox(trim, f, center - w * 0.12, yy + h * 0.5, 0.064, h, -d + 0.023, 0.049, metal);
         t = b;
       }
       faceRect(brick, f, t, hi, yy, yy + h, tone);
@@ -275,34 +323,67 @@ function buildVassarForecourt(world, group, trim) {
   }
 }
 
-const SPONGE = C('#bec5c6'), SHADOW_SILVER = C('#888f90');
-const jambColors = [C('#e5bf36'), C('#c76345'), C('#718b9e'), C('#79926a')];
+const SPONGE = C('#a0a7a9'), SHADOW_SILVER = C('#757f84');
+const jambColors = [C('#e5af0e'), C('#ab3024'), C('#2a6797'), C('#6c953c')];
 const alongSimmons = (x, z) => (x + 821.7) * 0.835 - (z - 302.9) * 0.55;
 
-// Reveal bands and large glazed atria follow the architects' south elevation photographs.
+// Vassar Street elevation, west to east. Dimensions are in metres along
+// the facade and above grade. The middle cutout opens onto a paneled wall.
+// https://www.sgh.com/wp-content/uploads/2021/11/899147_00_MITD_N216.jpg
 const SIMMONS_ATRIA = [
-  [20.3, 24.1, 21.25, 27.4, [[0.19, 0], [0.71, 0.06], [0.98, 1], [0.30, 0.98], [0.04, 0.59]]],
-  [33.5, 36.9, 8.9, 14.45, [[0.37, 0.04], [0.94, 0], [0.70, 0.65], [0.35, 1], [0.13, 0.79]]],
-  [56.0, 60.7, 17.05, 26.1, [[0.02, 0.01], [0.99, 0], [0.99, 0.97], [0.03, 1]]],
-  [69.0, 72.4, 12.65, 17.4, [[0.35, 0], [0.95, 0.11], [0.76, 0.83], [0.18, 1], [0.01, 0.63]]],
-  [96.5, 99.05, 9.7, 15.0, [[0.20, 0], [0.97, 0.07], [0.63, 0.95], [0.29, 1], [0.02, 0.74]]],
+  [15.0, 19.5, 19.4, 24.9, [[0.09, 0.08], [0.20, 0], [0.46, 0], [0.99, 1], [0.31, 1], [0.06, 0.55]]],
+  [27.4, 31.3, 9.4, 14.85, [[0.30, 0.02], [0.88, 0], [0.97, 0.1], [0.84, 0.47], [0.37, 1], [0.08, 1], [0.08, 0.42]]],
+  [51.6, 58.4, 17.4, 26.8, null],
+  [64.9, 69.0, 14.4, 20.4, [[0.55, 0.02], [0.91, 0], [0.99, 0.10], [0.99, 0.49], [0.65, 1], [0.05, 1], [0.05, 0.45]]],
+  [95.7, 98.6, 10.3, 15.3, [[0.47, 0], [0.95, 0], [0.95, 0.99], [0.71, 1], [0.03, 0.65], [0.09, 0.29]]],
 ];
 
-function openWindowRegion(f) {
-  if (f.nx * 0.55 + f.nz * 0.835 < 0.92) return null;
-  const start = alongSimmons(f.x, f.z), dt = f.tx * 0.835 - f.tz * 0.55;
-  const min = start + f.lo * dt, max = start + f.hi * dt;
-  for (const [first, last, y0, y1, shape] of SIMMONS_ATRIA) {
-    if (first > Math.min(min, max) + 0.08 && last < Math.max(min, max) - 0.08 && y0 > f.low + 0.08 && y1 < f.high - 0.08) {
-      const a = (first - start) / dt, b = (last - start) / dt;
-      return { left: Math.min(a, b), right: Math.max(a, b), y0, y1, shape };
-    }
+// A neighboring roof can split a continuous elevation at several heights.
+// Rejoin only identical exposed spans so cuts can straddle those levels.
+function simmonsFaces(world, parts, ref) {
+  const faces = [];
+  for (const f of exposedFaces(world, parts, ref)) {
+    const prev = faces[faces.length - 1];
+    if (prev && prev.part === f.part && prev.x === f.x && prev.z === f.z &&
+        prev.lo === f.lo && prev.hi === f.hi && prev.high === f.low) prev.high = f.high;
+    else faces.push(f);
   }
-  return null;
+  return faces;
+}
+
+// Blue-gray or oxide panels at the rear of the deep facade voids. The
+// cladding has sparse isolated windows instead of the main dormitory grid.
+function drawSimmonsInfill(wall, glass, f, left, right, y0, y1, depth, oxide) {
+  const panel = C(oxide ? '#936362' : '#77818a');
+  const nx = Math.round((right - left) / 1.32), ny = Math.round((y1 - y0) / 1.52);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x0 = THREE.MathUtils.lerp(left, right, i / nx), x1 = THREE.MathUtils.lerp(left, right, (i + 1) / nx);
+    const low = THREE.MathUtils.lerp(y0, y1, j / ny), high = THREE.MathUtils.lerp(y0, y1, (j + 1) / ny);
+    const seed = hash1(i + j * 27.6 + f.z);
+    const pane = (j % 2 === 1 && i === (j * 3 + 1) % nx);
+    const tint = pane ? C('#324859') : panel.clone().multiplyScalar(
+      (0.82 + 0.28 * seed) * (1 - 0.64 * (j / ny) ** 2));
+    faceRect(pane ? glass : wall, f, x0, x1, low, high, tint, -depth);
+  }
+}
+
+function recessReturns(wall, f, a, b, sill, head, depth, reveal) {
+  const corners = [[a, sill], [b, sill], [b, head], [a, head]];
+  for (let i = 0; i < 4; i++) {
+    const p = corners[i], q = corners[(i + 1) % 4];
+    wall.quad(framePoint(f, ...p), framePoint(f, ...q),
+      framePoint(f, ...q, -depth), framePoint(f, ...p, -depth), reveal);
+  }
 }
 
 function drawAtrium(wall, glass, trim, f, area) {
   const { left, right, y0, y1, shape } = area;
+  if (!shape) {
+    const depth = 1.05;
+    drawSimmonsInfill(wall, glass, f, left, right, y0, y1, depth, true);
+    recessReturns(wall, f, left, right, y0, y1, depth, SHADOW_SILVER);
+    return;
+  }
   const outer = [[left, y0], [right, y0], [right, y1], [left, y1]].map(([x, y]) => new THREE.Vector2(x, y));
   const hole = shape.map(([t, y]) => new THREE.Vector2(THREE.MathUtils.lerp(left + 0.12, right - 0.12, t),
     THREE.MathUtils.lerp(y0 + 0.12, y1 - 0.12, y)));
@@ -316,7 +397,7 @@ function drawAtrium(wall, glass, trim, f, area) {
   };
   drawPoly(wall, vertices, THREE.ShapeUtils.triangulateShape(outer, [hole]), SPONGE, 0);
   const depth = 0.62;
-  drawPoly(glass, hole, THREE.ShapeUtils.triangulateShape(hole, []), C('#586e7b'), -depth);
+  drawPoly(glass, hole, THREE.ShapeUtils.triangulateShape(hole, []), C('#334d61'), -depth);
   for (let i = 0; i < hole.length; i++) {
     const a = hole[i], b = hole[(i + 1) % hole.length];
     wall.quad(framePoint(f, a.x, a.y), framePoint(f, b.x, b.y),
@@ -334,9 +415,12 @@ function drawAtrium(wall, glass, trim, f, area) {
   }
 }
 
+const simmonsColumns = f => Math.max(1, Math.round(f.L / 1.045));
+
 function drawSimmonsGrid(wall, glass, glow, f, lo, hi, low, high) {
+  if (hi <= lo || high <= low) return;
   const pitch = 1.024, pane = 0.63, depth = 0.455;
-  const columns = Math.max(1, Math.round(f.L / 1.045)), spacing = f.L / columns;
+  const columns = simmonsColumns(f), spacing = f.L / columns;
   let y = low;
   const start = Math.ceil((low - 0.28) / pitch);
   for (let row = start; row * pitch + 0.27 + pane < high - 0.045; row++) {
@@ -351,8 +435,10 @@ function drawSimmonsGrid(wall, glass, glow, f, lo, hi, low, high) {
       faceRect(wall, f, t, a, y0, y1, SPONGE);
       const [x, , z] = framePoint(f, center, 0);
       const along = alongSimmons(x, z), seed = x * 3.27 + z * 1.73 + row * 9.4;
-      const noise = hash1(seed), stress = noise + 0.27 * Math.sin(along * 0.53 + row * 0.46);
-      const accent = stress > 0.77 ? jambColors[Math.floor(hash1(seed + 12.18) * jambColors.length)] : SHADOW_SILVER;
+      // The painted returns occur in clusters around structural openings.
+      const noise = hash1(seed), zone = Math.floor((along + row * 0.48) / 5.3);
+      const stress = hash1(zone + Math.floor(row / 4) * 25.8);
+      const accent = stress > 0.53 ? jambColors[Math.floor(hash1(zone + 17.4) * jambColors.length)] : SHADOW_SILVER;
       const tint = C(noise > 0.75 ? '#879699' : '#63747d').multiplyScalar(0.72 + hash1(seed + 5.7) * 0.38);
       windowOpening(wall, glass, f, a, b, y0, y1, depth, SHADOW_SILVER, tint, accent);
       if (hash1(seed + 2.6) > 0.82) faceRect(glow, f, a + 0.035, b - 0.035, y0 + 0.05, y1 - 0.05,
@@ -373,31 +459,53 @@ function buildSimmons(scene, world) {
   const wall = new Acc(), trim = new Acc(), glass = new Acc(), glow = new Acc();
   const roof = new Acc(true, world.groundTex.roof.size);
   const entranceMullions = [];
-  for (const f of exposedFaces(world, parts, ref)) {
-    const region = openWindowRegion(f);
-    const mid = framePoint(f, (f.lo + f.hi) / 2, 0), u = alongSimmons(mid[0], mid[2]);
-    const cafe = f.nx * 0.55 + f.nz * 0.835 > 0.92 && u > 25 && u < 58 && f.low < 0.05 && f.high >= 3.1;
+  for (const f of simmonsFaces(world, parts, ref)) {
+    const front = f.nx * 0.55 + f.nz * 0.835 > 0.92;
+    const start = alongSimmons(f.x, f.z), dt = f.tx * 0.835 - f.tz * 0.55;
+    const u = start + (f.lo + f.hi) / 2 * dt;
+    const span = f.hi - f.lo;
+    if (front && f.low > 9 && f.high < 26 && (u < 13 || u > 103) && span > 2) {
+      drawSimmonsInfill(wall, glass, f, f.lo, f.hi, f.low, f.high, 0, u > 103);
+      continue;
+    }
     let low = f.low;
-    if (cafe) {
-      const stripY = 2.75;
-      faceRect(glass, f, f.lo, f.hi, 0.27, stripY, C('#667977'), 0);
-      faceRect(wall, f, f.lo, f.hi, 0, 0.27, SHADOW_SILVER);
-      const count = Math.ceil((f.hi - f.lo) / 1.38);
+    // Snap cuts to the webs of the grid. A cut through a cell otherwise
+    // suppresses every window above and below the opening in that column.
+    const spacing = f.L / simmonsColumns(f);
+    const gridAt = along => Math.round((along - start) / (dt * spacing)) * spacing;
+    if (front && u > 25 && u < 58 && low < 0.05 && f.high >= 8) {
+      const stripY = u < 45 ? 8.0 : 5.9;
+      const lo = u < 45 ? f.lo : gridAt(52), hi = u < 45 ? f.hi : gridAt(64.5);
+      drawSimmonsGrid(wall, glass, glow, f, f.lo, lo, low, stripY);
+      drawSimmonsGrid(wall, glass, glow, f, hi, f.hi, low, stripY);
+      const stripWidth = hi - lo;
+      faceRect(wall, f, lo, hi, 0, 0.27, SHADOW_SILVER);
+      faceRect(glass, f, lo, hi, 0.27, 2.75, C('#3c5355'));
+      faceRect(glass, f, lo, hi, 2.75, stripY, C(u < 45 ? '#929c9d' : '#5f767a'));
+      const count = Math.ceil(stripWidth / 1.61);
       for (let i = 0; i <= count; i++) {
-        const u = THREE.MathUtils.lerp(f.lo, f.hi, i / count);
-        const [x, , z] = framePoint(f, u, 1.51, 0.035);
+        const t = THREE.MathUtils.lerp(lo, hi, i / count);
+        const [x, , z] = framePoint(f, t, 0, 0.035);
         if (entranceMullions.some(([px, pz]) => Math.hypot(px - x, pz - z) < 0.002)) continue;
         entranceMullions.push([x, z]);
-        faceBox(trim, f, u, 1.51, 0.063, 2.55, 0.035, 0.10, STEEL);
+        faceBox(trim, f, t, stripY / 2, 0.068, stripY, 0.035, 0.10, STEEL);
+        faceBox(trim, f, t, 3.12, 0.067, 0.09, 0.86, 1.80, STEEL);
       }
-      faceBox(trim, f, (f.lo + f.hi) / 2, 2.89, f.hi - f.lo, 0.18, 0.25, 0.55, SPONGE);
+      for (let y = 2.75; y < stripY; y += 1.56) faceBox(trim, f, (lo + hi) / 2, y, stripWidth, 0.074, 0.05, 0.11, STEEL);
+      faceBox(trim, f, (lo + hi) / 2, 3.04, stripWidth, 0.09, 0.86, 1.80, C('#729493'));
       low = stripY;
     }
-    if (region) {
-      drawAtrium(wall, glass, trim, f, region);
-      for (const [lo, hi, y0, y1] of [[f.lo, f.hi, low, region.y0], [f.lo, region.left, region.y0, region.y1],
-        [region.right, f.hi, region.y0, region.y1], [f.lo, f.hi, region.y1, f.high]]) drawSimmonsGrid(wall, glass, glow, f, lo, hi, y0, y1);
-    } else drawSimmonsGrid(wall, glass, glow, f, f.lo, f.hi, low, f.high);
+    let left = f.lo;
+    if (front) for (const [first, last, y0, y1, shape] of SIMMONS_ATRIA) {
+      const a = gridAt(first), b = gridAt(last);
+      if (a < left || b > f.hi || y0 < low || y1 > f.high) continue;
+      drawAtrium(wall, glass, trim, f, { left: a, right: b, y0, y1, shape });
+      drawSimmonsGrid(wall, glass, glow, f, left, a, low, f.high);
+      drawSimmonsGrid(wall, glass, glow, f, a, b, low, y0);
+      drawSimmonsGrid(wall, glass, glow, f, a, b, y1, f.high);
+      left = b;
+    }
+    drawSimmonsGrid(wall, glass, glow, f, left, f.hi, low, f.high);
     if (Math.abs(f.high - f.part.wallTop) < 0.01) faceBox(trim, f, (f.lo + f.hi) / 2, f.high - 0.065, f.hi - f.lo, 0.10, 0.018, 0.11, SILL);
   }
   for (const p of parts) {
@@ -438,65 +546,102 @@ function buildSimmons(scene, world) {
   return lit;
 }
 
+// Long runs of sash share a recessed reveal. Draw individual lights and
+// shades at the glass plane to avoid hundreds of additional box meshes.
+function drawTowerBand(walls, windows, trim, f, a, b, sill, head, panes, corner, tang, seed, reveal, sash) {
+  const depth = corner ? 0 : 0.18;
+  if (!corner) recessReturns(walls, f, a, b, sill, head, depth, reveal);
+  faceRect(trim, f, a, b, sill, sill + 0.08, sash, -depth);
+  faceRect(trim, f, a, b, head - 0.08, head, sash, -depth);
+  const pitch = (b - a) / panes;
+  for (let i = 0; i < panes; i++) {
+    const t = a + i * pitch, gap = i % 2 ? 0.036 : 0.048;
+    const lo = t + gap, hi = t + pitch - gap;
+    faceRect(trim, f, t, lo, sill + 0.08, head - 0.08, sash, -depth);
+    faceRect(trim, f, hi, t + pitch, sill + 0.08, head - 0.08, sash, -depth);
+    const noise = hash1(seed + i * 2.351);
+    const tint = C(tang ? '#455b71' : '#536066').multiplyScalar(0.56 + 0.8 * noise);
+    const shade = C(noise > 0.85 ? '#877d71' : '#77838c');
+    const split = head - 0.08 - (head - sill - 0.16) * Math.max(0, (noise - 0.68) / 0.32);
+    faceRect(windows, f, lo, hi, sill + 0.08, split, tint, -depth);
+    faceRect(windows, f, lo, hi, split, head - 0.08, shade, -depth);
+    if (corner) faceRect(trim, f, lo, hi, sill + 0.46, sill + 0.51, sash, 0.018);
+    if (noise < (tang ? 0.035 : 0.082)) {
+      const center = (lo + hi) / 2;
+      faceBox(trim, f, center, sill + 0.21, 0.56, 0.36, 0.04, 0.53, SILL);
+      faceRect(trim, f, center - 0.23, center + 0.23, sill + 0.1, sill + 0.32, STEEL, 0.31);
+    }
+  }
+}
+
 function buildResidenceTower(scene, world, ref) {
   const parts = world.byRef.get(ref)?.parts;
   if (!parts?.length) return null;
   const group = new THREE.Group();
   const tang = ref === 'W84';
   group.name = tang ? 'Tang Hall' : 'Westgate high-rise';
-  const stone = C(tang ? '#c7beb0' : '#b4ada0'), faceShadow = C(tang ? '#a6a095' : '#908b82');
-  const warm = C(tang ? '#c6bfb2' : '#ad7c63'), baseGlass = C('#435759'), sash = C('#444d51');
+  const stone = C(tang ? '#b5a692' : '#958a7e'), faceShadow = C(tang ? '#918577' : '#79726d');
+  const warm = tang ? stone : C('#a25f47'), baseGlass = C('#435759'), sash = C(tang ? '#202832' : '#9fa7aa');
   const walls = new Acc(), trim = new Acc(), windows = new Acc(), roofs = new Acc(true, world.groundTex.roof.size);
   const body = parts.reduce((largest, p) => p.area > largest.area ? p : largest, parts[0]);
   const levelCount = tang ? 24 : 15;
-  const storey = (body.wallTop - body.base) / levelCount;
+  const crown = tang ? 1.44 : 0.66;
+  const storey = (body.wallTop - body.base - crown) / levelCount;
   for (const f of exposedFaces(world, parts, ref)) {
     const span = f.hi - f.lo, t = (f.lo + f.hi) / 2, low = f.low, high = f.high;
     if (f.part !== body) {
       const slab = f.part.base >= body.wallTop - 0.02;
       const pier = f.part.inheritedRef && f.part.area < 12;
       const opaque = slab || pier;
-      faceRect(opaque ? walls : windows, f, f.lo, f.hi, low, high, pier ? stone : slab ? (tang ? faceShadow : warm) : baseGlass);
+      faceRect(opaque ? walls : windows, f, f.lo, f.hi, low, high, pier ? stone : slab ? (tang ? SILL : warm) : baseGlass);
       if (opaque) continue;
       for (let n = Math.max(1, Math.floor(span / 1.42)), j = 0; j <= n; j++) {
         faceBox(trim, f, THREE.MathUtils.lerp(f.lo, f.hi, j / n), (low + high) / 2, 0.075, high - low, 0.033, 0.11, sash);
       }
+      if (tang && span > 10) for (const pos of [0.25, 0.75]) {
+        faceBox(trim, f, f.lo + span * pos, (low + high) / 2, 0.72, high - low, 0.078, 0.19, stone);
+      }
       faceBox(trim, f, t, high - 0.05, span, 0.1, 0.022, 0.13, stone);
       continue;
     }
-    const count = f.L > 12 ? (tang ? 2 : 3) : f.L > 5.0 ? 2 : 1, pitch = f.L / count;
-    const chamfer = f.L < 5.7 && tang, core = !tang && f.L < 3.8;
+    // Tang's clipped corners are broad glazed bays, with taller lights
+    // than the adjacent three strips. Westgate has continuous silver sash.
+    if (!tang && f.L < 3.8) {
+      faceRect(walls, f, f.lo, f.hi, low, high, faceShadow);
+      continue;
+    }
+    const corner = tang && f.L < 7;
+    const bands = !tang ? [[0.12, f.L - 0.12, 16]]
+      : corner ? [[0, f.L, 4]]
+      : [[0.08, 3.07, 4], [3.91, f.L - 3.91, 8], [f.L - 3.07, f.L - 0.08, 4]];
     for (let floor = 0; floor < levelCount; floor++) {
       const bottom = body.base + floor * storey, top = bottom + storey;
       if (top <= low + 0.04 || bottom >= high - 0.04) continue;
       const y0 = Math.max(low, bottom), y1 = Math.min(high, top);
-      const sill = bottom + storey * (tang ? 0.32 : 0.41), head = top - storey * 0.14;
-      if (sill <= y0 || head >= y1 || core) {
-        faceRect(walls, f, f.lo, f.hi, y0, y1, core ? faceShadow : stone);
+      const sill = bottom + storey * (corner ? 0.16 : tang ? 0.38 : 0.36);
+      const head = top - storey * (tang ? 0.13 : 0.08);
+      if (sill <= y0 || head >= y1) {
+        faceRect(walls, f, f.lo, f.hi, y0, y1, stone);
         continue;
       }
       faceRect(walls, f, f.lo, f.hi, y0, sill, warm);
       faceRect(walls, f, f.lo, f.hi, head, y1, stone);
       let prev = f.lo;
-      for (let j = 0; j < count; j++) {
-        const mid = (j + 0.5) * pitch, width = pitch - (chamfer ? 0.70 : tang ? 0.82 : 0.54);
-        const a = mid - width / 2, b = mid + width / 2;
-        if (a < f.lo + 0.025 || b > f.hi - 0.025 || width < 0.35) continue;
+      for (const [a, b, panes] of bands) {
+        if (a < f.lo || b > f.hi) continue;
         faceRect(walls, f, prev, a, sill, head, stone);
-        const seed = hash1(f.x * 4 + f.z + floor * 4.77 + j);
-        const tint = C(seed > 0.72 ? '#8c949b' : '#56616a').multiplyScalar(0.69 + seed * 0.45);
-        const depth = tang ? 0.24 : 0.17;
-        windowOpening(walls, windows, f, a, b, sill, head, depth, faceShadow, tint);
-        const divisions = Math.max(1, Math.round(width / (tang ? 1.32 : 1.12)));
-        for (let i = 1; i < divisions; i++) faceBox(trim, f, THREE.MathUtils.lerp(a, b, i / divisions), (sill + head) / 2,
-          0.045, head - sill, -depth + 0.034, 0.053, sash);
+        drawTowerBand(walls, windows, trim, f, a, b, sill, head, panes, corner, tang,
+          f.x * 4 + f.z + floor * 4.77 + a, faceShadow, sash);
+        if (!corner) faceBox(trim, f, (a + b) / 2, sill - 0.045, b - a, 0.085, 0, 0.24, faceShadow);
         prev = b;
       }
       faceRect(walls, f, prev, f.hi, sill, head, stone);
-      if (top <= high + 0.01) faceBox(trim, f, t, top - (tang ? 0.075 : 0.115), span, tang ? 0.11 : 0.18, 0.09,
-        tang ? 0.23 : 0.27, stone);
+      if (!tang && top <= high + 0.01) faceBox(trim, f, t, top - 0.095, span, 0.18, 0.09, 0.27, stone);
     }
-    if (core) faceBox(trim, f, t, (low + high) / 2, Math.min(span - 0.05, 1.18), high - low, 0.08, 0.20, stone);
+    if (high === body.wallTop) {
+      faceRect(walls, f, f.lo, f.hi, high - crown, high, stone);
+      faceBox(trim, f, t, high - 0.12, span, 0.23, 0.036, 0.15, faceShadow);
+    }
   }
   for (const p of parts) {
     addFlatPoly(roofs, p.ring, p.holes, p.wallTop, C('#b1ada0'));

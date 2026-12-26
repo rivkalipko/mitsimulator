@@ -4,6 +4,12 @@ Explore a playable 3D model of the MIT campus on foot, by bike, or from the air.
 
 [Play MIT Simulator](https://rivka.me/mitsimulator/)
 
+## Visit the Building 46 atrium
+
+Open the map with **M**, search for **Atrium**, then choose **Walk there instantly**. At the Vassar Street entrance, press **E** or tap **Action**. The stairs on your left and the elevator across the hall lead to the fourth-floor gallery. Return to the third floor and use the doors marked **Vassar Street** to leave.
+
+The atrium is a playable approximation based on [MIT's building photographs](https://bcs.mit.edu/about-bcs/building-46), the [project description](https://capitalprojects.mit.edu/projects/bcs-complex-building-46) and the [McGovern Institute's directions](https://mcgovern.mit.edu/contact-us/). The game skips the first two floors. The layout and room access are simplified for play.
+
 ## Fly around campus
 
 While standing outdoors between activities, press **C** or choose **Settings → Fly camera**. Your character stays where you left them.

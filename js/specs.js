@@ -12,6 +12,10 @@ const MAIN = { type: T.GIANT, mat: MAT.STONE, bayW: 4.5, floorH: 4.2, winW: 0.61
 const LAB_BRICK = { type: T.PUNCHED, mat: MAT.BRICK, bayW: 3.6, floorH: 4.3, winW: 0.68, winH: 0.62, tint: 0, mcols: 4, mrows: 3, frame: '#3a3c3a', wall: '#b9a283', cornice: 0.35, parapet: 0.8 };
 const LAB_CONC = { type: T.PUNCHED, mat: MAT.CONCRETE, bayW: 3.4, floorH: 4.1, winW: 0.7, winH: 0.58, tint: 0, mcols: 3, mrows: 2, frame: '#444746', wall: '#cecfc6', cornice: 0, parapet: 0.8 };
 const DORM_BRICK = { type: T.PUNCHED, mat: MAT.BRICK, bayW: 2.8, floorH: 3.0, winW: 0.42, winH: 0.55, tint: 0, mcols: 1, mrows: 2, frame: '#efebe2', wall: '#9c5a45', cornice: 0.3, parapet: 0.6, ground: G.HOUSE };
+// With 16.7 m walls, a tall plinth hides the first row and the cornice
+// clips the last. Keep all five floors and the narrow dark double-hung sash.
+const EAST_PARALLEL = { ...DORM_BRICK, bayW: 3.42, floorH: 3.19, winW: 0.31, winH: 0.53, smoothTurn: 0,
+  wall: '#a99e89', frame: '#393834', plinth: 0.48, cornice: 0.29, ground: G.SAME };
 const OFFICE_GLASS = { type: T.CURTAIN, mat: MAT.METAL, bayW: 1.5, floorH: 4.0, winW: 1, winH: 1, tint: 1, mcols: 1, mrows: 1, frame: '#8e979e', wall: '#9aa4ab', cornice: 0, parapet: 0.6, ground: G.LOBBY };
 const INDUSTRIAL = { type: T.PUNCHED, mat: MAT.BRICK, bayW: 4.2, floorH: 5.2, winW: 0.42, winH: 0.42, tint: 0, mcols: 3, mrows: 3, frame: '#3a3d3c', wall: '#a8805f', cornice: 0.2, parapet: 0.5 };
 
@@ -41,7 +45,7 @@ export const MIT = {
   36: { type: T.DEEP, mat: MAT.CONCRETE, bayW: 2.4, floorH: 3.7, winW: 0.80, winH: 0.77, tint: 1, mcols: 4, mrows: 2, frame: '#494744', wall: '#bdb7a7', parapet: 0.6, ground: G.LOBBY },
   38: { type: T.DEEP, mat: MAT.CONCRETE, bayW: 2.4, floorH: 3.7, winW: 0.80, winH: 0.77, tint: 1, mcols: 4, mrows: 2, frame: '#494744', wall: '#bdb7a7', parapet: 0.6, ground: G.LOBBY },
   39: { type: T.DEEP, mat: MAT.CONCRETE, bayW: 2.6, floorH: 3.9, winW: 0.80, winH: 0.77, tint: 1, mcols: 4, mrows: 1, frame: '#444241', wall: '#c3bbab', parapet: 0.6, ground: G.LOBBY },
-  41: { ...LAB_BRICK, type: T.PIERS, bayW: 4.26, floorH: 4.85, winW: 0.60, winH: 0.97, mcols: 5, mrows: 3, wall: '#b5a68c', frame: '#4e4b43' },
+  41: { ...LAB_BRICK, type: T.PIERS, bayW: 3.72, floorH: 4.35, winW: 0.59, winH: 0.97, mcols: 5, mrows: 4, plinth: 1.07, wall: '#aa997b', frame: '#4e4b43' },
   42: { ...INDUSTRIAL, bayW: 4.4, floorH: 6.4, winW: 0.56, winH: 0.72, mcols: 4, mrows: 5 }, '42C': { ...INDUSTRIAL, mat: MAT.METAL, wall: '#9f9da0' }, 43: { ...INDUSTRIAL, wall: '#cdbca4' },
   // Schwarzman College of Computing (SOM, 2023): twin pavilions clad in overlapping 3 x 4 m glass shingles
   45: { type: T.CURTAIN, mat: MAT.METAL, bayW: 3.05, floorH: 4.1, winW: 1, winH: 1, tint: 3, mcols: 1, mrows: 1, frame: '#dfe3e6', wall: '#c8d0d6', parapet: 0.4, ground: G.LOBBY },
@@ -56,8 +60,9 @@ export const MIT = {
   54: { type: T.DEEP, mat: MAT.CONCRETE, bayW: 3.0, floorH: 4.05, winW: 0.6, winH: 0.74, tint: 0, mcols: 2, mrows: 1, frame: '#45484a', wall: '#c4b39b', parapet: 0.4, ground: G.ARCADE, blankShort: 20 },
   55: { ...LAB_CONC, type: T.PLAIN }, // Alumni Pool (Anderson & Beckwith, 1939): pale ochre brick, gridded glass in clean cubic masses
   57: { ...LAB_BRICK, bayW: 4, floorH: 6, winW: 0.8, winH: 0.8, mcols: 4, mrows: 4, wall: '#d4bf8d', frame: '#4a4d4c', cornice: 0.05, parapet: 0.4 },
-  62: { ...DORM_BRICK, bayW: 2.85, floorH: 3.34, wall: '#a49a88', frame: '#5a5750', winW: 0.51, winH: 0.68, plinth: 0.68, cornice: 0.45 },
-  64: { ...DORM_BRICK, bayW: 2.85, floorH: 3.34, wall: '#a49a88', frame: '#5a5750', winW: 0.51, winH: 0.68, plinth: 0.68, cornice: 0.45 },
+  // Restart the window grid at each court path junction so no sash crosses a door.
+  62: EAST_PARALLEL,
+  64: EAST_PARALLEL,
   // Landau (Pei, 1976): poured concrete, deep window bands, two-storey portico cut into the base
   66: { type: T.RIBBON, mat: MAT.CONCRETE, bayW: 3, floorH: 3.9, winW: 0.97, winH: 0.42, tint: 0, mcols: 1, frame: '#3d403f', wall: '#d4c7b7', parapet: 0.6, ground: G.ARCADE },
   // Koch Biology (Goody Clancy, 1994): projecting glass curtain walls framed in silver aluminium between limestone-clad piers
@@ -140,6 +145,9 @@ export const MIT = {
   W91: { ...LAB_CONC, type: T.RIBBON, bayW: 3.1, floorH: 3.29, winW: 0.70, winH: 0.48, wall: '#c2baaa', frame: '#71888c' },
   W92: { ...LAB_BRICK, type: T.PUNCHED, bayW: 3.06, floorH: 3.57, winW: 0.62, winH: 0.59, wall: '#a67462', frame: '#444647', ground: G.LOBBY },
   W87: { ...DORM_BRICK, wall: '#9a5845', winW: 0.55, winH: 0.62, frame: '#3b3f42', segPal: [[MAT.BRICK, '#9a5845'], [MAT.CONCRETE, '#c9c5bb']], segBlock: 3 }, W88: { ...DORM_BRICK, wall: '#9a5845', winW: 0.55, winH: 0.62, frame: '#3b3f42', segPal: [[MAT.BRICK, '#9a5845'], [MAT.CONCRETE, '#c9c5bb']], segBlock: 3 }, W98: { ...LAB_CONC, type: T.RIBBON, winW: 0.95, winH: 0.5, mcols: 1 },
+  // Low utility sheds in the Albany Street yard have no retail frontage.
+  NW38: { ...INDUSTRIAL, type:T.PLAIN, mat:MAT.METAL, wall:'#a99e89', ground:G.SAME },
+  NW38A: { ...INDUSTRIAL, type:T.PLAIN, mat:MAT.METAL, wall:'#afa89d', ground:G.SAME },
   MITR: { ...LAB_CONC, type: T.PLAIN, mat: MAT.METAL, wall: '#e8e8e6' }, PRB: { ...LAB_BRICK, wall: '#9b5d47' },
 };
 
@@ -176,6 +184,11 @@ export function specFor(src, b, i, ctx) {
   // a building number at the start of the name counts as its ref ("12 ..." is MIT.nano)
   const ref = src.ref || (src.n && /^((?:NE|NW|N|E|W)?\d{1,2}[A-C]?)(?:\s|$)/.exec(src.n)?.[1]) || '';
   let s;
+  // The brick chimney beside MITR is an unlabelled separate map part.
+  if (src.mat==='brick' && src.p[0]===-364.3 && src.p[1]===-47 && src.h===45.6) {
+    return finish({ ...INDUSTRIAL, type:T.PLAIN, mat:MAT.BRICK, wall:'#914736',
+      parapet:0, cornice:0, plinth:0, ground:G.SAME }, b, h3, i, true);
+  }
   if (ref === 'E52' && src.mat === 'glass' && b.base > 20) {
     // The seventh-floor Samberg addition is a single tall glazed volume above the old limestone cornice.
     s = { ...OFFICE_GLASS, type: T.PAVILION, floorH: b.wallTop - b.base, bayW: 2.10, tint: 1, mcols: 1, mrows: 2,

@@ -5,7 +5,7 @@ import { BROWN_BUILDING, buildBrownBuilding, prepareBrownBuilding } from './nort
 import { textTexture } from './textures.js';
 
 export const NORTH_BUILDING_AUDIT_REFS = [
-  'N9', 'N10', 'N16', 'N16A', 'N47', 'N51', 'N52', 'N57', 'NW10', 'NW12', 'NW13', 'NW14', 'NW15',
+  'N9', 'N10', 'N16', 'N16A', 'N42', 'N47', 'N51', 'N52', 'N57', 'NW10', 'NW12', 'NW13', 'NW14', 'NW15',
   'NW16', 'NW17', 'NW20', 'NW21', 'NW22', 'NW23', 'NW30', 'NW35', 'NW61', 'NW98', BROWN_BUILDING,
 ];
 
@@ -315,14 +315,20 @@ function sidingLabs(s, f, ref) {
     glass(s, f, 0.5, f.L - 0.5, 0.34, 3.12, Math.max(1, Math.round((f.L - 1) / 1.55)), 2, C('#42636a'), C('#a0a7a3'), true);
     stripe(s, f, 3.22, 3.66, C('#c0c0b4'), 0.059);
   }
-  const bands = ref === 'N51' ? [2.9, 6.61, f.part.top - 2.08] : [4.58, 8.18, f.part.top - 2.25];
+  const bands = ref === 'N51' ? [3.02, 6.35, f.part.top - 1.44] :
+    street ? [6.38, f.part.top - 2.7] : [4.58, 8.18, f.part.top - 2.25];
   for (let r = 0; r < bands.length; r++) {
     const y = bands[r];
     if (r && y - bands[r - 1] < 1.35) continue;
     const ribbon = street || f.L > 17 ? 0.73 : 0.6;
     bays(f, street ? 7.4 : 7.8, (u, width, i) => {
       const half = width * (ribbon + (i % 3 === 0 ? 0.12 : 0)) / 2;
-      glass(s, f, u-half, u+half, y-.44, y+.46, Math.max(2, Math.round(half*1.6)), 1, C('#384f58'), C('#bec3bb'), true);
+      const rise = street ? .65 : .45;
+      glass(s, f, u-half, u+half, y-rise, y+rise, Math.max(2, Math.round(half*1.6)), street ? 2 : 1, C('#344345'), C('#bec3bb'), true);
+      if (street) {
+        box(s.trim,f,u,y-rise-.046,.083,2*half+.16,.082,.19,palette.silver);
+        box(s.trim,f,u,y+.1,.057,2*half,.066,.074,palette.pale);
+      }
     }, 0.31);
   }
   if (ref === 'N51' && street) {
@@ -613,6 +619,23 @@ function albanyUtility(s,f,ref) {
   }
 }
 
+// Albany Street photo elevations. The basement band breaks at entrances
+// and the brick piers continue right down to the granite plinth.
+function factoryEntry(s, f, u, stone) {
+  const edge = stone ? palette.limestone : C('#794e3b');
+  for(const side of [-1,1]) {
+    box(s.trim,f,u+side*.92,1.62,.098,.24,3.24,.204,edge);
+    box(s.trim,f,u+side*.765,1.61,.082,.064,3.22,.11,palette.dark);
+  }
+  panel(s.trim,f,u-.75,u+.75,.05,3.28,.057,C('#3f3f37'));
+  panel(s.glass,f,u-.70,u+.70,2.54,3.13,.072,C('#314754'));
+  panel(s.trim,f,u-.68,u+.68,.16,2.40,.078,stone?C('#716c60'):C('#564c42'));
+  box(s.trim,f,u+.52,1.13,.13,.048,.46,.062,palette.silver);
+  box(s.trim,f,u,3.30,.127,2.29,.19,.26,edge);
+  box(s.trim,f,u,3.46,.12,2.15,.13,.24,palette.limestone);
+  box(s.trim,f,u,.067,.119,2.08,.134,.24,palette.bottom);
+}
+
 function albanyFactory(s,f,src,ref) {
   const northwest = f.nx * -.48 + f.nz * -.88 > .65;
   const brickTone = ref === 'NW12' ? '#ae9364' : ref === 'NW14' ? '#9d805c' : '#875544';
@@ -628,22 +651,41 @@ function albanyFactory(s,f,src,ref) {
   const basement = f.low < foot && foot > 1.1;
   const rows = ref === 'NW12' ? [2.92,6.54,10.25] : [3.43,7.06,10.76,14.55,18.35];
   const scale = ref === 'NW21' || ref === 'NW14' ? 4.2 : 3.32;
-  bays(f,scale,(u,width,i)=>{
-    if (basement) glass(s,f,u-width*.32,u+width*.32,.47,1.02,1,1,C('#454b4a'),C('#aaa599'));
+  const pedestrian = northwest && f.L > 16 && f.L < 36 && f.low < 1 && f.high > 4 &&
+    ['NW16','NW17','NW22','NW23'].includes(ref);
+  const buff = ref==='NW12' || ref==='NW14';
+  bays(f,scale,(u,width,i,count)=>{
+    const entryBay = pedestrian && i===Math.floor(count*(ref==='NW23' ? .68 : .46));
+    if (entryBay) factoryEntry(s,f,u,ref!=='NW17');
+    else if (basement) glass(s,f,u-width*.32,u+width*.32,.47,1.02,1,1,C('#454b4a'),C('#aaa599'));
     for (const y of rows) {
       if (y+1.1 > f.part.top || y < f.part.base) continue;
+      if (entryBay && y < 4) {
+        glass(s,f,u-.66,u+.66,3.67,4.57,2,1,C('#445054'),palette.bottom);
+        continue;
+      }
       const entry = i % 6 === 1 && northwest && y < 4.0 && (ref === 'NW14' || ref === 'NW12');
       if (entry) overheadDoor(s,f,u,Math.min(width*.82,3.72),Math.min(4.16,f.part.top-.33), C('#50564e'));
       else {
-        const half=width*(ref==='NW14' && y<8 ? .38 : .34);
-        const rise = ref==='NW21' ? 1.34 : 1.09;
-        glass(s,f,u-half,u+half,y-rise,y+rise,ref==='NW12'?2:3,2,C('#445b61'),C('#8e8174'));
+        const half=width*(ref==='NW14' && y<8 ? .38 : ref==='NW12' ? .265 : .32);
+        const rise = ref==='NW21' ? 1.34 : 1.12;
+        glass(s,f,u-half,u+half,y-rise,y+rise,ref==='NW12'?2:3,3,C('#35484d'),C('#766959'));
+        if (northwest) {
+          box(s.trim,f,u,y+rise+.075,.061,half*2+.19,.15,.135,buff?C('#977851'):C('#794e3d'));
+          for (const side of [-1,1]) box(s.trim,f,u+side*(half+.08),y,.057,.089,rise*2,.11,C('#664f41'));
+        }
         box(s.trim,f,u,y-rise-.04,.08,half*2+.16,.082,.16,C('#a89882'));
       }
     }
-    if (northwest && ref!=='NW12' && i>0) box(s.trim,f,u-width/2,f.part.top/2,.067,.16,f.part.top,.15,C('#927267'));
+    if (northwest && ref!=='NW12' && i>0) {
+      const h = f.part.top-foot;
+      box(s.trim,f,u-width/2,foot+h/2,.069,buff ? .31 : .21,h,.15,C(buff?'#b9a17b':'#8d5946'));
+    }
   },.15);
-  for (const y of [foot+.07,5.42,f.part.top-.17]) cap(s,f,y,C('#9b8775'),.119);
+  if(!pedestrian) cap(s,f,foot+.07,C('#9b8775'),.119);
+  if(f.part.top>6) cap(s,f,5.42,C('#9b8775'),.119);
+  cap(s,f,f.part.top-.17,C('#9b8775'),.19);
+  if (northwest) cap(s,f,f.part.top-.38,C('#63483a'),.143);
 }
 
 function warehouse(s,f,src) {
@@ -662,9 +704,87 @@ function warehouse(s,f,src) {
   });
   if (hasEntry) {
     arch(s,f,door,1.90,5.13,1.19,C('#a89784'),tint.clone().multiplyScalar(.93));
-    glass(s,f,door-1.19,door+1.19,.19,4.90,3,2,C('#546664'),C('#baaf94'));
+    glass(s,f,door-1.31,door+1.31,.19,5.11,3,3,C('#435a61'),C('#baaf94'));
+    // Deep stone surround, fanlight and two leaves within the arch.
+    arch(s,f,door,1.35,5.09,1.19,C('#b7a487'),C('#384c52'));
+    for (const side of [-1,1]) {
+      box(s.trim,f,door+side*1.64,2.56,.088,.52,5.12,.207,C('#ac9d87'));
+      box(s.trim,f,door+side*1.64,5.05,.113,.77,.24,.238,palette.limestone);
+      box(s.trim,f,door+side*1.64,.50,.121,.74,1,.25,palette.bottom);
+    }
+    for (const shift of [-1.27,0,1.27]) box(s.trim,f,door+shift,1.36,.08,.077,2.72,.087,palette.bronze);
+    box(s.trim,f,door,2.71,.085,2.67,.15,.095,palette.bronze);
   }
   cap(s,f,f.part.top-.19,C('#896a65'),.18);
+}
+
+// 211 Massachusetts Avenue, the former N42. The two streets meet at
+// the copper-capped turret. A raised basement runs below two floors of sash.
+function massAve211(s, f) {
+  const stone=C('#c6b18c'), brickTone='#873e31';
+  const front = f.nz>.7 && f.nx<-.5 && f.L>21;
+  brick(s,f,brickTone);
+  stripe(s,f,.02,.24,palette.bottom);
+  cap(s,f,1.45,stone,.16);
+  cap(s,f,10.48,stone,.15);
+  cap(s,f,10.69,C('#826451'),.21);
+  if (f.L<2.8) return;
+  bays(f,4.03,(u,w,i)=>{
+    const hw=Math.min(1.42,.36*w);
+    if(front && i===4) {
+      // Sandstone surround, alternating quoins and a projecting lintel.
+      for(const side of [-1,1]) {
+        box(s.trim,f,u+side*1.36,4.9,.07,.36,9.8,.17,stone);
+        for(let j=0;j<16;j++) box(s.trim,f,u+side*1.41,.36+j*.63,.133,.53,.31,.133,C('#e1cfaa'));
+      }
+      arch(s,f,u,1.01,2.16,.16,stone,C('#352f28'));
+      panel(s.trim,f,u-.89,u+.89,.055,2.16,.058,C('#493f32'));
+      for(const dx of [-.42,.42]) panel(s.glass,f,u+dx-.33,u+dx+.33,.69,2.04,.074,C('#38505a'));
+      for(const y of [4.45,8.24]) glass(s,f,u-.94,u+.94,y-.88,y+1.15,2,3,C('#394442'),stone);
+      box(s.trim,f,u,6.3,.12,3.14,.28,.25,stone);
+      box(s.trim,f,u,10.14,.12,3.37,.32,.27,stone);
+      return;
+    }
+    for(const y of [3.71,8.33]) {
+      glass(s,f,u-hw,u+hw,y-1.03,y+1.03,3,3,C('#3e4343'),stone);
+      box(s.trim,f,u,y-1.11,.072,2*hw+.18,.12,.16,stone);
+      for(const side of [-1,1]) box(s.trim,f,u+side*hw/3,y,.056,.078,2.07,.08,stone);
+    }
+    glass(s,f,u-hw,u+hw,.33,1.27,3,1,palette.dark,C('#957865'));
+  },.41);
+}
+
+function cornerTurret(s,world) {
+  const cx=-383.04,cz=-210.64,r=1.25,stone=C('#d1bf9e');
+  const point=(k,radius)=>{
+    const a=k*Math.PI/6;
+    return [cx+Math.cos(a)*radius,cz+Math.sin(a)*radius];
+  };
+  const outline=radius=>Array.from({length:12},(_,i)=>point(i,radius)).flat();
+  const ring=outline(r);
+  addWalls(s.brick,ring,0,13.84,C('#8d4432'),1,0,1,1);
+  for(const y of [1.43,10.53,12.08,13.68]) {
+    const belt=outline(r+.08);
+    addWalls(s.trim,belt,y-.09,y+.09,stone,1);
+    for (const side of [-1,1]) addFlatPoly(s.trim,belt,[ring],y+.09*side,stone,side>0);
+  }
+  for(let i=0;i<12;i+=2) {
+    const [x,z]=point(i,r);
+    addBox(s.trim,x,6.86,z,.23,13.72,.17,Math.PI/2-i*Math.PI/6,stone);
+  }
+  const crown = (i,j) => {
+    const a=j*Math.PI/16, [x,z]=point(i,1.34*Math.cos(a));
+    return [x,13.77+1.26*Math.sin(a),z];
+  };
+  for(let i=0;i<12;i++) {
+    const tint=C(i%2?'#5a9486':'#629e90');
+    for(let j=0;j<7;j++)
+      s.trim.quad(crown(i,j),crown(i,j+1),crown(i+1,j+1),crown(i+1,j),tint);
+    s.trim.tri(...crown(i,7),cx,15.03,cz,...crown(i+1,7),tint);
+  }
+  world.indexSolid({ring, holes:[], cx,cz, minx:cx-r,maxx:cx+r,minz:cz-r,maxz:cz+r,
+    i:-1,ref:'N42',name:'211 Massachusetts Avenue turret',base:0,wallTop:13.77,top:15.03,
+    roofHeight:(x,z)=>13.77+1.26*Math.sqrt(Math.max(0,1-((x-cx)**2+(z-cz)**2)/1.34**2))});
 }
 
 function facade(s, f, src, world) {
@@ -673,6 +793,7 @@ function facade(s, f, src, world) {
     case 'N9': workshop(s,f,src); break;
     case 'N10': highVoltageLab(s,f); break;
     case 'N16': case 'N16A': coolingTower(s,f,ref); break;
+    case 'N42': massAve211(s,f); break;
     case 'N47': engine(s,f,src); break;
     case 'N51': case 'N52': sidingLabs(s,f,ref); break;
     case 'N57': stateStreet(s,f); break;
@@ -747,6 +868,7 @@ export function buildNorthBuildingAudit(world) {
   for (const ref of NORTH_BUILDING_AUDIT_REFS) {
     if (ref === BROWN_BUILDING) continue;
     const parts = exteriorParts(world, ref);
+    if (ref === 'N42' && parts.length) cornerTurret(s,world);
     for (const face of exposedFaces(world, parts, ref)) facade(s, face, world.data.B[face.part.i], world);
     for (const part of parts) {
       const src = world.data.B[part.i];

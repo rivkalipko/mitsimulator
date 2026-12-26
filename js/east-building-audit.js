@@ -14,7 +14,7 @@ const color = (value) => new THREE.Color(value);
 const bronze = ['#675344','#705945','#795e44','#897053','#957a59','#a08565','#a4937e','#aba395','#b7b1a7'];
 const stone = color('#c3bba8'), lighterStone = color('#dfd7c8'), grayRoof = color('#a4a5a2');
 const dark = color('#465457'), silver = color('#adb7b8'), seam = color('#627073');
-const towerGlass = color('#53676e'), clearGlass = color('#8aa4aa'), historicGlass = color('#667e8a');
+const towerGlass = color('#303e43'), historicGlass = color('#667e8a');
 
 const mediaAlong = (x, z) => [(x - mediaOrigin[0]) * mediaU[0] + (z - mediaOrigin[1]) * mediaU[1], (x - mediaOrigin[0]) * mediaV[0] + (z - mediaOrigin[1]) * mediaV[1]];
 const mediaCompass = Math.atan2(-mediaU[1], mediaU[0]);
@@ -26,6 +26,12 @@ const mediaCylinder = mediaRing(Array.from({length: 48}, (_, i) => {
   return [46.94 + 7.72 * Math.cos(angle), 11.7 + 8.05 * Math.sin(angle)];
 }));
 const mediaSkylight = mediaRing([[14.8,7.05],[27.1,7.05],[27.1,17.8],[14.8,17.8]]);
+// The upper glass wall is set back. The eave sweeps past both screens and
+// turns the Ames/Amherst corner on a much larger radius than the glazing.
+// https://news.mit.edu/2019/e14-fund-media-lab-0725
+const mediaEave = mediaRing([[-1,13.5],[13,13.5],[13.1,19.3],[28.9,19.3],[31,17.1],
+  [31.3,24.4],[36.5,24.4],[36.5,6.6],[39.4,6.6],[39.4,-1.2],
+  ...Array.from({length:17}, (_,i) => [8.6-9.6*Math.sin(i*Math.PI/32),8.4-9.6*Math.cos(i*Math.PI/32)])]);
 const mediaBackRoof = [402.34,-107.01, 401.27,-106.53, 407.17,-93.41, 424.78,-101.23, 416.65,-119.41, 400.08,-112.04];
 const mediaMechanical = [397.53,-117.73, 382.18,-110.91, 386.98,-100.18, 402.34,-107.01];
 const whitakerWest = [[445.98,23.50,-193.56], [446.40,27.73,-198.01], [446.88,23.50,-202.51]];
@@ -233,9 +239,9 @@ function mediaScreenMaterial() {
         float wire = 1.0 - smoothstep(0.015, 0.035 + footprint.y * 0.60, lineDistance.y);
         slat = mix(slat, 0.28, smoothstep(0.12, 0.50, footprint.x));
         wire = mix(wire, 0.055, smoothstep(0.12, 0.50, footprint.y));
-        diffuseColor.a *= mix(0.20, 0.87, max(slat, wire * 0.53));`);
+        diffuseColor.a *= mix(0.06, 0.93, max(slat, wire * 0.71));`);
   };
-  material.customProgramCacheKey = () => 'media-screen-filter-v1';
+  material.customProgramCacheKey = () => 'media-screen-filter-v2';
   return material;
 }
 
@@ -261,6 +267,12 @@ function cap(buffers, part, roofColor = grayRoof, trimColor = null, eaves = 0.21
   addFlatPoly(buffers.trim, outer, [Array.from(part.ring)], part.top + 0.13, trimColor);
 }
 
+function indexCanopy(world,ring,base,top) {
+  const xs = ring.filter((_,i)=>i%2===0), zs = ring.filter((_,i)=>i%2===1);
+  world.indexSolid({ring,holes:[],i:-1,roof:'flat',base,top,wallTop:top,
+    minx:Math.min(...xs),maxx:Math.max(...xs),minz:Math.min(...zs),maxz:Math.max(...zs)});
+}
+
 function mediaBand(world, b, f, a, z, screen, yMax = f.high, entry) {
   const hi = Math.min(f.high, yMax), low = f.low;
   plane(b.wall, f, a, z, low, hi, color('#899699'));
@@ -269,8 +281,10 @@ function mediaBand(world, b, f, a, z, screen, yMax = f.high, entry) {
   for (let k = 1; k < levels.length; k++) {
     const bottom = Math.max(low + 0.03, levels[k - 1] + 0.08), top = Math.min(hi - 0.04, levels[k] - 0.12);
     if (top - bottom < 0.28) continue;
-    const tone = screen ? clearGlass.clone().multiplyScalar(k % 2 === 1 ? 0.91 : 0.86) : color(k < 2 ? '#889797' : '#a7b4b1');
+    const tone = screen ? color(k < 2 ? '#52676b' : '#354147')
+      : f.part.ref === 'E14' ? color('#70817d') : color(k < 2 ? '#889797' : '#a7b4b1');
     const bays = Math.max(1,Math.round((z-a)/(screen ? 1.46 : 1.27)));
+    const lit = f.part.ref === 'E14' ? (screen ? 0.52 : 1.0) : k===1 ? 0.35 : 0.17;
     const openRow = k===1 && entry && entry.left>a && entry.right<z;
     if (openRow) {
       for (const [lo,hi] of [[a+0.028,entry.left-0.05],[entry.right+0.05,z-0.028]]) {
@@ -279,12 +293,27 @@ function mediaBand(world, b, f, a, z, screen, yMax = f.high, entry) {
       glassPane(b,f,entry.left,entry.right,entry.grade+0.026,top,4,color('#6c8588'),0.035,0.73,0.23);
       const mid = (entry.left+entry.right)*0.5;
       for (const u of [mid-0.22, mid+0.22]) block(b.trim,f,u,entry.grade+0.93,0.045,0.34,0.035,0.069,silver);
-    } else glassPane(b, f, a + 0.028, z - 0.028, bottom, top, bays, tone, 0.022, k <= 1 ? 0.74 : 0.27, k === 1 ? 0.35 : 0.17);
+    } else glassPane(b, f, a + 0.028, z - 0.028, bottom, top, bays, tone, 0.022, k <= 1 ? 0.74 : 0.27, lit);
     if (top < hi - 0.25) block(b.metal,f,(a+z)/2,top + 0.05,z-a,screen ? 0.13 : 0.075,0.13,0.097,silver);
   }
   const y0 = Math.max(low,4.64), y1 = hi - 0.03;
   if (!screen || y1 - y0 < 0.15 || z - a < 0.48) return;
-  plane(b.screen, f, a + 0.10, z - 0.10, y0, y1, color('#a4aeaf'), 0.46);
+  // The aluminum mesh hangs off the slab edges. Keep the shadow of
+  // the dark spandrels visible through it, including in distant views.
+  const left = a + 0.10, right = z - 0.10;
+  plane(b.screen, f, left, right, y0, y1, color('#929694'), 0.46);
+  for (const level of levels.slice(2,6)) {
+    if (level-0.65 < y0 || level+0.22 > y1) continue;
+    plane(b.metal,f,left,right,level-0.65,level+0.22,color('#252f33'),0.18);
+  }
+  const panels = Math.max(1,Math.round((right-left)/2.7));
+  for(let i=1; i<panels; i++) {
+    const t = left+(right-left)*i/panels;
+    block(b.metal,f,t,(y0+y1)/2,0.062,y1-y0,0.09,0.48,seam);
+  }
+  for (const level of [y0+0.06,(y0+y1)/2,y1-0.06]) {
+    block(b.metal,f,(a+z)/2,level,right-left,0.105,0.55,0.28,silver);
+  }
   for (const u of [a + 0.10,z - 0.10]) {
     block(b.metal,f,u,(y0+y1)/2,0.13,y1-y0,0.13,0.44,seam);
     for (const level of [y0+0.06,...levels.filter(h=>h>y0+0.18 && h<y1-0.18),y1-0.06]) {
@@ -293,6 +322,31 @@ function mediaBand(world, b, f, a, z, screen, yMax = f.high, entry) {
   }
   const [ax,,az] = xyz(f,a+0.10,y0,0.44), [bx,,bz] = xyz(f,z-0.10,y0,0.44);
   world.addRail(ax,az,bx,bz,y0,y1,0.13);
+}
+
+function mediaStairHall(b,f,a,z) {
+  // Street-facing glazed slot. The red stringer and handrail lie behind
+  // the continuous curtain-wall posts, between the two exposed landings.
+  const width = z-a;
+  if (width < 10 || f.low > 4.5 || f.high < 21) return;
+  const post = color('#434d4e'), landing = color('#c6beb1');
+  const run = (y,h,shade) => {
+    const x0 = a+1.06, x1 = z-0.94;
+    b.glass.quad(xyz(f,x0,y,0.052),xyz(f,x1,y+3.90,0.052),
+      xyz(f,x1,y+3.90+h,0.052),xyz(f,x0,y+h,0.052),shade);
+  };
+  run(4.36,0.39,color('#ac4d3a'));
+  run(5.50,0.067,post);
+  for (let j=0; j<=8; j++) {
+    block(b.metal,f,a+1.06+(width-2)*j/8,5.15+3.90*j/8,0.035,0.76,0.023,0.055,seam);
+  }
+  for (const level of [4.51,8.41,12.30,16.33,20.33]) {
+    block(b.trim,f,(a+z)/2,level,width,level===16.33 ? 1.05 : 0.26,0.055,0.06,landing);
+    plane(b.glow,f,a+0.08,z-0.08,level-0.27,level-0.20,landing,0.046);
+  }
+  for (let j=0; j<=8; j++) {
+    block(b.metal,f,a+0.06+(width-0.12)*j/8,11.61,0.075,22.18,0.088,0.135,post);
+  }
 }
 
 function buildMedia(world, group) {
@@ -346,6 +400,7 @@ function buildMedia(world, group) {
       } else {
         const entry = umin===0 ? mediaEntry((0.67-u0)/sign, (4.91-u0)/sign) : null;
         mediaBand(world,b,f,a,z,type === 'screen',type === 'screen' ? 22.98 : f.high,entry);
+        if (type === 'glass') mediaStairHall(b,f,a,z);
       }
     }
     block(b.metal,f,f.L/2,22.68,f.L,0.37,0.25,0.07,pale);
@@ -353,10 +408,25 @@ function buildMedia(world, group) {
   for (const part of parts) {
     const src = world.data.B[part.i];
     if (src.eastAudit === 'crown') {
-      const outer = offsetRing(part.ring,0.55);
+      const outer = mediaEave;
       addFlatPoly(b.roof,outer,[mediaSkylight],part.top+0.16,color('#d1d3cf'));
       addFlatPoly(b.wall,outer,null,part.top-0.14,color('#d2cec2'),false);
       addWalls(b.trim,outer,part.top-0.14,part.top+0.16,color('#d8dcda'),1);
+      indexCanopy(world,outer,part.top-0.14,part.top+0.16);
+      // The roof is supported outside the recessed sixth-floor curtain wall.
+      // https://web.mit.edu/campus-map/objimgs/object-E14.jpg
+      for (const [u,v] of [[1.04,6.32],[8.8,0.76],[22.9,0.76]]) {
+        const [x,z] = mediaAt(u,v);
+        const h = part.top-0.14-part.base;
+        addBox(b.trim,x,part.base+h/2,z,0.235,h,0.235,mediaCompass,pale);
+        world.addPost(x,z,part.base,part.base+h,0.13);
+      }
+      const lamp = color('#f5ebd2');
+      for (let i=0; i<23; i++) {
+        const d = i*1.95, angle = Math.min(Math.PI/2,d/8.48);
+        const [x,z] = mediaAt(8.6-8.48*Math.cos(angle)+Math.max(0,d-8.48*Math.PI/2),8.4-8.48*Math.sin(angle));
+        addBox(b.glow,x,part.top-0.15,z,0.18,0.035,0.18,mediaCompass,lamp);
+      }
       addFlatPoly(b.glass,mediaSkylight,null,part.top+0.145,color('#8eacb3'));
       for (let i = 0; i < 9; i++) {
         const [x,z] = mediaAt(14.87+1.52*i,12.42);
@@ -374,8 +444,8 @@ function buildMedia(world, group) {
 }
 
 function towerCurtain(b,f) {
-  const tone = color('#82715c');
-  plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#504c47'));
+  const tone = color('#443c35');
+  plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#262525'));
   const span = f.part.top - f.part.base - 0.76, floors = 27;
   const count = Math.max(1, Math.round(f.L / 2.23));
   const step = f.L / count, rise = span / floors;
@@ -393,17 +463,19 @@ function towerCurtain(b,f) {
       if (z-a < 0.08) continue;
       const lower = Math.min(8,Math.max(0,course + (hash1(col*1.31+course*0.23+f.z)>0.65 ? 1 : 0)));
       const c = color(bronze[lower]);
-      plane(b.metal,f,a,edge,bottom+0.034,top-0.058,c,0.135);
-      for (const rat of [0.17,0.49,0.80]) {
+      // Site 4's bronze rainscreen projects beyond the dark ribbon windows.
+      // https://www.wsp.com/en-us/projects/site-4-mit-kendall-square
+      block(b.metal,f,(a+edge)/2,(bottom+top)/2,edge-a,top-bottom-0.09,0.21,0.123,c);
+      for (const rat of [0.31,0.69]) {
         const u = a + (edge-a)*rat;
-        if (edge-a > 0.20) block(b.metal,f,u,(bottom+top)*0.5,0.046,top-bottom-0.07,0.07,0.174,c.clone().multiplyScalar(0.88));
+        if (edge-a > 0.20) block(b.metal,f,u,(bottom+top)*0.5,0.043,top-bottom-0.09,0.082,0.26,c.clone().multiplyScalar(0.79));
       }
       for (let k = 0; k < 3; k++) {
         const sill = Math.max(bottom,y0+k*rise), next = Math.min(top,y0+(k+1)*rise);
         glassPane(b,f,Math.max(a,split+0.028),z,sill+0.067,next-0.12,1,towerGlass,0.062,0.24);
       }
     }
-    if (Math.abs(top-y1) < 0.011) block(b.metal,f,(f.lo+f.hi)/2,top-0.035,f.hi-f.lo,0.068,0.22,0.11,tone);
+    if (Math.abs(top-y1) < 0.011) block(b.metal,f,(f.lo+f.hi)/2,top-0.03,f.hi-f.lo,0.13,0.36,0.17,tone);
   }
   plane(b.metal,f,f.lo,f.hi,Math.max(f.low,f.part.top-0.86),f.high,color('#a9a399'),0.07);
 }
@@ -431,17 +503,43 @@ function gridMasonry(b,f,profile) {
     if(y1-y0<0.4) continue;
     for(let n=0;n<width;n++) {
       const gap = profile.side ?? 0.12;
-      const a = Math.max(f.lo+0.055,n*step+pier/2+gap), z = Math.min(f.hi-0.055,(n+1)*step-pier/2-gap);
+      let a = Math.max(f.lo+0.055,n*step+pier/2+gap), z = Math.min(f.hi-0.055,(n+1)*step-pier/2-gap);
+      // Mudd's solid corner bay returns onto the lawn with a narrow stair light.
+      if (f.part.ref==='E17') {
+        if (f.nx< -0.95 && f.L>18 && n===width-1) continue;
+        if (f.nz>0.95 && f.L>40) {
+          if(n===0){ a=Math.max(a,step*0.59); z=Math.min(z,step*0.74); }
+          else if(k===floors-1){
+            if (n>2) continue;
+            if (n===2) z=Math.min(z,step*2.55);
+          }
+        }
+      }
       if(z-a<0.40) continue;
       if (profile.arch && k > 0) {
         const mid = (a+z)/2, half=(z-a)/2, rad=y1-y0;
-        for(let j=0;j<11;j++){
-          const s=a+(z-a)*j/11, t=a+(z-a)*(j+1)/11;
-          const arc = Math.sqrt(Math.max(0,1-(((s+t)/2-mid)/half)**2));
-          plane(b.glass,f,s,t,y0,y1-rad*0.28+rad*0.28*arc,historicGlass.clone().multiplyScalar(0.72+0.12*hash1(n*2.1+k)),0.035);
+        const head = (u) => y1-rad*0.16*((u-mid)/half)**2;
+        const tint=color('#344447').multiplyScalar(0.81+0.23*hash1(n*2.1+k));
+        for(let j=0;j<12;j++){
+          const s=a+(z-a)*j/12, t=a+(z-a)*(j+1)/12;
+          const p=xyz(f,s,head(s),0.041), q=xyz(f,t,head(t),0.041);
+          b.glass.quad(xyz(f,s,y0,0.041),xyz(f,t,y0,0.041),q,p,tint);
+          b.trim.quad(p,q,xyz(f,t,head(t)+0.10,0.041),xyz(f,s,head(s)+0.10,0.041),grid);
         }
-        for(let j=1;j<4;j++) block(b.metal,f,a+(z-a)*j/4,y0+(y1-y0)*0.40,0.037,(y1-y0)*0.80,0.026,0.043,dark);
-      } else glassPane(b,f,a,z,y0,y1,profile.divisions ?? (z-a>3.1?4:2),profile.glass ?? historicGlass,0.043,profile.cross ?? 0.64);
+        for(let j=1;j<6;j++) {
+          const u=a+(z-a)*j/6;
+          plane(b.metal,f,u-0.024,u+0.024,y0,head(u),dark,0.064);
+        }
+        for(let j=1;j<=3;j++)plane(b.metal,f,a,z,y0+rad*j/4,y0+rad*j/4+0.047,dark,0.064);
+        block(b.trim,f,mid,y0-0.065,z-a+0.21,0.13,0.22,0.09,stone);
+      } else {
+        const count = z-a<1.55 ? 1 : (profile.divisions ?? (z-a>3.1?4:2));
+        glassPane(b,f,a,z,y0,y1,count,profile.glass ?? historicGlass,0.043,profile.cross ?? 0.64);
+        if (profile.soffit) {
+          plane(b.metal,f,a,z,y1-0.18,y1,profile.soffit,0.057);
+          plane(b.trim,f,a,z,y0,y0+0.072,grid,0.057);
+        }
+      }
     }
   }
 }
@@ -531,7 +629,7 @@ function buildSite4(world,group) {
   const parts=['E37','E38'].flatMap(ref=>world.byRef.get(ref)?.parts || []);
   if (!parts.length) return;
   const b=newBuffers(world);
-  const historic = { brick:'#996950',frame:'#a37f67',bay:4.7,storey:4.2,beam:0.22,pier:0.53,side:0.19,sill:0.82,arch:true };
+  const historic = { brick:'#9e6e52',frame:'#9a735b',bay:4.7,storey:4.2,beam:0.22,pier:0.53,side:0.19,sill:0.82,arch:true,glass:color('#37484d') };
   for (const f of exposedFaces(world,parts)) {
     const src=world.data.B[f.part.i];
     if (src.eastAudit === 'roof plant') {
@@ -555,26 +653,44 @@ function buildSite4(world,group) {
     cap(b,part,part.top>40?color('#c7c7c0'):grayRoof,part.ref==='E37' && src.mat==='brick'?color('#9e7c68'):null);
     if(part.ref==='E38'&&part.top<6) site4RoofPlay(b,part);
   }
-  const main = { x:535.42,z:-290.38,tx:0.995,tz:0.100,nx:0.100,nz:-0.995,offset:0 };
-  const header=color('#484d4a');
-  block(b.wall,main,4.92,5.55,10.25,2.05,1.80,0.90,header);
-  for(let t=0;t<10;t+=0.228)block(b.metal,main,t,6.23,0.056,3.23,0.30,1.90,color('#686d69'));
+  // The two historic buildings meet at the Welcome Center. Center the
+  // canopy on the existing passage and keep its full width unobstructed.
+  // https://web.mit.edu/campus-map/objimgs/object-E38.jpg
+  const main = { x:538.95,z:-290.51,tx:0.995,tz:0.100,nx:0.100,nz:-0.995,offset:0 };
+  const header=color('#322f30'), fin=color('#454443'), bronzeTrim=color('#81705c');
+  block(b.wall,main,0,5.68,7.40,2.30,1.96,0.91,header);
+  const awning = [[-3.7,-0.07],[3.7,-0.07],[3.7,1.89],[-3.7,1.89]]
+    .flatMap(([u,d])=>{const [x,,z]=xyz(main,u,0,d);return [x,z];});
+  indexCanopy(world,awning,4.53,6.83);
+  for(let j=-11;j<=11;j++) {
+    block(b.metal,main,j*0.32,6.26,0.276,3.46,0.23,1.97,fin);
+    block(b.metal,main,j*0.32,4.51,0.276,0.05,2.07,1.04,fin);
+  }
+  for (const side of [-1,1]) {
+    const u=side*2.19;
+    block(b.metal,main,u,2.29,3.02,4.53,0.33,0.11,header);
+    glassPane(b,main,u-1.30,u+1.30,0.09,4.26,3,color('#556665'),0.29,0.64,0.25);
+    for (const jamb of [u-1.3,u+1.3]) block(b.metal,main,jamb,2.18,0.084,4.22,0.12,0.32,bronzeTrim);
+    block(b.metal,main,u,2.76,2.65,0.082,0.12,0.32,bronzeTrim);
+    for (const handle of [-0.50,0.50]) block(b.trim,main,u+handle,1.18,0.04,0.62,0.13,0.38,silver);
+  }
   if(typeof document!=='undefined'){
     const label='MIT WELCOME CENTER';
-    const lettering=new THREE.Mesh(new THREE.PlaneGeometry(8.45,0.72),new THREE.MeshBasicMaterial({
-      map:textTexture(label,{w:1024,h:98,font:'600 54px Arial',color:'#eceee9'}),transparent:true,depthWrite:false,
+    const lettering=new THREE.Mesh(new THREE.PlaneGeometry(6.97,0.88),new THREE.MeshBasicMaterial({
+      map:textTexture(label,{w:1024,h:112,font:'600 88px Arial',color:'#eceee9'}),transparent:true,depthWrite:false,
     }));
-    lettering.position.set(...xyz(main,4.92,6.20,2.075));
+    lettering.position.set(...xyz(main,0,5.40,2.115));
     lettering.rotation.y=Math.atan2(main.nx,main.nz);
     group.add(lettering);
   }
   finish(world,group,b);
 }
 
+// https://capitalprojects.mit.edu/projects/buildings-e17-and-e18
 const factoryProfiles = {
-  E17:{brick:'#946e60',frame:'#c4beaa',bay:7.4,storey:3.87,beam:0.36,pier:0.57,side:0.13,sill:1.06,divisions:4,cross:0.74},
-  E18:{brick:'#92705f',frame:'#bdb7a6',bay:6.6,storey:3.69,beam:0.34,pier:0.55,side:0.14,sill:0.99,divisions:4,cross:0.73},
-  E19:{brick:'#8d5a49',frame:'#89908c',bay:6.3,storey:3.62,beam:0.46,pier:0.62,side:0.18,sill:0.94,divisions:4,cross:0.24},
+  E17:{brick:'#81574f',frame:'#baae97',bay:7.4,storey:3.87,beam:0.55,pier:0.68,side:0.05,sill:0.52,header:0.42,divisions:4,cross:0.74,glass:color('#343b41'),soffit:color('#24282a')},
+  E18:{brick:'#865f54',frame:'#b5aa94',bay:6.6,storey:3.69,beam:0.53,pier:0.62,side:0.05,sill:0.54,header:0.40,divisions:4,cross:0.73,glass:color('#364047'),soffit:color('#272b2f')},
+  E19:{brick:'#875d50',frame:'#686e69',bay:6.3,storey:3.62,beam:0.46,pier:0.62,side:0.18,sill:0.94,divisions:4,cross:0.24,glass:color('#667475'),soffit:color('#3e4341')},
 };
 
 function buildFactories(world,group) {
@@ -600,12 +716,20 @@ function sash(b,f,center,y0,y1,width,depth,door=false) {
   const facing=Math.min(depth,0.026);
   plane(b.wall,f,a-rim,z+rim,y0-rim,y1+rim,lighterStone,facing);
   block(b.trim,f,center,y0-rim,width+rim*2,0.12,0.12,0.036,stone);
-  glassPane(b,f,a,z,y0,y1,door?2:1,historicGlass,0.037,door?0.76:0.44);
+  glassPane(b,f,a,z,y0,y1,door?2:1,color('#495556'),0.037,door?0.76:0.44);
   for(const offset of [-1,1]) {
     block(b.trim,f,center+offset*(width/2+rim/2),(y0+y1)/2,rim,y1-y0+rim*1.5,0.06,0.033,stone);
   }
   if (door) {
-    block(b.trim,f,center,y1+0.24,width+0.59,0.26,0.24,depth+0.13,lighterStone);
+    const leafTop = Math.min(y0+2.33,y1-0.41);
+    for (const t of [a,center,z]) block(b.trim,f,t,(y0+y1)/2,0.084,y1-y0,0.082,0.09,lighterStone);
+    for (const level of [y0+0.10,leafTop,y1]) block(b.trim,f,center,level,width,0.10,0.08,0.092,lighterStone);
+    for (const sign of [-1,1]) {
+      block(b.metal,f,center+sign*0.12,y0+0.99,0.041,0.32,0.075,0.11,color('#a6894e'));
+      block(b.trim,f,center+sign*(width/2+0.11),y1-0.07,0.23,0.55,0.31,0.16,stone);
+    }
+    block(b.trim,f,center,y1+0.24,width+0.84,0.26,0.53,depth+0.25,lighterStone);
+    block(b.trim,f,center,y1+0.11,width+0.66,0.093,0.45,depth+0.19,stone);
     return;
   }
   for (const r of [0.26,0.66,0.86]) block(b.trim,f,center,y0+(y1-y0)*r,width*0.97,0.043,0.021,0.054,color('#b5b5ac'));
@@ -626,12 +750,13 @@ function entryApron(world,b,f,center,width,height,steps,depth) {
 
 function builderStone(b,f) {
   plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#c4bcaa'));
-  for(let row=Math.ceil(f.low/0.73);row<f.high/0.73;row++){
+  // Shallow recessed joints must exceed the minimum drawable strip width.
+  for(let row=Math.ceil(f.low/0.73);row<(f.high-0.021)/0.73;row++){
     const y=row*0.73;
-    plane(b.wall,f,f.lo,f.hi,y,y+0.012,color('#a99f8e'),0.014);
+    plane(b.wall,f,f.lo,f.hi,y,y+0.020,color('#a99f8e'),0.014);
     for(let t=(row%2)*0.82+0.78;t<f.L-0.15;t+=1.64){
-      if(t<f.lo||t>f.hi)continue;
-      plane(b.wall,f,t,t+0.012,y,Math.min(y+0.73,f.high),color('#aba08f'),0.014);
+      if(t<f.lo||t+0.016>f.hi)continue;
+      plane(b.wall,f,t,t+0.016,y+0.020,Math.min(y+0.73,f.high),color('#aba08f'),0.014);
     }
   }
 }
@@ -651,7 +776,7 @@ function grayHouse(world,group) {
     }
     builderStone(b,f);
     const isMain=f.part.base<1;
-    const count=f.L>23?7:Math.max(1,Math.round(f.L/(isMain?3.35:3.85)));
+    const count=f.L>23?7:Math.max(1,Math.round(f.L/(isMain?3.35:4.40)));
     const step=f.L/count;
     for(let j=0;j<count;j++){
       const u=(j+0.5)*step, w=Math.min(isMain?1.58:1.83,step*0.57);
@@ -677,9 +802,10 @@ function grayHouse(world,group) {
     if (isMain && f.L>23) for (const ratio of [0.29,0.71]) {
       const t=f.L*ratio;
       if(t<f.lo+0.32||t>f.hi-0.32)continue;
-      block(b.trim,f,t,4.56,0.51,7.39,0.21,0.093,lighterStone);
-      for(let l=-2;l<=2;l++)block(b.trim,f,t+l*0.081,4.61,0.028,7.0,0.032,0.204,stone);
-      block(b.trim,f,t,8.33,0.68,0.21,0.28,0.15,lighterStone);
+      block(b.trim,f,t,4.92,0.61,8.35,0.26,0.125,lighterStone);
+      for(let l=-2;l<=2;l++)block(b.trim,f,t+l*0.10,4.92,0.046,8.30,0.033,0.26,stone);
+      block(b.trim,f,t,9.10,0.84,0.25,0.35,0.17,lighterStone);
+      block(b.trim,f,t,0.63,0.79,0.46,0.35,0.17,stone);
     }
   }
   for(const part of parts)cap(b,part,grayRoof,part.top>7?stone:null,0.12);
@@ -747,40 +873,81 @@ function seniorHouse(world,group) {
   const parts=world.byRef.get('E2')?.parts || [];
   if(!parts.length)return;
   const b=newBuffers(world);
-  const facing=exposedFaces(world,parts);
+  // The wings split an otherwise unbroken facade at 14.5 m, right through
+  // the fifth-floor windows. Join only spans with identical exposed edges.
+  const facing=[];
+  for (const f of exposedFaces(world,parts)) {
+    const prev=facing.at(-1);
+    if(prev && prev.part===f.part && prev.x===f.x && prev.z===f.z &&
+       prev.lo===f.lo && prev.hi===f.hi && prev.high===f.low) prev.high=f.high;
+    else facing.push(f);
+  }
   const historicEntry=facing.find((f)=>f.part.top>19&&f.nz < -0.84&&f.L>12 && f.low<1);
-  const brick=color('#b0a58d'), base=color('#a8a291');
+  const brick=color('#bbac9b'), base=color('#b5afa1'), joint=color('#766e64');
   for(const f of facing){
     plane(b.brick,f,f.lo,f.hi,f.low,f.high,brick);
+    const endPavilion=f.part.top===11.5 && f.L>8 && f.L<9.5 &&
+      ((f.nz>0.90 && f.x>460) || (f.nx< -0.90 && f.x<394));
     const storeys=f.part.top>19?6:f.part.top<13?3:4;
     const rise=(f.part.top-0.65)/storeys;
-    const count=Math.max(1,Math.round(f.L/2.98)), step=f.L/count;
+    const count=f===historicEntry ? 5 : Math.max(1,Math.round(f.L/2.98)), step=f.L/count;
     const yBase=3.54;
     if(f.low<0.08) {
       plane(b.wall,f,f.lo,f.hi,f.low,Math.min(f.high,yBase),base,0.018);
-      for(let y=0.38;y<Math.min(f.high,yBase);y+=0.42) plane(b.trim,f,f.lo,f.hi,y,y+0.012,color('#918979'),0.023);
+      for(let y=0.38;y<Math.min(f.high,yBase)-0.03;y+=0.42) plane(b.trim,f,f.lo,f.hi,y,y+0.025,joint,0.03);
+    }
+    if (f===historicEntry) {
+      for (const y of [13.82,14.48]) block(b.trim,f,f.L/2,y,f.L,0.19,0.27,0.114,lighterStone);
+    }
+    // The three-storey end walls have blind stone niches flanking the
+    // center sash. The long dormitory wings use regular windows instead.
+    if(endPavilion) {
+      plane(b.wall,f,0,f.L,yBase,f.high,stone,0.016);
+      for(const t of [0.46,f.L-0.46])block(b.trim,f,t,7.07,0.62,6.96,0.24,0.095,lighterStone);
+      for(const level of [3.82,10.57])block(b.trim,f,f.L/2,level,f.L,0.22,0.23,0.098,lighterStone);
+      for(const level of [4.28,7.74])block(b.trim,f,f.L/2,level,1.95,0.18,0.26,0.13,lighterStone);
     }
     for(const y of [yBase,f.part.top-0.62,f.part.top+0.02]){
       if(y<f.low+0.03||y>f.high+0.035)continue;
       block(b.trim,f,(f.lo+f.hi)/2,y,f.hi-f.lo,0.15,0.18,0.09,lighterStone);
     }
     for(let row=0;row<storeys;row++){
-      const bottom=row*rise+0.94,top=bottom+Math.min(1.62,rise*0.62);
+      const bottom=row*rise+(row===4?1.22:0.94),top=bottom+(row===5 ? 1.00 : Math.min(1.62,rise*0.62));
       if(bottom<f.low+0.058||top>f.high-0.12)continue;
       for(let q=0;q<count;q++){
         const u=(q+0.5)*step;
         if(u-0.72<f.lo||u+0.72>f.hi)continue;
+        if(endPavilion && row>0 && q!==1) {
+          if(row===2)continue;
+          const shadow=color('#918473');
+          const arch=(t)=>xyz(f,u+0.58*Math.cos(t),6.44+0.58*Math.sin(t),0.041);
+          plane(b.wall,f,u-0.58,u+0.58,4.07,6.44,color('#a9a08d'),0.041);
+          for(let i=0;i<12;i++)b.trim.tri(...xyz(f,u,6.44,0.041),...arch(i*Math.PI/12),...arch((i+1)*Math.PI/12),shadow);
+          continue;
+        }
         if(f===historicEntry&&row===0&&q===Math.floor(count/2)){
-          sash(b,f,u,0.48,2.75,1.68,0.073,true);
+          sash(b,f,u,0.63,2.96,1.68,0.073,true);
         } else {
           const w=f.L<7?1.11:1.16;
-          glassPane(b,f,u-w/2,u+w/2,bottom,top,1,color('#566976'),0.037,0.40);
-          block(b.trim,f,u,bottom-0.05,w+0.18,0.08,0.12,0.066,lighterStone);
+          glassPane(b,f,u-w/2,u+w/2,bottom,top,1,color('#444b50'),0.037,0.47);
+          block(b.trim,f,u,bottom-0.05,w+0.21,0.10,0.21,0.095,lighterStone);
+          plane(b.trim,f,u-w/2,u+w/2,bottom+0.46*(top-bottom),bottom+0.50*(top-bottom),color('#2d2929'),0.056);
+          if (f===historicEntry || row===0) {
+            block(b.trim,f,u,top+0.055,w+0.21,0.11,0.135,0.061,stone);
+          }
         }
       }
     }
     if(f.high>f.part.top-0.08){
-      for(let q=f.lo+0.19;q<f.hi-0.10;q+=0.46) block(b.trim,f,q,f.part.top-0.44,0.085,0.13,0.15,0.082,lighterStone);
+      // Recessed grilles below the cornice on the two end pavilions and
+      // the raised center of the Amherst Street facade.
+      const y=f.part.top-0.37;
+      for (let q=0;q<count;q++) {
+        const u=(q+0.5)*step;
+        if(u-0.66<f.lo||u+0.66>f.hi)continue;
+        plane(b.trim,f,u-0.63,u+0.63,y-0.15,y+0.15,joint,0.033);
+        for(let j=-4;j<=4;j++)plane(b.trim,f,u+j*0.14-0.024,u+j*0.14+0.024,y-0.15,y+0.15,lighterStone,0.055);
+      }
     }
   }
   for(const part of parts)cap(b,part,color('#babcb3'),lighterStone,0.11);
@@ -791,8 +958,12 @@ function seniorHouse(world,group) {
     addFlatPoly(b.roof,roof,null,7.6,grayRoof);
     addFlatPoly(b.trim,roof,null,7.13,stone,false);
     addWalls(b.trim,roof,7.13,7.60,lighterStone,1);
+    indexCanopy(world,roof,7.13,7.60);
+    block(b.trim,f,m,7.46,9.60,0.16,2.52,1.19,stone);
+    block(b.trim,f,m,7.86,9.36,0.12,0.19,2.17,lighterStone);
+    for(let i=-21;i<=21;i++)block(b.trim,f,m+i*0.216,7.70,0.096,0.21,0.15,2.17,lighterStone);
     entryApron(world,b,f,m,8.60,0.63,4,2.88);
-    const geometry=new THREE.CylinderGeometry(0.232,0.297,6.39,16);
+    const geometry=new THREE.CylinderGeometry(0.262,0.325,6.39,16);
     const material=new THREE.MeshStandardMaterial({color:'#b8aa90',roughness:0.84});
     for(const t of [-3.47,-1.20,1.20,3.47]){
       const column=new THREE.Mesh(geometry,material), [x,y,z]=xyz(f,m+t,3.95,1.99);
@@ -811,7 +982,7 @@ export function buildEastBuildingAudit(world) {
   const root=new THREE.Group();
   root.name='East Campus reference exteriors';
   world.group.add(root);
-  let mediaGlow;
+  let mediaGlow, gatewayGlow;
   for(const [name,build] of [['E14 Media Lab',buildMedia],['E37–E38 Kendall Gateway',buildSite4],
     ['E28 MIT Museum at the Gambrill Center',buildKendallMuseum],['Kendall/MIT South Headhouse',buildKendallTransit],
     ['E17–E19 Ames and Main Street',buildFactories],['E1 Gray House',grayHouse],['E2 70 Amherst',seniorHouse],
@@ -823,8 +994,12 @@ export function buildEastBuildingAudit(world) {
     root.add(group);
     const lighting=build(world,group);
     if(name==='E14 Media Lab')mediaGlow=lighting;
+    if(name==='E15 Wiesner Building')gatewayGlow=lighting;
   }
-  return { update(night) { if(mediaGlow)mediaGlow.emissiveIntensity=0.03+night*0.21; } };
+  return { update(night) {
+    if(mediaGlow)mediaGlow.emissiveIntensity=0.012+night*0.39;
+    if(gatewayGlow)gatewayGlow.emissiveIntensity=0.012+night*0.49;
+  } };
 }
 
 function sloanGardenEntry(world,group) {
@@ -875,11 +1050,11 @@ function sloanGardenEntry(world,group) {
     {roughness:.33,metalness:.20,transparent:true,opacity:.52,depthWrite:false,side:THREE.DoubleSide},false);
 }
 
-function panelJoints(b,f,spacing,course,tone,width=0.012) {
-  for(let y=Math.ceil(f.low/course)*course;y<f.high-0.02;y+=course) {
+function panelJoints(b,f,spacing,course,tone,width=0.022) {
+  for(let y=Math.ceil(f.low/course)*course;y<f.high-width;y+=course) {
     plane(b.trim,f,f.lo,f.hi,y,y+width,tone,0.028);
   }
-  for(let t=Math.ceil(f.lo/spacing)*spacing;t<f.hi-0.012;t+=spacing) {
+  for(let t=Math.ceil(f.lo/spacing)*spacing;t<f.hi-width;t+=spacing) {
     plane(b.trim,f,t,t+width,f.low,f.high,tone,0.028);
   }
 }
@@ -920,6 +1095,15 @@ function wiesner(world,group) {
       if(f.L>2.4&&f.nz>-0.80)glassPane(b,f,f.lo+0.36,f.hi-0.34,f.low+0.43,f.high-0.38,Math.max(1,Math.round((f.hi-f.lo)/1.50)),color('#56646a'),0.038,0.83);
       continue;
     }
+    // Pei's corner overhang wraps around a recessed, glazed lobby.
+    // https://listart.mit.edu/art-artists/wiesner-building-1985
+    if (f.low<0.5 && f.nz< -0.89 && f.L>18 && f.L<19 && f.x>360) {
+      glassPane(b,f,f.lo+0.17,f.hi-0.19,1.22,5.37,11,color('#4e5751'),0.036,0.68,0.53);
+      for (let i=0;i<=11;i++){
+        const t=f.lo+0.17+(f.hi-f.lo-0.36)*i/11;
+        block(b.metal,f,t,3.29,0.074,4.15,0.107,0.094,seam);
+      }
+    }
     for(const [y0,y1] of [[5.75,6.89],[10.15,11.29],[14.55,15.67]]){
       if(f.low>y0+0.07||f.high<y1-0.06)continue;
       const continuous=f.L<1.3;
@@ -949,7 +1133,7 @@ function wiesner(world,group) {
   if (gatewayRoof && gatewayPier) {
     const concrete=color('#b4a68a'), joint=color('#a5967c');
     addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.top,concrete);
-    addFlatPoly(b.trim,gatewayRoof.ring,null,gatewayRoof.base,joint,false);
+    addFlatPoly(b.glow,gatewayRoof.ring,null,gatewayRoof.base,joint,false);
     addWalls(b.trim,gatewayRoof.ring,gatewayRoof.base,gatewayRoof.top,concrete,1);
     addWalls(b.trim,gatewayPier.ring,gatewayPier.base,gatewayPier.top,concrete,1);
     addFlatPoly(b.trim,gatewayPier.ring,null,gatewayPier.top,concrete);
@@ -962,14 +1146,16 @@ function wiesner(world,group) {
     world.addRail(x-.406*.38,z-.914*.38,x+.406*.38,z+.914*.38,base,gatewayRoof.base,1.24);
   }
   layer(group,panels,'Rounded white aluminum curtain wall panels',{},true,wiesnerPanels());
-  finish(world,group,b);
+  const glow=finish(world,group,b);
+  glow.emissive.set('#ed9b40');
+  return glow;
 }
 
 function muckley(world,group) {
   const parts=world.byRef.get('E40')?.parts || [];
   if(!parts.length)return;
   const b=newBuffers(world);
-  const brick=color('#895943');
+  const brick=color('#845744'), reveal=color('#b8a586');
   for(const f of exposedFaces(world,parts)){
     if(f.part.base>10) {
       plane(b.metal,f,f.lo,f.hi,f.low,f.high,color('#788181'));
@@ -984,8 +1170,13 @@ function muckley(world,group) {
       for(let j=0;j<count;j++){
         const a=Math.max(f.lo+0.07,j*unit+0.27),z=Math.min(f.hi-0.06,(j+1)*unit-0.24);
         if(z-a<0.65)continue;
-        glassPane(b,f,a,z,y0,y1,Math.max(1,Math.round((z-a)/1.15)),color(k===0?'#495752':'#545d5b'),0.052,0.21);
-        block(b.trim,f,(a+z)/2,y0-0.035,z-a+0.07,0.068,0.087,0.038,color('#a09778'));
+        const count=Math.max(1,Math.round((z-a)/1.15));
+        glassPane(b,f,a,z,y0,y1,count,color(k===0?'#383637':'#384044'),0.052,0.21);
+        for(let n=1;n<count;n++){
+          const t=a+(z-a)*n/count;
+          plane(b.trim,f,t-0.047,t+0.047,y0,y1,reveal,0.071);
+        }
+        block(b.trim,f,(a+z)/2,y0-0.049,z-a+0.07,0.098,0.13,0.046,reveal);
       }
     }
   }
@@ -994,12 +1185,12 @@ function muckley(world,group) {
 }
 
 const officeProfiles = {
-  NE18:{ wall:'#8f5c51', glazing:'#626e73', roof:'#a3a6a1', count:13, bay:2.84, ratio:0.50 },
-  NE36:{ wall:'#946c60', glazing:'#7894a1', roof:'#a4a5a1', count:6, bay:4.83, ratio:0.83 },
-  NE45:{ wall:'#b0ada1', glazing:'#688394', roof:'#a3a9a6', count:8, bay:2.32, ratio:0.82 },
-  NE47:{ wall:'#c2bcaa', glazing:'#50626b', roof:'#96988d', count:10, bay:3.09, ratio:0.57 },
-  NE48:{ wall:'#d0cbbb', glazing:'#5e7a80', roof:'#687071', count:5, bay:3.0, ratio:0.62 },
-  NE49:{ wall:'#c5c1b1', glazing:'#5b7374', roof:'#646e70', count:6, bay:3.20, ratio:0.61 },
+  NE18:{ wall:'#834e48', glazing:'#424b4f', roof:'#a3a6a1', count:13, bay:2.84, ratio:0.60 },
+  NE36:{ wall:'#845749', glazing:'#506b77', roof:'#a4a5a1', count:6, bay:4.83, ratio:0.83 },
+  NE45:{ wall:'#baa382', glazing:'#536f76', roof:'#a3a9a6', count:8, bay:2.32, ratio:0.71 },
+  NE47:{ wall:'#b7b3a9', glazing:'#293439', roof:'#96988d', count:10, bay:3.09, ratio:0.49 },
+  NE48:{ wall:'#c3bdad', glazing:'#384e52', roof:'#687071', count:5, bay:3.0, ratio:0.62 },
+  NE49:{ wall:'#c7c2b9', glazing:'#394f50', roof:'#646e70', count:6, bay:3.20, ratio:0.61 },
 };
 
 function broadway105(b,f,profile) {
@@ -1016,11 +1207,45 @@ function broadway105(b,f,profile) {
       glassPane(b,f,a,z,bottom,top,Math.max(1,Math.round((z-a)/1.31)),row<2?color('#546b70'):glass,0.044,row<2?0.71:0.36);
       if (row < 2 && i > 0) {
         const u=i*step;
-        if(u>f.lo+0.28&&u<f.hi-0.28) block(b.brick,f,u,(bottom+top)/2,0.53,top-bottom,0.28,0.086,color('#8d6150'));
+        if(u>f.lo+0.36&&u<f.hi-0.36) {
+          block(b.brick,f,u,(bottom+top)/2,0.70,top-bottom,0.41,0.14,color('#825440'));
+          block(b.trim,f,u,bottom+0.69,0.72,0.18,0.42,0.15,concrete);
+        }
       }
     }
     if(top<f.high-0.08)block(b.trim,f,(f.lo+f.hi)/2,top+0.17,f.hi-f.lo,slab,0.20,0.106,concrete);
   }
+}
+
+// 300 Technology Square: a glass prow wraps the splayed Main Street corner.
+// https://commons.wikimedia.org/wiki/File:300_Technology_Square_(MIT_Building_NE45),_Cambridge,_Massachusetts.jpg
+function techSquareCorner(world,b,f) {
+  const frame=color('#7c959b'), glazing=color('#456d80');
+  const count=Math.max(1,Math.round(f.L/1.33)), rise=f.part.wallTop/8;
+  plane(b.metal,f,f.lo,f.hi,f.low,f.high,frame);
+  for(let row=0;row<8;row++){
+    const y0=rise*row, y1=y0+rise;
+    glassPane(b,f,f.lo,f.hi,y0+0.08,y1-0.07,count,glazing,0.034,0.72);
+    plane(b.metal,f,f.lo,f.hi,y1-0.97,y1-0.04,color('#60767e'),0.061);
+    block(b.trim,f,f.L/2,y1-0.095,f.L,0.12,0.24,0.067,frame);
+  }
+  for(let i=0;i<=count;i++){
+    block(b.metal,f,f.L*i/count,f.high/2,0.068,f.high,0.14,0.103,silver);
+  }
+  if(f.nz<0.95)return;
+  const y=f.high+0.77, mid=f.L/2;
+  const roof=[[-0.68,-5.0],[f.L+0.68,-5.0],[f.L+0.68,2.40],[-0.68,2.40]]
+    .flatMap(([t,d])=>{const [x,,z]=xyz(f,t,0,d);return [x,z];});
+  indexCanopy(world,roof,y-0.13,y+0.15);
+  block(b.metal,f,mid,y+0.05,f.L+1.36,0.20,7.4,-1.30,frame);
+  for(let i=0;i<=6;i++){
+    const u=-0.57+i*(f.L+1.14)/6;
+    block(b.trim,f,u,y-0.12,0.16,0.17,7.40,-1.30,seam);
+    if (i===1||i===5) for(const d of [-0.41,-4.47]){
+      block(b.metal,f,u,y-0.47,0.19,0.64,0.19,d,seam);
+    }
+  }
+  for(let i=0;i<=5;i++)block(b.trim,f,mid,y-0.11,f.L+1.36,0.16,0.16,2.30-i*1.44,seam);
 }
 
 function officeMassing(b,f,profile) {
@@ -1029,7 +1254,8 @@ function officeMassing(b,f,profile) {
   const t0=f.part.base, rise=height/rows, w=profile.bay, n=Math.max(1,Math.round(f.L/w)), unit=f.L/n;
   const shell=f.part.ref==='NE18'?b.brick:b.wall;
   plane(shell,f,f.lo,f.hi,f.low,f.high,color(profile.wall));
-  if(f.part.ref!=='NE18')panelJoints(b,f,unit,0.83,color(profile.wall).multiplyScalar(0.84));
+  if(f.part.ref!=='NE18')panelJoints(b,f,unit,0.83,color(profile.wall).multiplyScalar(0.67));
+  const mainStreet = f.part.ref==='NE18' && f.nz>0.95 && f.L>40;
   for(let k=0;k<rows;k++) {
     const a0=t0+k*rise;
     const lower=Math.max(f.low+0.04,a0+(k===0?0.40:0.73)),top=Math.min(f.high-0.07,a0+rise-0.51);
@@ -1039,7 +1265,18 @@ function officeMassing(b,f,profile) {
       const a=Math.max(f.lo+0.05,(j+(1-ratio)/2)*unit),z=Math.min(f.hi-0.05,(j+(1+ratio)/2)*unit);
       if(z-a<0.34)continue;
       const tone=color(profile.glazing).multiplyScalar(0.92+0.16*hash1(f.x*7.3+j*7.7+k));
-      glassPane(b,f,a,z,lower,top,ratio>0.78?2:1,tone,0.045,k===0?0.81:0.28);
+      const lobby=k===0 && mainStreet && j>=1 && j<=4;
+      const span=lobby ? unit*0.17 : 0;
+      glassPane(b,f,a-span,z+span,lobby?0.08:lower,top,lobby || ratio>0.78?2:1,tone,0.045,k===0?0.81:0.28);
+      if(lobby) {
+        for(const side of [-1,1])block(b.metal,f,(a+z)/2+side*0.11,1.10,0.04,0.45,0.072,0.092,silver);
+      } else if(f.part.ref==='NE18') {
+        plane(b.trim,f,a,z,lower+0.10,lower+0.19,color('#ba9381'),0.061);
+        plane(b.trim,f,(a+z)/2-0.036,(a+z)/2+0.036,lower,top,seam,0.068);
+      }
+      if(k===0 && f.part.ref!=='NE18' && j>0 && j*unit>f.lo+0.14 && j*unit<f.hi-0.14) {
+        block(b.wall,f,j*unit,(lower+top)/2,0.28,top-lower,0.21,0.082,color(profile.wall));
+      }
     }
     if(k>0 && f.part.ref==='NE18')plane(b.trim,f,f.lo,f.hi,lower-0.18,lower-0.125,color('#956c5c'),0.055);
   }
@@ -1069,12 +1306,12 @@ function broadwayWall(b,f,src) {
   }
   const addition=src.eastAudit==='glazed addition';
   plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#aeb2b0'));
-  const levels=addition?[14.25,16.77,19.625]:[0,4.86,8.2,11.36,14.25];
-  const frame=color('#5b737e'), pane=color('#7b98a6');
+  const levels=addition?[14.25,16.77,19.625]:[0,5.36,9.8,14.25];
+  const frame=color('#425459'), pane=color('#48616e');
   const left=f.lo+0.09, right=f.hi-0.09;
   const bays=Math.max(1,Math.round((right-left)/1.23)), pitch=(right-left)/bays;
   for(let k=1;k<levels.length;k++){
-    const y0=Math.max(f.low+0.06,levels[k-1]+0.26),y1=Math.min(f.high-0.03,levels[k]-0.23);
+    const y0=Math.max(f.low+0.06,levels[k-1]+(addition||k===1?0.26:1.16)),y1=Math.min(f.high-0.03,levels[k]-0.23);
     if(y1-y0<0.42||right-left<0.21)continue;
     const transom=y0+(y1-y0)*(k===1?0.73:0.38);
     plane(b.trim,f,left,right,y0,y1,frame,0.021);
@@ -1102,6 +1339,7 @@ function eastOffices(world,group) {
       }
     } else if(f.part.ref==='E70')broadwayWall(b,f,src);
     else if(f.part.ref==='NE36')broadway105(b,f,officeProfiles.NE36);
+    else if(f.part.ref==='NE45' && f.z>=-381.71 && f.x>=43.39 && (f.z> -381 || f.z+f.tz*f.L> -381))techSquareCorner(world,b,f);
     else officeMassing(b,f,officeProfiles[f.part.ref]);
   }
   for(const part of parts){
@@ -1151,7 +1389,7 @@ function whitaker(world,group) {
     }
     const targeted=f.part.ref==='E25' && f.nx < -0.74 && f.x>448 && f.x<452 && f.z>=-214 && f.z<-193 && f.L>8;
     if(targeted&&(!portholeWall||f.hi-f.lo>portholeWall.hi-portholeWall.lo))portholeWall=f;
-    plane(b.brick,f,f.lo,f.hi,f.low,f.high,color('#9d5748'));
+    plane(b.brick,f,f.lo,f.hi,f.low,f.high,color('#805448'));
     const rows=Math.max(1,Math.round(f.part.top/3.91)), step=Math.max(1,Math.round(f.L/3.44));
     const w=f.L/step;
     for(let k=0;k<rows;k++){
@@ -1162,15 +1400,19 @@ function whitaker(world,group) {
         if(targeted && Math.abs(t-f.L*0.63)<2.27)continue;
         const a=Math.max(f.lo+0.09,t-w*0.34),z=Math.min(f.hi-0.09,t+w*0.34);
         if(z-a<0.30)continue;
-        let c=color('#657370');
-        if(k===0)c=color('#637b79');
+        const c=color(k===0?'#455152':'#383f41');
         const sill = k===0 ? Math.max(y0,...[a,(a+z)/2,z].map((u)=>{
           const [gx,,gz]=xyz(f,u,0,0.19);
           return world.gradeAt(gx,gz)+0.19;
         })) : y0;
         if (y1-sill<0.66) continue;
-        glassPane(b,f,a,z,sill,y1,(z-a)>1.75?2:1,c,0.052,0.42);
-        block(b.trim,f,(a+z)/2,sill-0.051,z-a+0.11,0.102,0.12,0.044,color('#af9d81'));
+        const count=(z-a)>1.75?2:1;
+        glassPane(b,f,a,z,sill,y1,count,c,0.052,0.42);
+        for (let n=0;n<=count;n++){
+          const t=a+(z-a)*n/count;
+          plane(b.trim,f,t-0.068,t+0.068,sill,y1,stone,0.074);
+        }
+        block(b.trim,f,(a+z)/2,sill-0.067,z-a+0.26,0.134,0.24,0.095,stone);
       }
     }
     if(f.high>f.part.top-0.07)block(b.trim,f,(f.lo+f.hi)/2,f.part.top-0.20,f.hi-f.lo,0.18,0.16,0.068,color('#986e52'));
@@ -1199,7 +1441,13 @@ function whitaker(world,group) {
       }
     }
     const [westLo,westRidge,westHi]=whitakerWest, [eastLo,eastRidge,eastHi]=whitakerEast;
-    b.glass.tri(...westHi,...westLo,...westRidge,color('#a7bbb3'));
+    b.glass.tri(...westHi,...westLo,...westRidge,color('#92aaaa'));
+    // Carry the curtain-wall mullions up to the sloping edge of the gable.
+    for(let i=1;i<8;i++){
+      const P=coord(westHi,westLo,i/8);
+      const height=(westRidge[1]-P[1])*(1-Math.abs(1-i/4));
+      addBox(b.metal,P[0]-0.065,P[1]+height/2,P[2],0.12,height,0.115,0,seam);
+    }
     b.glass.tri(...eastLo,...eastHi,...eastRidge,color('#a7bbb3'));
   }
   if(portholeWall){

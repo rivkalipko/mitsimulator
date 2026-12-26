@@ -54,7 +54,7 @@ function cylAlong(acc, x, y, z, r, len, ax, az, col, seg = 16) {
   for (let k = 0; k < seg; k++) {
     const a0 = pt(k, -len / 2), a1 = pt(k + 1, -len / 2), b0 = pt(k, len / 2), b1 = pt(k + 1, len / 2);
     acc.tri(...a0, ...b0, ...b1, col); acc.tri(...a0, ...b1, ...a1, col);
-    acc.tri(x - ax * len / 2, y, z - az * len / 2, ...a1, ...a0, col); acc.tri(x + ax * len / 2, y, z + az * len / 2, ...b0, ...b1, col);
+    acc.tri(x - ax * len / 2, y, z - az * len / 2, ...a0, ...a1, col); acc.tri(x + ax * len / 2, y, z + az * len / 2, ...b1, ...b0, col);
   }
 }
 // fluted Ionic column with entasis, Attic base, volute capital and abacus
@@ -85,7 +85,8 @@ function ionicColumn(acc, world, F, t, d, y0, h, r) {
   for (const side of [-1, 1]) {
     const [vx, vz] = F.at(t + side * r * 1.08, d);
     cylAlong(acc, vx, top + 0.5, vz, 0.34 * (r / 0.8), r * 1.9, -F.ux, -F.uz, STONE_L);
-    cylAlong(acc, vx + F.fx * side * 0.02, top + 0.5, vz + F.fz * side * 0.02, 0.16 * (r / 0.8), r * 1.95, -F.ux, -F.uz, STONE_D, 10);
+    cylAlong(acc, vx + F.fx * side * 0.02, top + 0.5, vz + F.fz * side * 0.02, 0.225 * (r / 0.8), r * 1.95, -F.ux, -F.uz, STONE_D);
+    cylAlong(acc, vx, top + 0.5, vz, 0.11 * (r / 0.8), r * 1.99, -F.ux, -F.uz, STONE_L, 12);
   }
   solidFacadeBox(acc, world, F, t, d, top + 0.72, r * 2.0, 0.22, r * 1.8, STONE);
   solidFacadeBox(acc, world, F, t, d, top + capH - 0.12, r * 2.55, 0.24, r * 2.55, STONE_L);
@@ -106,9 +107,10 @@ function tuscanColumn(acc, F, t, d, y0, h, r, col = STONE, colD = STONE_D, colL 
 function inscription(group, text, F, t, d, y, w, h, opts = {}) {
   const c = document.createElement('canvas'); const W = 2048, H = Math.round(2048 * h / w); c.width = W; c.height = Math.max(64, H);
   const g = c.getContext('2d'); g.clearRect(0, 0, W, c.height);
-  let size = c.height * 0.72; g.font = `600 ${size}px Cinzel, "Times New Roman", serif`;
+  const type = opts.incised ? '400' : '600';
+  let size = c.height * 0.72; g.font = `${type} ${size}px Cinzel, "Times New Roman", serif`;
   const sp = opts.spacing ?? 0.18; const measure = () => [...text].reduce((s, ch) => s + g.measureText(ch).width, 0) + sp * size * (text.length - 1);
-  while (measure() > W * 0.98 && size > 8) { size *= 0.95; g.font = `600 ${size}px Cinzel, "Times New Roman", serif`; }
+  while (measure() > W * 0.98 && size > 8) { size *= 0.95; g.font = `${type} ${size}px Cinzel, "Times New Roman", serif`; }
   let x = (W - measure()) / 2; const yb = c.height / 2 + size * 0.36;
   for (const ch of text) {
     g.fillStyle = 'rgba(255,250,240,0.35)'; g.fillText(ch, x + size * 0.03, yb + size * 0.04);
@@ -124,6 +126,174 @@ function doorLeaves(acc, F, t, y0, w, h, col) {
   fbox(acc, F, t, 0.05, y0 + h / 2 + 0.15, w + 0.5, h + 0.3, 0.12, C('#3a3328'));
   fbox(acc, F, t - w / 4, 0.1, y0 + h / 2, w / 2 - 0.04, h, 0.1, col); fbox(acc, F, t + w / 4, 0.1, y0 + h / 2, w / 2 - 0.04, h, 0.1, col);
   for (const s of [-1, 1]) for (const k of [0.3, 0.7]) fbox(acc, F, t + s * w / 4, 0.16, y0 + h * k, w / 2 - 0.35, h * 0.32, 0.03, col.clone().multiplyScalar(0.8));
+}
+
+// Hayden's Memorial Drive reading rooms have two tiers of projecting,
+// three-light windows with glazed returns. MIT Libraries and the List Center
+// photographs show the stone name panel sitting above a dark continuous eave.
+function haydenReadingRooms(group, world, stone, light, f, F) {
+  // Kennedy & Violich's second-floor plan shows six projected bays
+  // between the two wider, flush end windows.
+  const count = 8, pitch = f.L / count;
+  const sill = 1.13, head = f.top - 0.97, middle = (sill + head) / 2;
+  const trim = C('#c7c5b2'), stoneFace = C('#c6b69f');
+  fbox(stone, F, 0, -0.025, (head + sill) / 2, f.L, head - sill + 0.22, 0.13, stoneFace);
+  fbox(stone, F, 0, 0.45, head + 0.135, f.L + 0.12, 0.22, 1.18, C('#797260'));
+  fbox(stone, F, 0, 0.44, head + 0.015, f.L + 0.08, 0.11, 1.13, STONE_L);
+  fbox(stone, F, 0, 0.27, head + 0.78, f.L * 0.57, 1.11, 0.74, stoneFace);
+  inscription(group, 'CHARLES HAYDEN MEMORIAL LIBRARY', F, 0, 0.655, head + 0.78,
+    f.L * 0.53, 0.83, { incised: true, spacing: 0.82, color: 'rgba(85,72,58,0.89)' });
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) * pitch - f.L / 2;
+    const projects = i > 0 && i < count - 1;
+    const w = pitch * (projects ? 0.57 : 0.79), depth = projects ? 0.89 : 0.085;
+    for (const y of [sill, middle, head - 0.14]) {
+      fbox(stone, F, t, depth / 2, y, w + 0.12, 0.32, depth + 0.15, trim);
+    }
+    for (const [lo, hi] of [[sill + 0.16, middle - 0.16], [middle + 0.16, head - 0.30]]) {
+      const y = (lo + hi) / 2, h = hi - lo;
+      const tone = C(lo > middle ? '#48525a' : '#343e40').multiplyScalar(0.8 + 0.35 * hash1(i * 4.3 + lo));
+      solidFacadeBox(stone, world, F, t, depth / 2, y, w, h, depth, tone);
+      const lit = C('#ffe6c3').multiplyScalar(0.22 + 0.76 * hash1(i * 5.4 + lo));
+      wallPanel(light, F, t - w / 2, t + w / 2, depth + 0.012, lo, hi, lit);
+      const panes = projects ? 3 : 5;
+      for (let k = 0; k <= panes; k++) {
+        fbox(stone, F, t + w * (k / panes - 0.5), depth + 0.021, y, 0.063, h, 0.09, trim);
+      }
+      for (const side of [-1, 1]) {
+        const x = t + side * (w / 2 + 0.009);
+        if (projects) {
+          const [tx, tz] = F.at(x, depth / 2);
+          const sideFace = frameAt(tx, tz, F.fx * side, F.fz * side);
+          wallPanel(light, sideFace, -depth / 2, depth / 2, 0.003, lo, hi, lit);
+          fbox(stone, F, x, depth / 2, y, 0.056, h, 0.054, trim);
+          for (const railY of [y - h / 4, y + h / 4]) {
+            fbox(stone, F, x, depth / 2, railY, 0.071, 0.051, depth, trim);
+          }
+        }
+        // Drawn-back curtains have a slightly different width in each bay.
+        const width = w * (0.04 + 0.17 * hash1(i + side * 2.2 + lo));
+        for (let k = 0; k < 6; k++) {
+          const start = t + side * (w / 2 - k * width / 6);
+          const end = start - side * width / 6;
+          wallPanel(stone, F, Math.min(start, end), Math.max(start, end), depth + 0.017, lo, hi,
+            k % 2 ? C('#6f706a') : C('#8c8980'));
+        }
+      }
+      fbox(stone, F, t, depth + 0.019, y, w, 0.066, 0.062, trim);
+    }
+  }
+  return count;
+}
+
+// Both East Campus parallels have six court entrances. Use the footway ends,
+// which are vertices on the two courtyard walls, rather than guessing a door
+// every few windows. The light stone frames run up to the second-floor sash.
+function eastCampusEntrances(stone, light, world) {
+  const paths = new Set();
+  const key = (x, z) => Math.round(x * 10) + ',' + Math.round(z * 10);
+  for (const road of world.data.R) {
+    if (road.k !== 'footway') continue;
+    const a = road.p;
+    paths.add(key(a[0], a[1]));
+    paths.add(key(a[a.length - 2], a[a.length - 1]));
+  }
+  const cream = C('#d7cfbf'), bronze = C('#433f37'), glass = C('#303f43');
+  for (const ref of ['62', '64']) for (const b of world.byRef.get(ref)?.parts || []) {
+    if (b.base > 0.1 || b.top < 15) continue;
+    const ring = b.ring, sign = Math.sign(ringArea(ring));
+    for (let i = 0; i < ring.length; i += 2) {
+      const j = (i + 2) % ring.length;
+      const dx = ring[j] - ring[i], dz = ring[j + 1] - ring[i + 1], length = Math.hypot(dx, dz);
+      if (length < 0.01) continue;
+      const F = frameAt(ring[i], ring[i + 1], sign * dz / length, -sign * dx / length);
+      // String courses under the fifth floor, with a finer band one floor below.
+      for (const [y, h, d] of [[12.81, 0.17, 0.25], [12.66, 0.12, 0.15], [9.55, 0.09, 0.10]]) {
+        fbox(stone, F, sign * length / 2, d / 2 - 0.02, y, length, h, d, y === 12.66 ? STONE_D : cream);
+      }
+      if (length < 4 || (ref === '62' ? F.ux : -F.ux) < 0.85 || !paths.has(key(F.cx, F.cz))) continue;
+      fbox(stone, F, 0, 0.04, 2.97, 1.80, 5.94, 0.16, cream);
+      for (const s of [-1, 1]) fbox(stone, F, s * 0.85, 0.11, 2.97, 0.15, 5.94, 0.21, STONE_L);
+      fbox(stone, F, 0, 0.14, 3.12, 2.24, 0.16, 0.38, STONE_L);
+      fbox(stone, F, 0, 0.127, 1.34, 1.38, 2.68, 0.059, bronze);
+      wallPanel(stone, F, -0.53, 0.53, 0.162, 0.24, 2.51, glass);
+      wallPanel(light, F, -0.53, 0.53, 0.17, 0.24, 2.51, C('#d9b796'));
+      fbox(stone, F, 0.45, 0.19, 1.08, 0.047, 0.37, 0.07, C('#a99977'));
+      entranceSash(stone, light, F, 0, 0.11, 3.81, 5.51, 1.02, 1, 2);
+      fbox(stone, F, 0, 0.135, 3.67, 1.45, 0.13, 0.25, STONE_L);
+    }
+  }
+}
+
+// Wreaths bookend the incised friezes at both the Rogers and Maclaurin porticoes.
+// Alternating outward-facing facets keep the leaf relief visible from the street.
+function wreath(acc, F, t, d, y, radius) {
+  const point = (index, scale, depth) => {
+    const a = TAU * index / 32;
+    return fpoint(F, t - Math.cos(a) * radius * scale, d + depth, y + Math.sin(a) * radius * scale);
+  };
+  for (let i = 0; i < 32; i++) {
+    const ridge = 0.06 + (i % 2) * 0.035;
+    acc.quad(point(i, 0.82, 0), point(i, 1, ridge), point(i + 1, 1, 0.065), point(i + 1, 0.82, 0), STONE_D);
+    acc.quad(point(i, 1, ridge), point(i, 1.15, 0), point(i + 1, 1.15, 0), point(i + 1, 1, 0.065), i % 2 ? STONE : STONE_L);
+  }
+}
+
+// Recessed metal sashes in the two colonnades. Split the light at the
+// mullions so they still silhouette against a lit room after sunset.
+function entranceSash(stone, light, F, t, d, bottom, top, w, cols, rows, center = false) {
+  const mullion = C('#494639'), step = w / cols, rise = (top - bottom) / rows;
+  fbox(stone, F, t, d, (top + bottom) / 2, w + 0.11, top - bottom + 0.11, 0.12, mullion);
+  for (let j = 0; j < rows; j++) {
+    const sill = bottom + rise * j + (j % 3 === 0 ? 0.085 : 0.043), head = bottom + rise * (j + 1) - 0.035;
+    const glass = C(center ? '#516473' : '#283039').multiplyScalar(0.5 + 0.56 * j / rows);
+    for (let i = 0; i < cols; i++) {
+      const left = t - w / 2 + i * step, right = left + step;
+      const shade = 0.88 + hash1(i * 17 + j * 3 + t) * 0.22;
+      wallPanel(stone, F, left + 0.036, right - 0.036, d + 0.068, sill, head, glass.clone().multiplyScalar(shade));
+      wallPanel(light, F, left + 0.036, right - 0.036, d + 0.08, sill, head,
+        C('#ffe5bd').multiplyScalar(shade * (center ? 1 : 0.32)));
+    }
+  }
+  for (const s of [-1, 1]) fbox(stone, F, t + s * (w / 2 + 0.05), d + 0.045,
+    (top + bottom) / 2, 0.11, top - bottom + 0.12, 0.14, mullion);
+}
+
+// Five full-height glazed bays, with paired doors in the middle three.
+// The four side bays have a separate clerestory above the stone spandrel.
+function killianGlazing(stone, light, F, pitch, bottom, top) {
+  const frame = C('#302d27'), mahogany = C('#65352c'), brass = C('#b7985f');
+  // Cover the procedural windows right to the antae, including the gaps
+  // between sill and pavement, before placing the narrower side openings.
+  fbox(stone, F, 0, -0.016, (bottom + top) / 2, pitch * 10, top - bottom, 0.08, C('#cdc5b4'));
+  for (let i = -4; i <= 4; i++) {
+    const t = pitch * i, doorway = Math.abs(i) < 2;
+    const w = Math.abs(i) < 3 ? pitch - 0.40 : pitch - 1.58;
+    if (Math.abs(i) < 3) {
+      entranceSash(stone, light, F, t, 0.035, bottom + 0.08, top - 0.55, w, 6, 15, doorway);
+    } else {
+      entranceSash(stone, light, F, t, 0.035, bottom + 0.55, top - 5.28, w, 5, 10);
+      entranceSash(stone, light, F, t, 0.035, top - 3.15, top - 1.04, w, 5, 2);
+      fbox(stone, F, t, 0.085, top - 4.18, w, 0.87, 0.18, STONE_D);
+    }
+    if (!doorway) continue;
+    for (const h of [5.45, 7.72]) {
+      for (const side of [-1, 1]) wallPanel(stone, F, t + side * 0.57 - 0.43, t + side * 0.57 + 0.43,
+        0.12, bottom + h, bottom + h + 0.087, C('#bfb59d'));
+    }
+    fbox(stone, F, t, 0.15, bottom + 1.69, 2.44, 3.38, 0.14, frame);
+    fbox(stone, F, t, 0.185, bottom + 3.40, 2.67, 0.13, 0.31, frame);
+    fbox(stone, F, t, 0.155, bottom + 3.51, 2.78, 0.09, 0.38, C('#675b46'));
+    for (const s of [-1, 1]) {
+      const x = t + s * 0.548;
+      fbox(stone, F, x, 0.22, bottom + 1.54, 1.07, 3.07, 0.09, mahogany);
+      fbox(stone, F, x, 0.27, bottom + 0.55, 0.79, 0.67, 0.024, C('#4b2721'));
+      fbox(stone, F, x, 0.27, bottom + 2.04, 0.79, 1.63, 0.026, C('#273438'));
+      wallPanel(light, F, x - 0.39, x + 0.39, 0.296, bottom + 1.23, bottom + 2.85, C('#e3c5a4'));
+      fbox(stone, F, x, 0.27, bottom + 0.065, 1.05, 0.12, 0.02, brass);
+      fbox(stone, F, t + s * 0.13, 0.29, bottom + 1.07, 0.075, 0.39, 0.06, brass);
+    }
+  }
 }
 
 // Draw the bronze tracery into both maps so only glass transmits light.
@@ -152,7 +322,10 @@ function lobby7Grille(backlit) {
   g.stroke();
   g.lineWidth = 3;
   for (let y = 0; y < 768; y += 96) for (let x = 0; x < 256; x += 64) {
-    g.beginPath(); g.arc(x + 32, y + 48, 18, 0, TAU); g.stroke();
+    g.beginPath();
+    g.moveTo(x, y); g.lineTo(x + 64, y + 96);
+    g.moveTo(x, y + 96); g.lineTo(x + 64, y);
+    g.stroke();
   }
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -349,6 +522,8 @@ export function buildLandmarks(scene, world) {
   world.extraColliders = colliders;
   const out = { group, update() {} };
   const gd = world.greatDome;
+  const centralWindows = new Acc();
+  const carved = { incised: true, spacing: 0.23, color: 'rgba(78,70,58,0.78)' };
 
   // ---------------- Killian Court axis, Building 10's colonnade, the drum and the Great Dome
   if (gd) {
@@ -363,7 +538,9 @@ export function buildLandmarks(scene, world) {
       const [A, B] = pts; const om = [(pts[2][0] + pts[3][0]) / 2, (pts[2][1] + pts[3][1]) / 2];
       const cxm = (A[0] + B[0]) / 2, czm = (A[1] + B[1]) / 2;
       W = Math.hypot(B[0] - A[0], B[1] - A[1]);
-      let nx = om[0] - cxm, nz = om[1] - czm; const nl = Math.hypot(nx, nz); nx /= nl; nz /= nl;
+      // Align to the wall. The two ends of the mapped portico are slightly skewed.
+      let nx = (B[1] - A[1]) / W, nz = (A[0] - B[0]) / W;
+      if (nx * (om[0] - cxm) + nz * (om[1] - czm) < 0) { nx = -nx; nz = -nz; }
       F = frameAt(cxm, czm, nx, nz);
       world.removeBuildings((b) => b === strip);
     } else { const f = exitPoint(world, '10', gd.cx, gd.cz, ux, uz, 20); F = frameAt(f.x, f.z, ux, uz); W = 43.6; }
@@ -371,8 +548,11 @@ export function buildLandmarks(scene, world) {
     const court = out.court = { x: courtX, z: courtZ };
     out.axis = { x: F.ux, z: F.uz };
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
-    // three broad steps up to the stylobate
-    for (let k = 0; k < 3; k++) { const dd = 7.4 - k * 0.8; solid(0, dd / 2, 0.15 + k * 0.3, W + 9 - k * 0.5, 0.3, dd, k % 2 ? STONE : STONE_D, true); }
+    // Six shallow risers with the same landing and toe as the mapped approach.
+    for (let k = 0; k < 6; k++) {
+      const dd = 7.4 - k * 0.4;
+      solid(0, dd / 2, 0.075 + k * 0.15, W + 9 - k * 0.2, 0.15, dd, k % 2 ? STONE : STONE_D, true);
+    }
     const y0 = 0.9, colD = 3.3, colH = 14.6;
     for (let i = 0; i < 10; i++) {
       const t = -W / 2 + 2.4 + i * (W - 4.8) / 9;
@@ -384,17 +564,18 @@ export function buildLandmarks(scene, world) {
     solid(0, ed / 2, ey + 0.32, W + 5.2, 0.64, ed, STONE_D);
     solid(0, ed / 2 + 0.05, ey + 1.02, W + 5.3, 0.76, ed + 0.1, STONE);
     solid(0, ed / 2 + 0.1, ey + 2.4, W + 5.2, 2.0, ed + 0.2, STONE);
-    solid(0, ed / 2 + 0.11, ey + 3.52, W + 5.2, 0.24, ed + 0.22, STONE_D);
+    solid(0, ed / 2 + 0.11, ey + 3.52, W + 5.2, 0.24, ed + 0.22, C('#726c5b'));
     for (let t = -W / 2 - 2.4; t <= W / 2 + 2.4; t += 0.55) fbox(stone, F, t, ed + 0.32, ey + 3.52, 0.26, 0.26, 0.22, STONE_L);
+    fbox(stone, F, 0, ed + 0.69, ey + 4.01, W + 6.3, 0.10, 0.10, C('#737661'));
     solid(0, (ed + 0.7) / 2, ey + 3.82, W + 6.2, 0.36, ed + 0.7, STONE_L);
     solid(0, (ed + 1.0) / 2, ey + 4.12, W + 6.6, 0.26, ed + 1.0, STONE);
     solid(0, (ed - 0.2) / 2, ey + 4.75, W + 4.8, 1.0, ed - 0.2, STONE_D);
     // coffered soffit between the facade and the colonnade
     const dark = C('#a39b88');
     for (let t = -W / 2 + 1.2; t < W / 2 - 1; t += 2.17) for (const d of [0.95, 2.35]) fbox(stone, F, t, d, ey - 0.03, 1.6, 0.04, 1.05, dark);
-    inscription(group, 'MASSACHVSETTS INSTITVTE OF TECHNOLOGY', F, 0, ed + 0.22, ey + 2.4, W * 0.88, 1.15);
-    // three red doors at the foot of the colonnade
-    for (const t of [-(W - 4.8) / 18 * 2, 0, (W - 4.8) / 18 * 2]) doorLeaves(stone, F, t, y0, 2.6, 4.6, C('#8e2c25'));
+    inscription(group, 'MASSACHVSETTS INSTITVTE OF TECHNOLOGY', F, 0, ed + 0.22, ey + 2.4, W * 0.94, 1.55, carved);
+    for (const s of [-1, 1]) wreath(stone, F, s * (W / 2 + 0.58), ed + 0.20, ey + 2.4, 0.61);
+    killianGlazing(stone, centralWindows, F, (W - 4.8) / 9, y0, ey);
     out.portico = { x: F.cx, z: F.cz };
     out.porticoTop = ey + 5.25;
     const [lx, lz] = F.at(0, 5.5); out.lobby10 = { x: lx, z: lz, ux: F.ux, uz: F.uz };
@@ -452,20 +633,34 @@ export function buildLandmarks(scene, world) {
     const lobbyFaces = openFaces(world, ['7'], 4);
     const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
-    const stH = 2.2, nSteps = 10, stD = 0.42, styl = 3.8;
+    const stH = 2.2, nSteps = 14, stD = 4.2 / nSteps, styl = 3.8;
     solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
-    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.1, h, stD + 0.01, k % 2 ? STONE : STONE_D, true); }
+    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.06, h, stD, k % 2 ? STONE : STONE_D, true); }
     for (const s of [-1, 1]) solid(s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE);
+    // Bronze rails along the two outer flights, clear of all three portals.
+    const rail = C('#514839');
+    for (const side of [-1, 1]) {
+      const t = side * 11.58;
+      const station = (i) => styl + (i + 0.5) * stD;
+      const tread = (i) => stH * (1 - i / nSteps);
+      for (const i of [0, 4, 9, nSteps - 1]) fbox(stone, F, t, station(i), tread(i) + 0.44, 0.064, 0.88, 0.064, rail);
+      for (let i = 1; i < nSteps; i++) {
+        world.addRail(...F.at(t, station(i - 1)), ...F.at(t, station(i)), tread(i), tread(i - 1) + 0.92, 0.084);
+      }
+      beamBetween(stone, fpoint(F, t, station(0), stH + 0.88),
+        fpoint(F, t, station(nSteps - 1), tread(nSteps - 1) + 0.88), 0.042, rail);
+    }
     const y0 = stH, colH = 12.4;
     for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(stone, world, F, t, 2.0, y0, colH, 0.72);
     for (const s of [-1, 1]) solid(s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE);
     const ey = y0 + colH, ed = 3.45;
     solid(0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
     solid(0, ed / 2 + 0.05, ey + 1.95, 25.3, 1.5, ed + 0.1, STONE);
-    solid(0, ed / 2 + 0.065, ey + 2.82, 25.3, 0.24, ed + 0.13, STONE_D);
+    solid(0, ed / 2 + 0.065, ey + 2.82, 25.3, 0.24, ed + 0.13, C('#796f5d'));
     for (let t = -12.1; t <= 12.1; t += 0.55) fbox(stone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
     solid(0, (ed + 0.6) / 2, ey + 3.12, 26.1, 0.36, ed + 0.6, STONE_L);
-    const founder = inscription(group, 'WILLIAM BARTON ROGERS FOVNDER', F, 0, ed + 0.12, ey + 1.95, 21.4, 0.96);
+    const founder = inscription(group, 'WILLIAM BARTON ROGERS FOVNDER', F, 0, ed + 0.12, ey + 1.95, 21.7, 1.20, carved);
+    for (const s of [-1, 1]) wreath(stone, F, s * 11.5, ed + 0.1, ey + 1.95, 0.57);
     founder.name = 'Lobby 7 founder inscription';
 
     const atticBase = ey + 3.29, atticTop = lobbyAttic.top;
@@ -479,7 +674,7 @@ export function buildLandmarks(scene, world) {
       fbox(stone, F, side * (plaqueWidth - 0.14) / 2, front + 0.061, plaqueY, 0.14, 1.38, 0.13, STONE_D);
     }
     const institute = inscription(group, 'MASSACHVSETTS · INSTITVTE · OF · TECHNOLOGY', F, 0, front + 0.022, plaqueY, plaqueWidth - 0.65, 1.04,
-      { spacing: 0.085 });
+      { ...carved, spacing: 0.085 });
     institute.name = 'Lobby 7 institute inscription';
     // tall windows with bronze tracery behind the columns, doors beneath
     const gm = new THREE.MeshStandardMaterial({
@@ -516,6 +711,14 @@ export function buildLandmarks(scene, world) {
       }
       jamb(left, hi, low, high);
     }
+    // The two fixed flank windows have upper lights above a carved stone band.
+    for (const side of [-1, 1]) {
+      const t = side * 7.89, d = 0.13;
+      entranceSash(stone, centralWindows, F, t, d, y0 + 0.55, ey - 4.17, 1.88, 4, 10);
+      entranceSash(stone, centralWindows, F, t, d, ey - 2.66, ey - 0.91, 1.88, 4, 2);
+      fbox(stone, F, t, d, ey - 3.41, 1.99, 0.85, 0.15, STONE_D);
+      for (const h of [y0 + 0.42, ey - 2.81]) fbox(stone, F, t, d, h, 2.09, 0.16, 0.35, STONE_L);
+    }
     for (const [bay, t] of grilleCenters.entries()) {
       const outerLeft = t - 1.60, outerRight = t + 1.60;
       for (const wall of wallFaces) {
@@ -549,6 +752,7 @@ export function buildLandmarks(scene, world) {
     out.massAveFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
     out.lobby7 = { x: lx, z: lz, ux, uz, doors };
   }
+
 
   // ---------------- Kresge Auditorium: one eighth of a sphere resting on three points
   const kParts = world.byRef.get('W16')?.parts || [];
@@ -671,14 +875,42 @@ export function buildLandmarks(scene, world) {
   const ch = world.byRef.get('W15')?.parts.reduce((a, b) => (b.area > a.area ? b : a));
   if (ch) {
     const x = ch.cx, z = ch.cz, y = ch.top;
-    const metal = C('#b9bcbf');
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; addBox(stone, x + Math.cos(a) * 0.5, y + 4.5, z + Math.sin(a) * 0.5, 0.08, 9, 0.08, a, metal); }
-    for (let k = 0; k < 5; k++) addBox(stone, x, y + 1.5 + k * 1.8, z, 1.1 - k * 0.15, 0.06, 0.06, k * 0.7, metal);
-    addBox(stone, x, y + 9.5, z, 0.05, 1.5, 0.05, 0, metal);
+    // The bell hangs from a low bow. Two tapered stainless blades extend
+    // above it on the axis across the oval, framing the slender center mast.
+    const metal = C('#a2a9ae'), bronze = C('#344451');
+    const p = (r, h) => [x + 0.408 * r, y + h, z + 0.913 * r];
+    for (let i = -12; i < 12; i++) {
+      const bow = (n) => p(2.45 * n / 12, 2.48 * (1 - (n / 12) ** 2));
+      const a = bow(i), b = bow(i + 1);
+      beamBetween(stone, a, b, 0.072, metal);
+      world.addRail(a[0], a[2], b[0], b[2], Math.min(a[1], b[1]) - 0.07, Math.max(a[1], b[1]) + 0.07, 0.14);
+    }
+    for (const side of [-1, 1]) {
+      const foot = p(side * 0.71, 0);
+      world.addPost(foot[0], foot[2], y, y + 3.75, 0.09);
+      const blade = [[0, 0.71], [2.25, 0.71], [3.75, 0.69], [5.75, 0.62], [6.8, 0.54],
+        [7.62, 0.33], [8.34, 0.41], [9.2, 0.4], [10.35, 0.13]];
+      for (let i = 1; i < blade.length; i++) {
+        const [h0, r0] = blade[i - 1], [h1, r1] = blade[i];
+        beamBetween(stone, p(side * r0, h0), p(side * r1, h1), i > 4 && i < 8 ? 0.132 : 0.084, metal);
+      }
+      beamBetween(stone, p(0, 7.57), p(side * 0.39, 7.57), 0.12, metal);
+    }
+    beamBetween(stone, p(0, 1.91), p(0, 12.07), 0.038, bronze);
+    // Let the roof pickup search see the hanging bell and avoid its center.
+    world.addPost(x, z, y + 0.41, y + 1.82, 0.40);
+    world.addPost(x, z, y + 1.82, y + 12.07, 0.045);
+    const bell = [[0.41, 0.20], [0.47, 0.43], [0.57, 0.37], [1.52, 0.29], [1.70, 0.21], [1.85, 0.07], [2.14, 0.07]];
+    for (let i = 1; i < bell.length; i++) {
+      const rim = (j, k) => [x + bell[j][1] * Math.cos(k * TAU / 18), y + bell[j][0],
+        z + bell[j][1] * Math.sin(k * TAU / 18)];
+      for (let k = 0; k < 18; k++) stone.quad(rim(i - 1, k), rim(i, k), rim(i, k + 1), rim(i - 1, k + 1), bronze);
+    }
     // the moat that reflects light up through the arches into the sanctuary
     const a1 = offsetRing(ch.ring, 2.6), a2 = offsetRing(ch.ring, -2.6);
     const outer = Math.abs(ringArea(a1)) > Math.abs(ringArea(a2)) ? a1 : a2;
-    const moat = new Acc(); addFlatPoly(moat, outer, [ch.ring], 0.06, C('#203034'));
+    // Continue the water beneath the recessed arch soffits.
+    const moat = new Acc(); addFlatPoly(moat, outer, [offsetRing(ch.ring, -0.64)], 0.06, C('#203034'));
     const rim = new Acc(); addWalls(rim, outer, 0, 0.32, C('#9b958a'), 1); addFlatPoly(rim, offsetRing(outer, outer === a1 ? 0.3 : -0.3), [outer], 0.32, C('#b0aa9e'));
     const mm = new THREE.Mesh(moat.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 }));
     mm.receiveShadow = true; group.add(mm);
@@ -777,29 +1009,85 @@ export function buildLandmarks(scene, world) {
     } }
     if (best) {
       const F = frameAt(best.mx, best.mz, best.ux, best.uz); out.walker = { x: best.mx, z: best.mz, ux: best.ux, uz: best.uz, L: best.L, sc: best.sc };
-      const pw = Math.min(best.L * 0.8, 22), stH = 1.5, nS = 6, stD = 0.42, porch = 4.2;
-      const colH = Math.min(10.5, Math.max(6.5, (main.wallTop - stH) * 0.5)), rr = 0.55;
-      // porch floor and steps down to the lawn
-      fbox(stone, F, 0, porch / 2, stH / 2, pw + 2.4, stH, porch, STONE_D);
-      for (let k = 0; k < nS; k++) { const h = stH - k * stH / nS; fbox(stone, F, 0, porch + (k + 0.5) * stD, h / 2, pw * 0.7 - k * 0.15, h, stD + 0.01, k % 2 ? STONE : STONE_D, true); }
-      // antae closing the porch at each end
-      for (const s of [-1, 1]) { fbox(stone, F, s * (pw / 2 + 0.6), porch / 2, stH + colH / 2, 1.2, colH, porch, STONE); const [x, z] = F.at(s * (pw / 2 + 0.6), porch / 2); colliders.push({ x, z, r: 1.2, base: 0, top: stH + colH }); }
-      for (let k = 0; k < 6; k++) { const t = -pw / 2 + pw * (k + 0.5) / 6; tuscanColumn(stone, F, t, porch - 0.9, stH, colH, rr); const [x, z] = F.at(t, porch - 0.9); colliders.push({ x, z, r: 0.7, base: 0, top: stH + colH }); }
-      // entablature and blocking course spanning the porch
+      const pw = Math.min(best.L * 0.90, 22), stH = 1.5, nS = 10, stD = 0.31, porch = 4.2;
+      const colH = Math.min(11.15, main.wallTop - stH - 4.5), rr = 0.64;
+      const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
+      // The bottom three treads flare past the edges of the main flight.
+      solid(0, porch / 2, stH / 2, pw + 2.4, stH, porch, STONE_D, true);
+      for (let k = 0; k < nS; k++) {
+        const h = stH * (1 - k / nS);
+        const width = k < 7 ? pw * 0.81 : pw + 1.6 + (k - 7) * 0.36;
+        solid(0, porch + (k + 0.5) * stD, h / 2, width, h, stD, k % 2 ? STONE : STONE_D, true);
+      }
+      for (const side of [-1, 1]) {
+        solid(side * (pw / 2 + 0.6), porch / 2, stH + colH / 2, 1.2, colH, porch, STONE);
+        const t = side * pw * 0.25;
+        const post = (i) => fpoint(F, t, porch + (i + 0.5) * stD, stH * (1 - i / nS) + 0.86);
+        const iron = C('#5c5548');
+        beamBetween(stone, post(0), post(nS - 1), 0.037, iron);
+        for (const i of [0, 3, 6, 9]) {
+          const [x, y, z] = post(i);
+          addBox(stone, x, y - 0.43, z, 0.053, 0.86, 0.053, F.ry, iron);
+        }
+        for (let i = 1; i < nS; i++) {
+          const a = post(i - 1), b = post(i);
+          world.addRail(a[0], a[2], b[0], b[2], b[1] - 0.86, a[1] + 0.04, 0.074);
+        }
+      }
+      const pitch = pw / 6;
+      for (let k = 0; k < 6; k++) {
+        const t = pitch * (k - 2.5);
+        tuscanColumn(stone, F, t, porch - 0.9, stH, colH, rr);
+        const [x, z] = F.at(t, porch - 0.9);
+        colliders.push({ x, z, r: 0.7, base: stH, top: stH + colH });
+      }
+      // Three lines of the dedication on the attic above the projecting cornice.
       const ey = stH + colH;
-      fbox(stone, F, 0, porch / 2, ey + 0.45, pw + 2.4, 0.9, porch, STONE_D);
-      fbox(stone, F, 0, porch / 2 + 0.05, ey + 1.2, pw + 2.5, 0.6, porch + 0.1, STONE);
-      fbox(stone, F, 0, (porch + 0.4) / 2, ey + 1.65, pw + 3.0, 0.3, porch + 0.4, STONE_L);
-      // three carved wooden portals in the back wall of the porch
-      for (const t of [-pw * 0.28, 0, pw * 0.28]) doorLeaves(stone, F, t, stH, 2.0, 3.8, C('#5b4330'));
-      world.extraGround = world.extraGround || [];
-      world.extraGround.push((x, z) => {
-        const dx = x - F.cx, dz = z - F.cz; const t = dx * F.fx + dz * F.fz, d = dx * F.ux + dz * F.uz;
-        if (d < 0) return null;
-        if (d <= porch) return Math.abs(t) <= pw / 2 + 1.2 ? stH : null;
-        if (Math.abs(t) > pw * 0.35) return null;
-        const k = Math.floor((d - porch) / stD); return k < nS ? stH - k * stH / nS : null;
-      });
+      solid(0, porch / 2, ey + 0.57, pw + 2.4, 1.14, porch, STONE_D);
+      solid(0, (porch + 0.4) / 2, ey + 1.29, pw + 3.0, 0.3, porch + 0.4, STONE_L);
+      solid(0, porch / 2, ey + 2.88, pw + 2.4, 2.88, porch, STONE);
+      solid(0, porch / 2 + 0.08, ey + 4.43, pw + 2.8, 0.22, porch + 0.16, STONE_L);
+      inscription(group, 'WALKER MEMORIAL', F, 0, porch + 0.02, ey + 3.66, 12.9, 1.04, carved);
+      inscription(group, 'GIFT OF THE ALVMNI OF THE MASSACHVSETTS INSTITVTE OF TECHNOLOGY',
+        F, 0, porch + 0.02, ey + 2.87, pw, 0.65, { incised: true, spacing: 0.05 });
+      inscription(group, 'DEDICATED TO THE MEMORY OF FRANCIS AMASA WALKER',
+        F, 0, porch + 0.02, ey + 2.17, pw * 0.82, 0.65, { incised: true, spacing: 0.05 });
+      // Center each portal between the shafts. A balcony links the upper lights.
+      fbox(stone, F, 0, 0.01, (ey + stH) / 2, pw, colH, 0.10, STONE_D);
+      for (let i = -2; i <= 2; i++) {
+        const t = i * pitch;
+        if (Math.abs(i) < 2) doorLeaves(stone, F, t, stH, 2.0, 4.02, C('#673329'));
+        else entranceSash(stone, centralWindows, F, t, 0.084, stH + 0.30, stH + 4.22, 2.0, 3, 5);
+        entranceSash(stone, centralWindows, F, t, 0.084, stH + 5.51, ey - 1.5, 1.96, 3, 4);
+      }
+      const span = pitch * 3;
+      fbox(stone, F, 0, 0.52, stH + 5.32, span, 0.34, 1.08, STONE);
+      fbox(stone, F, 0, 1.01, stH + 6.45, span, 0.065, 0.065, C('#615a4c'));
+      for (let k = 0; k <= 36; k++) fbox(stone, F, span * (k / 36 - 0.5), 1.01, stH + 5.96, 0.034, 0.96, 0.034, C('#70654f'));
+    }
+  }
+
+  // Building 41's tall steel windows are broken up by recessed, fluted
+  // spandrels. Keep the clerestories above them and align with the shader grid.
+  for (const face of openFaces(world, ['41'], 2)) {
+    const F = frameAt(face.mx, face.mz, face.ux, face.uz);
+    // The mapped faces are split at several roof junctions. The window
+    // shader divides each full wall into equal bays across these points.
+    const r = face.part.ring, projected = [];
+    for (let j = 0; j < r.length; j += 2) {
+      const x = r[j] - F.cx, z = r[j + 1] - F.cz;
+      if (Math.abs(x * F.ux + z * F.uz) < 0.41) projected.push(x * F.fx + z * F.fz);
+    }
+    const start = Math.min(...projected), length = Math.max(...projected) - start;
+    if (length < 18) continue;
+    const bays = Math.round(length / face.part.spec.bayW), pitch = length / bays;
+    for (let i = 0; i < bays; i++) {
+      const t = start + (i + 0.5) * pitch, w = pitch * face.part.spec.winW;
+      if (t < -face.L / 2 || t >= face.L / 2) continue;
+      fbox(stone, F, t, 0.025, 3.58, w + 0.02, 1.35, 0.10, STONE_D);
+      for (let j = 1; j < 5; j++) fbox(stone, F, t + (j / 5 - 0.5) * w, 0.081, 3.58, 0.05, 1.35, 0.06, STONE);
+      fbox(stone, F, t, 0.022, 9.58, w + 0.05, 1.60, 0.093, C('#ad9979'));
+      for (const h of [1.03, 4.26, 10.41]) fbox(stone, F, t, 0.05, h, w + 0.14, 0.10, 0.18, STONE_D);
     }
   }
 
@@ -827,6 +1115,30 @@ export function buildLandmarks(scene, world) {
     world.removeBuildings(part => part === b);
     synthetic(world, {ref:b.ref,name:b.name,ring:ring(bottomR),base:b.base,top:b.top,roofHeight});
     synthetic(world, {ref:b.ref,name:b.name,ring:ring(lipR),base:b.top,top:b.top+.6});
+  }
+
+  // Building 41's tall steel windows are broken up by recessed, fluted
+  // spandrels. Keep the clerestories above them and align with the shader grid.
+  for (const face of openFaces(world, ['41'], 2)) {
+    const F = frameAt(face.mx, face.mz, face.ux, face.uz);
+    // The mapped faces are split at several roof junctions. The window
+    // shader divides each full wall into equal bays across these points.
+    const r = face.part.ring, projected = [];
+    for (let j = 0; j < r.length; j += 2) {
+      const x = r[j] - F.cx, z = r[j + 1] - F.cz;
+      if (Math.abs(x * F.ux + z * F.uz) < 0.41) projected.push(x * F.fx + z * F.fz);
+    }
+    const start = Math.min(...projected), length = Math.max(...projected) - start;
+    if (length < 18) continue;
+    const bays = Math.round(length / face.part.spec.bayW), pitch = length / bays;
+    for (let i = 0; i < bays; i++) {
+      const t = start + (i + 0.5) * pitch, w = pitch * face.part.spec.winW;
+      if (t < -face.L / 2 || t >= face.L / 2) continue;
+      fbox(stone, F, t, 0.025, 3.58, w + 0.02, 1.35, 0.10, STONE_D);
+      for (let j = 1; j < 5; j++) fbox(stone, F, t + (j / 5 - 0.5) * w, 0.081, 3.58, 0.05, 1.35, 0.06, STONE);
+      fbox(stone, F, t, 0.022, 9.58, w + 0.05, 1.60, 0.093, C('#ad9979'));
+      for (const h of [1.03, 4.26, 10.41]) fbox(stone, F, t, 0.05, h, w + 0.14, 0.10, 0.18, STONE_D);
+    }
   }
 
   // ---------------- Dickson cogeneration plant: the three-bay monumental glass front on Vassar Street, cut at the roofline by three circles
@@ -1433,7 +1745,12 @@ export function buildLandmarks(scene, world) {
     const entrances = [[188.99,44.0,1.47,1.74], [251.43,16.81,1.45,1.82]];
     for (const f of openFaces(world, ['14'], 6)) {
       if (f.top < 10 || haydenWestEnd(f.mx, f.mz, f.ux)) continue;
-      const F = frameAt(f.mx, f.mz, f.ux, f.uz), n = Math.max(1, Math.round(f.L / 3.2)), bw = f.L / n, w = bw * 0.56, dep = 0.38;
+      const F = frameAt(f.mx, f.mz, f.ux, f.uz);
+      if (f.uz > 0.85 && f.mz > 70 && f.L > 60) {
+        nb += haydenReadingRooms(group, world, stone, centralWindows, f, F);
+        continue;
+      }
+      const n = Math.max(1, Math.round(f.L / 3.2)), bw = f.L / n, w = bw * 0.56, dep = 0.38;
       const y0 = 1.2, y1 = f.top - 1.2;
       for (let k = 0; k < n; k++) {
         const t = -f.L / 2 + (k + 0.5) * bw;
@@ -1462,6 +1779,49 @@ export function buildLandmarks(scene, world) {
     if (!fac.empty) { const m = new THREE.Mesh(fac.geometry(), world.facadeMat); m.castShadow = m.receiveShadow = true; group.add(m); }
     out.hayden = nb;
   }
+  // Building 6C, PDSI courtyard. The white stair tower has a single
+  // narrow vertical light and steps forward of the glazed links on either
+  // side. Follow the surveyed jogs so each return ends on its host wall.
+  for (const p of world.byRef.get('6C')?.parts || []) {
+    if (p.base > 0.1 || p.wallTop < 24) continue;
+    const r = p.ring, sign = Math.sign(ringArea(r));
+    const cladding = C('#e4e6e2'), trim = C('#adb5b4');
+    for (let i = 0; i < r.length; i += 2) {
+      const j = (i + 2) % r.length;
+      const dx = r[j] - r[i], dz = r[j + 1] - r[i + 1], w = Math.hypot(dx, dz);
+      const mx = (r[i] + r[j]) / 2, mz = (r[i + 1] + r[j + 1]) / 2;
+      if (mz < 8.5 || w < 0.1) continue;
+      const F = frameAt(mx, mz, sign * dz / w, -sign * dx / w);
+      const high = p.wallTop;
+      fbox(stone, F, 0, -0.009, high / 2, w, high, 0.10, cladding);
+      if (F.uz < 0.8 || w < 2.45) continue;
+      const tower = mx > 111 && mx < 118;
+      const west = mx < 111;
+      const left = -w / 2 + 0.05, right = tower ? left + w * 0.30 : w / 2 - (mx < 121 && !west ? 1.43 : 0.05);
+      const height = high - (tower ? 0.16 : west ? 2.8 : 3.98);
+      const columns = Math.max(1, Math.round((right - left) / 1.56));
+      const low = 0.21, rows = tower ? 7 : 6;
+      for (let row = 0; row < rows; row++) {
+        const y0 = low + (height - low) * row / rows, y1 = low + (height - low) * (row + 1) / rows;
+        const glass = C(west ? '#3d5e63' : '#4c656f').multiplyScalar(0.72 + 0.43 * row / rows);
+        const wash = C('#f6e8cf').multiplyScalar(0.31 + 0.52 * hash1(row + mx));
+        wallPanel(stone, F, left, right, 0.057, y0, y1, glass);
+        wallPanel(centralWindows, F, left, right, 0.069, y0, y1, wash);
+        const beam = tower || west ? 0.105 : 0.32;
+        fbox(stone, F, (left + right) / 2, 0.093, y0 + beam / 2, right - left, beam, 0.105, trim);
+        fbox(stone, F, (left + right) / 2, 0.085, y1 - 0.87, right - left, 0.056, 0.054, trim);
+      }
+      for (let k = 0; k <= columns; k++) {
+        fbox(stone, F, left + k * (right - left) / columns, 0.087, (low + height) / 2, 0.064, height - low, 0.075, trim);
+      }
+      if (tower) {
+        for (const y of [high / 2, high - 0.48]) fbox(stone, F, (w / 2 + right) / 2, 0.046, y, w / 2 - right, 0.035, 0.022, trim);
+      }
+    }
+  }
+
+  eastCampusEntrances(stone, centralWindows, world);
+  if (!centralWindows.empty) eveningGlow(group, out, centralWindows.geometry(), 0.24);
 
   // ---------------- Maseeh Hall (W1, the 1900 Riverbank Court): crenellated brick parapet over the Tudor manor
   for (const p of world.byRef.get('W1')?.parts || []) {

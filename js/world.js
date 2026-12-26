@@ -544,14 +544,18 @@ export class World {
       // unequally spaced survey vertices offset the skylight by over a metre.
       const rotunda = (b.ref === '10' && b.m >= 30 && b.p.length >= 36) ||
         (b.ref === '7' && b.m >= 27.8 && b.p.length >= 36);
-      const [cx, cz] = rotunda ? (b.ref === '10' ? [9.85, -15.1] : [-80.68, 46.94]) : centroid(mappedRing);
+      // The reactor drum was surveyed more densely along its east side.
+      // Fit both drum and dome to the same center and angular divisions.
+      const reactor = b.ref === 'MITR' && b.r === 'dome';
+      const [cx, cz] = reactor ? [-357.25, -63.05] :
+        rotunda ? (b.ref === '10' ? [9.85, -15.1] : [-80.68, 46.94]) : centroid(mappedRing);
       const skylight = rotunda && b.mat === 'glass';
       const base = skylight ? b.m - .46 : b.m || 0, top = Math.max(b.h, base + 0.5);
       const rh = b.r ? Math.min(b.rh || 3, top - base) : 0;
       let R = 0; for (let k = 0; k < mappedRing.length; k += 2) R += Math.hypot(mappedRing[k] - cx, mappedRing[k + 1] - cz); R /= (mappedRing.length / 2);
-      const fittedDome = rotunda && b.r === 'dome';
+      const fittedDome = (rotunda || reactor) && b.r === 'dome';
       let ring = mappedRing;
-      if (rotunda) {
+      if (rotunda || reactor) {
         ring = new Float64Array(2 * DOME_COLUMNS);
         for (let j = 0; j < DOME_COLUMNS; j++) {
           const angle = j * DOME_AZIMUTH_STEP;
@@ -1465,6 +1469,18 @@ export class World {
     const bridgePoints = this.bridgeLamps?.slice(0, maxLamps) || [];
     // Filter after placement so the count-based lamp spacing elsewhere stays stable.
     let clear = 0;
+    // The landmark stairs are installed after the lamp pass. Keep the
+    // whole run and the first metre of the approach clear, including retries.
+    const near = (dx, dz, ux, uz, width, run) => {
+      const d = dx * ux + dz * uz;
+      return d >= 0 && d <= run + 1 && Math.abs(dz * ux - dx * uz) < width / 2 + 0.25;
+    };
+    const onEntrance = (x, z) => {
+      return near(x - 23.15, z - 14.05, 0.406, 0.914, 52.65, 7.4) || // Killian Court
+        near(x + 256.85, z + 156.25, -0.56, -0.83, 4.25, 5) || // N9 loading door
+        near(x + 93.75, z - 53.7, -0.913, 0.408, 27.1, 8) || // Lobby 7
+        near(x - 329.5, z - 54.25, 0.408, 0.913, 23, 7.3); // Walker Memorial
+    };
     const lampCells = new Set();
     const taken = (x, z) => {
       const cx = Math.floor(x), cz = Math.floor(z);
@@ -1475,7 +1491,14 @@ export class World {
     };
     for (let i = 0; i < pts.length; i += 2) {
       let x = pts[i], z = pts[i + 1];
-      if (haydenEntranceBlocksFixture(x, z) || this.bridge?.onDeck(x, z)) continue;
+      // Move Walker's plaza lamp off the door axis, preserving its pool of
+      // light on the sidewalk. Its new base goes through the same checks.
+      if (near(x - 329.5, z - 54.25, 0.408, 0.913, 5.5, 12) && !onEntrance(x, z)) {
+        const px = x - 0.913 * 10.5, pz = z + 0.408 * 10.5;
+        if (this.isLand(px, pz) && !this.solidAt(px, this.gradeAt(px, pz) + 1, pz) &&
+          !this.data.lampKeepouts?.some(ring => pip(px, pz, ring))) { x = px; z = pz; }
+      }
+      if (onEntrance(x, z) || haydenEntranceBlocksFixture(x, z) || this.bridge?.onDeck(x, z)) continue;
       // Preserve the fixture count and pool of light where possible by
       // moving blocked bases just outside the pedestrian corridor.
       if (lanes.near(x, z, 0.23) || taken(x, z)) {
@@ -1483,7 +1506,7 @@ export class World {
         search: for (const distance of [0.45, 0.9, 1.3, 1.8, 2.4]) for (let a = 0; a < 12; a++) {
           const px = x + Math.cos(a * Math.PI / 6) * distance, pz = z + Math.sin(a * Math.PI / 6) * distance;
           if (taken(px, pz) || lanes.near(px, pz, 0.23) || !this.isLand(px, pz) || this.bridge?.onDeck(px, pz) ||
-            haydenEntranceBlocksFixture(px, pz) || this.data.lampKeepouts?.some(ring => pip(px, pz, ring))) continue;
+            onEntrance(px, pz) || haydenEntranceBlocksFixture(px, pz) || this.data.lampKeepouts?.some(ring => pip(px, pz, ring))) continue;
           const y = this.gradeAt(px, pz);
           if (this.solidAt(px, y + 1, pz) || this.solidAt(px, y + 4.8, pz)) continue;
           x = px; z = pz; found = true; break search;
