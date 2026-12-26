@@ -1014,7 +1014,7 @@ function findInteraction() {
     teleport(x, z, heading, false, level);
     player.wall = null;
     cam.yaw = heading + Math.PI; cam.pitch = pitch ?? .1;
-    toast(transfer.title, transfer.hint);
+    arrivalToast(transfer.title, transfer.hint);
   } };
   if (world.bcsAtrium?.contains(player)) return null;
   if (Math.hypot(timState.x - player.x, timState.z - player.z) < 3) return { key: 'E', text: 'Say hi to Tim the Beaver', act: talkTim };
@@ -1365,10 +1365,19 @@ function unlock(id) {
 }
 
 // ------------------------------------------------------------------ HUD
-let toastT = 0; const toastQ = [];
+let toastT = 0, showingArrival = false;
+const toastQ = [];
+// Travel can take less time than the welcome message. Replace stale location
+// hints without interrupting achievements or removing other notifications.
+function arrivalToast(k, m, dur = 3.6) {
+  if (toastQ[0]?.arrival) toastQ.shift();
+  toastQ.unshift({ k, m, dur, arrival: true });
+  if (showingArrival || toastT <= 0) nextToast();
+}
 function toast(k, m, dur = 3.6) { toastQ.push({ k, m, dur }); if (toastT <= 0) nextToast(); }
 function nextToast() {
   const t = toastQ.shift(); if (!t) { $('toast').classList.remove('show'); return; }
+  showingArrival = !!t.arrival;
   if (/^Achievement|^Run complete/.test(t.k)) sfx.fanfare(); else sfx.chime();
   $('toastK').textContent = t.k; $('toastM').textContent = t.m; $('toast').classList.add('show'); toastT = t.dur;
 }
@@ -1666,7 +1675,7 @@ function drawBigMap() {
     teleport(target.x, target.z, face, true);
     if (face !== undefined) { cam.yaw = face + Math.PI; cam.pitch = 0.10; }
     closeOverlays();
-    toast(waypoint.name || 'Waypoint', 'You arrived on foot.');
+    arrivalToast(waypoint.name || 'Waypoint', 'You arrived on foot.');
   };
 }
 let wpMarker = null;
@@ -1934,7 +1943,7 @@ function startPlay() {
   $('help').hidden = !settings.help; $('fps').hidden = !settings.fps;
   if (touch.active) showTouch();
   cam.cur = cam.dist; updateClock(); updateLocation(); resize();
-  if (!progress.seenIntro) { progress.seenIntro = true; saveProgress(); toast('Welcome to Killian Court', touch.active ? 'Drag the left side to walk and the right side to look. The flag button lists activities.' : 'Click the view to look around. Press J for activities, M for the map.', 6); }
+  if (!progress.seenIntro) { progress.seenIntro = true; saveProgress(); arrivalToast('Welcome to Killian Court', touch.active ? 'Drag the left side to walk and the right side to look. The flag button lists activities.' : 'Click the view to look around. Press J for activities, M for the map.', 6); }
 }
 $('btnPlay').onclick = () => startPlay();
 $('btnCustomize').onclick = () => { state = 'customize'; $('title').hidden = true; openPanel('customize'); };
@@ -2055,7 +2064,14 @@ function renderScene(dt, view) {
   else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
-  if (world.bcsAtrium?.contains(camera.position)) sky.snow.visible = false;
+  if (world.bcsAtrium?.contains(camera.position)) {
+    sky.snow.visible = false;
+    // The room uses baked light. Match the character to the warm lobby
+    // fixtures. sky.update restores the outdoor hemisphere every frame.
+    sky.hemi.color.set('#fff5ec');
+    sky.hemi.groundColor.set('#c5b4a1');
+    sky.hemi.intensity = 1.84 - .24 * night;
+  }
   world.setNight(night); nightLevel = night;
   setWindowTime(gameMinutes);
   lighting.update(inside ? 0 : night, inside ? null : sky.lightDir);
