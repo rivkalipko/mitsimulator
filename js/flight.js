@@ -22,7 +22,8 @@ export class Flight {
     velocity.lerp(target, 1 - Math.exp(-dt * (target.lengthSq() ? 7 : 12)));
     if (velocity.lengthSq() < .0001) velocity.setScalar(0);
     const { x0, z0, x1, z1 } = world.bounds;
-    // Sweep in short steps, sliding along facades and under bridge decks.
+    // A camera can pass under a thin canopy. Walking step assistance
+    // would otherwise lift the floor to an overhead sheet of metal.
     const count = Math.ceil(velocity.length() * dt / .22);
     for (let i = 0; i < count; i++) {
       for (const axis of ['y', 'x', 'z']) {
@@ -31,7 +32,7 @@ export class Flight {
         position[axis] += velocity[axis] * dt / count;
         const { x, y, z } = position;
         if (x < x0 || x > x1 || z < z0 || z > z1 || y > 395 || y < .58 ||
-            world.solidAt(x, y, z) || y < world.groundAt(x, z, y) + .58 ||
+            world.solidAt(x, y, z) || y < world.groundAt(x, z, y, 0) + .58 ||
             world.solidAt(x + (axis === 'x' ? .38 * Math.sign(velocity.x) : 0),
               y + (axis === 'y' ? .38 * Math.sign(velocity.y) : 0),
               z + (axis === 'z' ? .38 * Math.sign(velocity.z) : 0))) {

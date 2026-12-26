@@ -1,7 +1,7 @@
 // Cars on the streets and boats on the Charles.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { hash1, WATER_Y } from './world.js';
+import { hash1, offsetRing, WATER_Y } from './world.js';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
 import { makeTrafficLighting } from './traffic-lighting.js';
 
@@ -122,6 +122,8 @@ function carKind(kind) {
   }
   return {
     len: L, speed: 11,
+    // Side silhouette in (forward, height) at the outside of the body bevel.
+    profile: offsetRing(pr.body.flat(), bevel), width: W,
     paint: merge([{ geo: extrude(pr.body, W - bevel * 2, bevel), m: new THREE.Matrix4() }]),
     fixed: merge([
       { geo: extrude(pr.glass, W + 0.009, 0), m: new THREE.Matrix4(), color: GLASS },
@@ -228,7 +230,8 @@ export class Traffic {
       const paint = new THREE.InstancedMesh(model.paint, this.paintMat, slots.length);
       const fixed = new THREE.InstancedMesh(model.fixed, this.fixedMat, slots.length);
       const lights = new THREE.InstancedMesh(model.lights, this.fixedMat, slots.length);
-      slots.forEach(({ x, y, z, heading }, i) => {
+      slots.forEach(({ x, y, z, heading, fitBody }, i) => {
+        fitBody?.(model.profile, model.width);
         q.setFromAxisAngle(up, heading);
         m.compose(p.set(x, y, z), q, size);
         paint.setMatrixAt(i, m); fixed.setMatrixAt(i, m); lights.setMatrixAt(i, m);

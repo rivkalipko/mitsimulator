@@ -317,6 +317,26 @@ export class Acc {
   }
 }
 
+// A downward ray may land on either the cap or a sloping side. Test the
+// same two triangles used by the skin; a plane alone extends past the seam.
+export function projectedHeight(triangles, fallback) {
+  const surfaces = [];
+  for (const [a,b,c] of triangles) {
+    const dx=b.x-a.x, dz=b.z-a.z, ex=c.x-a.x, ez=c.z-a.z;
+    const det=dx*ez-dz*ex;
+    if (Math.abs(det) < 1e-9) continue;
+    surfaces.push({ a, ux:ez/det, uz:-ex/det, vx:-dz/det, vz:dx/det, du:b.y-a.y, dv:c.y-a.y });
+  }
+  return (x,z) => {
+    for (const t of surfaces) {
+      const dx=x-t.a.x, dz=z-t.a.z;
+      const u=t.ux*dx+t.uz*dz, v=t.vx*dx+t.vz*dz;
+      if (u>=-1e-6 && v>=-1e-6 && u+v<=1.000001) return t.a.y + t.du*u + t.dv*v;
+    }
+    return fallback;
+  };
+}
+
 export function addFlatPoly(acc, ring, holes, y, col, up = true, colFn = null) {
   const contour = []; for (let i = 0; i < ring.length; i += 2) contour.push(new THREE.Vector2(ring[i], ring[i + 1]));
   const hs = (holes || []).map((h) => { const a = []; for (let i = 0; i < h.length; i += 2) a.push(new THREE.Vector2(h[i], h[i + 1])); return a; });
@@ -789,16 +809,16 @@ export class World {
     return ground;
   }
 
-  groundAt(x, z, y) {
-    let g = this.groundSurfaceAt(x, z, y + STEP), on = null;
+  groundAt(x, z, y, step = STEP) {
+    let g = this.groundSurfaceAt(x, z, y + step), on = null;
     const parkedTop = this.site?.parkedTopAt(x, z) ?? 0;
-    if (parkedTop > 0 && parkedTop > g && parkedTop <= y + STEP) g = parkedTop;
+    if (parkedTop > 0 && parkedTop > g && parkedTop <= y + step) g = parkedTop;
     for (const b of this.cands(x, z)) {
       if (!this.inside(b, x, z)) continue;
       const r = this.roofAt(b, x, z);
-      if (r <= y + STEP && r > g) { g = r; on = b; }
+      if (r <= y + step && r > g) { g = r; on = b; }
     }
-    if (this.extraGround) for (const f of this.extraGround) { const r = f(x, z, y); if (r !== null && r <= y + STEP && r > g) g = r; }
+    if (this.extraGround) for (const f of this.extraGround) { const r = f(x, z, y); if (r !== null && r <= y + step && r > g) g = r; }
     this._on = on;
     return g;
   }
@@ -950,6 +970,7 @@ export class World {
     const sp = sph.attributes.position.array, sn = sph.attributes.normal.array;
     const roofGrey = [C('#ffffff'), C('#efefec'), C('#e2e2df'), C('#d6d5d0'), C('#c9c6bd')];
     this.roofUnits = [];
+    const parapets = [];
     const unitC = [C('#c9cbcd'), C('#b4b7ba'), C('#9fa3a7'), C('#d6d6d2')];
     const gd = this.greatDome;
     let setback10;
@@ -1037,6 +1058,13 @@ export class World {
           if (pH > 0.15) {
             addWalls(t.trim, inner, b.wallTop, b.wallTop + pH, trimC.clone().multiplyScalar(0.8), -1);
             addBand(t.trim, inner, b.ring, b.wallTop + pH, trimC.clone().multiplyScalar(1.05));
+            // Use the same fitted inset for the playable lip. Leaving the
+            // central opening in this ring keeps the actual deck at b.top.
+            parapets.push({
+              i:-1, kind:'parapet', ref:'', name:'', ring:b.ring, holes:[inner],
+              minx:b.minx, maxx:b.maxx, minz:b.minz, maxz:b.maxz, cx:b.cx, cz:b.cz,
+              base:b.wallTop, top:b.wallTop+pH, wallTop:b.wallTop+pH, roof:'flat',
+            });
           }
           addFlatPoly(t.roofs, pH > 0.15 ? inner : b.ring, holes, b.top, roofC);
           if (b.area > 260 && height > 8 && !(b.ref === '10' || b.ref === '7')) {
@@ -1142,6 +1170,9 @@ export class World {
       } else addFlatPoly(t.roofs, b.ring, holes, b.top, roofC);
       if (b.base > 0.3) addFlatPoly(t.trim, b.ring, holes, b.base, trimC.clone().multiplyScalar(0.6), false);
     });
+    // Index after placing the equipment. The outer ring of a parapet
+    // encloses the entire roof and would otherwise reject every unit.
+    for (const rim of parapets) this.indexSolid(rim);
     if (!glass.empty) {
       this.oculus = new THREE.MeshStandardMaterial({
         color: 0x6d8f90, metalness: .33, roughness: .22, emissive: 0xffcb86, emissiveIntensity: 0,

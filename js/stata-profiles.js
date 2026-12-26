@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { projectedHeight } from './world.js';
 
 // The curved Twins and inclined Dreyfoos window bays are built from convex
 // bands. Project the part of each band overlapping the player's height.
@@ -15,26 +16,6 @@ function hull(points) {
   for (let i = points.length-2; i >= 0; i--) push(points[i],limit);
   chain.pop();
   return chain.flatMap(p => [p.x,p.z]);
-}
-
-// A downward ray may land on either the cap or a sloping side. Test the
-// same two triangles used by the skin; a plane alone extends past the seam.
-function projectedHeight(triangles, fallback) {
-  const surfaces = [];
-  for (const [a,b,c] of triangles) {
-    const dx=b.x-a.x, dz=b.z-a.z, ex=c.x-a.x, ez=c.z-a.z;
-    const det=dx*ez-dz*ex;
-    if (Math.abs(det) < 1e-9) continue;
-    surfaces.push({ a, ux:ez/det, uz:-ex/det, vx:-dz/det, vz:dx/det, du:b.y-a.y, dv:c.y-a.y });
-  }
-  return (x,z) => {
-    for (const t of surfaces) {
-      const dx=x-t.a.x, dz=z-t.a.z;
-      const u=t.ux*dx+t.uz*dz, v=t.vx*dx+t.vz*dz;
-      if (u>=-1e-6 && v>=-1e-6 && u+v<=1.000001) return t.a.y + t.du*u + t.dv*v;
-    }
-    return fallback;
-  };
 }
 
 export function loftSection(lower, upper) {

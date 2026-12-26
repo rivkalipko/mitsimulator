@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loftSection } from './stata-profiles.js';
 import { FacadeAcc, MAT, T } from './facade.js';
 import { Acc, addBox } from './world.js';
-import { STATA_WALL_PLANES } from './stata-geometry.js';
+import { STATA_POINTS, STATA_WALL_PLANES } from './stata-geometry.js';
 
 // Cambridge's OBJ supplies the surveyed plan and crowns. The paired "Twins"
 // use fitted curved sections to reproduce the changes in profile between them.
@@ -188,6 +188,12 @@ export function buildStataVassarFacades(world, group) {
   // terrace 1505. Close the exposed reveal up to the wall on that terrace.
   clad.quad([110.674,5.686,-246.851], [109.96,5.686,-247.72],
     [109.96,16.799,-247.72], [110.674,16.799,-246.851], cladding, [106.067,6,-240.679]);
+  // At the narrow waist the steel pulls back from the straight roof
+  // edge on both sides. Continue the backing all the way into the shell.
+  for (const [i,j] of [[150,148],[146,155]]) {
+    const a = STATA_POINTS.slice(i*3,i*3+3), b = STATA_POINTS.slice(j*3,j*3+3);
+    clad.quad([a[0],5.686,a[2]], [b[0],5.686,b[2]], b,a,cladding,[116,8,-239]);
+  }
   const windbreak = buildWindbreak(clad, caps);
   for (const [acc, name, material] of [
     [clad, 'Twins curved stainless steel façades', world.facadeMat],

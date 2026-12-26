@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { Acc } from './world.js';
+import { Acc, projectedHeight } from './world.js';
 import { FacadeAcc, MAT, T } from './facade.js';
 import { STATA_POINTS, STATA_TRIANGLES, STATA_WALL_PLANES } from './stata-geometry.js';
-import { cutStataGarageWall } from './central-campus-grades.js';
+import { cutStataGarageWall, garageSide, stataGaragePortal } from './central-campus-grades.js';
 
 // The Vassar survey joins the folded Giraffe eaves to solid walls below.
 // Street View shows visible soffits, leaning supports and brick set behind the steel.
 const canopyIds = [101, 102, 103, 104, 105, 106, 107, 108, 109, 1665, 1666, 1667];
-const wallPlanes = [448, 449, 450, 451, 452, 453];
+const wallPlanes = [448, 449, 450, 451, 452, 453, 454];
 const wallIds = wallPlanes.flatMap(plane => STATA_WALL_PLANES[plane][0]);
 export const stataVassarCanopyTriangles = new Set([...canopyIds, ...wallIds]);
 
@@ -21,39 +21,53 @@ const wallBrick = {
   seed: 23, top: 12, tint: 1, plinth: 0, attic: 0, ground: 0, pil: 0,
 };
 const brickBase = { ...wallBrick, wall: C('#805f49') };
-const deckThickness = .205;
-
-function recess(x, z) {
-  if (x > 133.5 && x < 139 && z < -274.85) return [x + 1.11, z + 2.28];
-  if (x > 123.8 && x < 127 && z < -267.5) return [x + .81, z + 1.65];
-  return [x, z];
-}
-
-export function fitStataVassarCanopyCollision(sections) {
-  return sections.map((section) => {
-    const [base, top, ring, holes] = section;
-    if (base > 0 || ring.length < 100) return section;
-    const back = [];
-    for (let i = 0; i < ring.length; i += 2) back.push(...recess(ring[i], ring[i + 1]));
-    return [base, top, back, holes];
-  });
-}
+export const deckThickness = .205;
 
 function vertex(i) { return new THREE.Vector3().fromArray(STATA_POINTS, i * 3); }
 
+// Recess the two brick returns along the folds. A corner moved sideways
+// independently of its roof triangle can land completely outside the eave.
+const corner = (a, b, t) => vertex(a).lerp(vertex(b), t);
+const east = corner(161,160,.56), middle = corner(162,160,.44), west = corner(167,166,.76);
+const wall = [vertex(30), vertex(161), east, middle, vertex(158), vertex(164), vertex(165), west, vertex(166)];
+const plan = p => [p.x, p.z];
+
+// The ramp splits the ground floor in two. Keep the wall above the lintel
+// continuous at each split, right up to the underside of the metal.
+export function fitStataVassarCanopyCollision(sections) {
+  const split = (a,b,side) => {
+    const distance = p => garageSide(p.x,p.z) - side;
+    return a.clone().lerp(b, distance(a)/(distance(a)-distance(b)));
+  };
+  const { halfWidth, lintel } = stataGaragePortal;
+  const right = split(middle,wall[4],halfWidth), left = split(wall[6],west,-halfWidth);
+  return sections.map(([base,top,ring,holes,...rest]) => {
+    const back = [...ring];
+    if (base === 0 && ring.length > 100) {
+      const start = back.indexOf(142.17), end = back.indexOf(127.65,start);
+      if (start >= 0 && end > start) {
+        back.splice(start, end+2-start, ...[wall[0],wall[1],east,middle,right].flatMap(plan),
+          141.435,-260.658,134.133,-256.386, ...[left,west,wall[8]].flatMap(plan));
+      }
+    } else if (base === lintel && ring[0] === 132.22) {
+      back.splice(0,8,...[right,wall[4],wall[5],wall[6],left].flatMap(plan));
+      back.splice(-2);
+    }
+    return [base,top,back,holes,...rest];
+  });
+}
+
+// Only the cantilever is thin. The enclosed space behind the brick must
+// remain solid up to the same sloping face, including over the garage.
+export const vassarEaves = new Map([
+  [102, [vertex(160),east,middle]],
+  [103, [vertex(160),middle,vertex(158)]],
+  [107, [vertex(166),vertex(165),west]],
+]);
+
 const canopyPlanes = canopyIds.map(id => STATA_TRIANGLES.slice(id * 3, id * 3 + 3).map(vertex));
 
-function canopyHeight(x, z) {
-  for (const [a, b, c] of canopyPlanes) {
-    const dx = x - a.x, dz = z - a.z;
-    const area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
-    if (Math.abs(area) < .001) continue;
-    const u = (dx * (c.z - a.z) - dz * (c.x - a.x)) / area;
-    const v = (dz * (b.x - a.x) - dx * (b.z - a.z)) / area;
-    if (u >= -.001 && v >= -.001 && u + v <= 1.001) return a.y + u * (b.y - a.y) + v * (c.y - a.y);
-  }
-  return Infinity;
-}
+const canopyHeight = projectedHeight(canopyPlanes, Infinity);
 
 function addTube(group, start, end, radius, material, sides, meetSoffit = false) {
   const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end), direction = b.clone().sub(a);
@@ -62,12 +76,17 @@ function addTube(group, start, end, radius, material, sides, meetSoffit = false)
   geometry.translate(...a.lerp(b, .5));
   if (meetSoffit) {
     const p = geometry.attributes.position;
-    const defaultSoffit = canopyHeight(end[0], end[2]) - deckThickness;
+    // CylinderGeometry puts the top ring first. Fit every point on its
+    // rim and cap to the inclined soffit, even on the uphill side.
+    const position = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
-      const height = Math.min(canopyHeight(p.getX(i), p.getZ(i)) - deckThickness, defaultSoffit + .42);
-      p.setY(i, Math.min(p.getY(i), height + .015));
+      position.fromBufferAttribute(p,i);
+      if (position.y < (start[1]+end[1])*.5) continue;
+      const height = canopyHeight(position.x,position.z) - deckThickness;
+      if (Number.isFinite(height)) p.setY(i, height + .012);
     }
   }
+  geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
   group.add(mesh);
@@ -97,40 +116,41 @@ function buildCanopies(world, group, sheet, brick) {
     sheet.quad(lip(A), lip(B), below(B), below(A), fascia);
   }
 
-  for (const id of wallIds) {
-    const positions = STATA_TRIANGLES.slice(id * 3, id * 3 + 3).map(vertex);
-    for (const p of positions) {
-      const [x, z] = recess(p.x, p.z);
-      if (p.y > 0) {
-        const moved = p.x !== x || p.z !== z;
-        const undersideY = canopyHeight(x, z) - deckThickness - .035;
-        p.y = moved && Number.isFinite(undersideY) ? undersideY : Math.min(p.y, undersideY);
-      }
-      p.x = x;
-      p.z = z;
-    }
-    const normal = positions[1].clone().sub(positions[0]).cross(positions[2].clone().sub(positions[0])).normalize();
-    if (normal.lengthSq() < .98) continue;
-    const xzLength = Math.hypot(normal.x, normal.z) || 1;
-    for (const face of cutStataGarageWall(positions)) for (let i = 1; i < face.length - 1; i++) {
-      for (const p of [face[0], face[i], face[i + 1]]) {
-        const u = (p.z * normal.x - p.x * normal.z) / xzLength;
-        brick.vert(p.x, p.y, p.z, ...normal, u, p.y, id === 993 || id === 994 ? wallBrick : brickBase);
+  for (let i=1; i<wall.length; i++) {
+    const a = wall[i-1], b = wall[i];
+    const at = (p, y) => new THREE.Vector3(p.x,y,p.z);
+    const cap = p => at(p, p.y - deckThickness + .012);
+    const normal = new THREE.Vector3(a.z-b.z,0,b.x-a.x).normalize();
+    const finish = i === 7 ? wallBrick : brickBase;
+    const vertices = [at(a,-.25),at(b,-.25),cap(b),cap(a)];
+    // Clip the entire wall as one polygon so neither triangle can leave a
+    // hairline crack in the portal. Give the reveal a folded drip edge.
+    for (const face of cutStataGarageWall(vertices)) for (let j=1; j<face.length-1; j++) {
+      for (const p of [face[0],face[j],face[j+1]]) {
+        const u = p.z * normal.x - p.x * normal.z;
+        brick.vert(p.x,p.y,p.z,...normal,u,p.y,finish);
       }
     }
+    const reveal = (p,d) => cap(p).addScaledVector(normal,.024).add(new THREE.Vector3(0,-d,0));
+    sheet.quad(reveal(a,.115),reveal(b,.115),reveal(b,0),reveal(a,0),edgeMetal);
+    sheet.quad(reveal(a,.115),at(a,a.y-deckThickness-.103),at(b,b.y-deckThickness-.103),reveal(b,.115),fascia);
   }
 
   const steelSupport = new THREE.MeshStandardMaterial({ color: 0xbabeba, metalness: .61, roughness: .36 });
   const steelBrace = new THREE.MeshStandardMaterial({ color: 0x626b6b, metalness: .42, roughness: .53 });
   const supports = [
-    [[137.15, -275.14], [136.17, 7.53, -273.74], .58],
-    [[125.56, -267.65], [126.87, 6.54, -267.22], .41],
+    [[137.15, -275.14], [136.17, 6.92, -273.74], .58],
+    [[125.56, -267.65], [126.65, 5.99, -267.22], .41],
   ];
   for (const [[x, z], top, radius] of supports) {
     const y = world.gradeAt(x, z);
     addTube(group, [x, y, z], top, radius, steelSupport, 16, true);
-    const k = Math.min(1, 2.1 / (top[1] - y));
-    world.addRail(x, z, THREE.MathUtils.lerp(x, top[0], k), THREE.MathUtils.lerp(z, top[2], k), y, y + 2.1, radius * 2);
+    const at = f => [THREE.MathUtils.lerp(x,top[0],f), THREE.MathUtils.lerp(z,top[2],f)];
+    const n = Math.ceil((top[1]-y)/.45);
+    for (let i=0; i<n; i++) {
+      world.addRail(...at(i/n), ...at((i+1)/n), THREE.MathUtils.lerp(y,top[1],i/n),
+        THREE.MathUtils.lerp(y,top[1],(i+1)/n), radius*2);
+    }
   }
   addTube(group, [136.67, 3.46, -274.46], [133.78, 5.99, -274.91], .078, steelBrace, 7);
 }
@@ -142,7 +162,8 @@ export function buildStataGatesVassar(world, group) {
   buildCanopies(world, gate, sheet, brick);
   const foldedMetal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .44, roughness: .47, side: THREE.DoubleSide });
   for (const [geometry, material] of [[sheet.geometry(), foldedMetal], [brick.geometry(), world.facadeMat]]) {
-    const mesh = new THREE.Mesh(geometry, material);
+    geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = mesh.castShadow = true;
     gate.add(mesh);
   }

@@ -161,12 +161,14 @@ function buildVassar(scene, world) {
     const lo = f.lo, hi = f.hi, low = f.low, high = f.high;
     const isCantilever = f.part.base > 3.5;
     if (!isCantilever && low < 4.68) {
-      const baseTop = Math.min(high, 4.68), baseLow = Math.max(low, 0.11);
+      const baseTop = Math.min(high, 4.68), baseLow = Math.max(low, 0.22);
+      faceRect(trim, f, lo, hi, low, Math.min(baseTop, baseLow), plinth);
       if (baseTop > baseLow) {
         const glazed = !isTrackSide || along < 10 || along > 154;
-        faceRect(trim, f, lo, hi, low, Math.min(baseTop, 0.22), plinth);
         if (glazed && hi - lo > 1.0 && baseTop - baseLow > 1.1) {
-          faceRect(glass, f, lo, hi, baseLow + 0.14, baseTop - 0.09, curtain.clone().multiplyScalar(0.83 + 0.17 * hash1(mid[0] * 3 + mid[2])));
+          // The glazing seats behind the sill and head, without daylight
+          // between the trim, the ground plinth and the first brick band.
+          faceRect(glass, f, lo, hi, baseLow, baseTop, curtain.clone().multiplyScalar(0.83 + 0.17 * hash1(mid[0] * 3 + mid[2])));
           const count = Math.max(1, Math.round((hi - lo) / 1.43));
           for (let i = 0; i <= count; i++) {
             const t = THREE.MathUtils.lerp(lo, hi, i / count);
@@ -210,7 +212,9 @@ function buildVassar(scene, world) {
   }
   for (const p of parts) {
     addFlatPoly(roofs, p.ring, p.holes, p.wallTop, C(p.wallTop > 23 ? '#c8c9c5' : '#d6d5ca'));
-    if (p.base > 1 && p.base < 5.5) addFlatPoly(trim, p.ring, p.holes, p.base, C('#ccc9be'), false);
+    // Both the lower cantilevers and the high projecting equipment bay
+    // need a downward face where they extend beyond their supports.
+    if (p.base > 1) addFlatPoly(trim, p.ring, p.holes, p.base, C('#ccc9be'), false);
   }
   buildSolarPanels(world, group, parts);
   buildVassarForecourt(world, group, trim);
@@ -262,12 +266,12 @@ function buildVassarForecourt(world, group, trim) {
     world.addRail(x - dx, z - dz, x + dx, z + dz, 0.08, 0.477, 0.81);
   }
   // The cantilevered west volume sits above round silver columns and glazing.
-  const pierGeo = new THREE.CylinderGeometry(0.44, 0.46, 3.92, 16);
+  const pierGeo = new THREE.CylinderGeometry(0.44, 0.46, 4, 16);
   const pierMat = new THREE.MeshStandardMaterial({ color: '#bbbfb9', metalness: 0.19, roughness: 0.68 });
   for (const [x, z] of [[-565.56, 129.0], [-562.12, 127.52], [-555.48, 126.6], [-550.9, 128.8]]) {
     const pier = new THREE.Mesh(pierGeo, pierMat);
-    pier.position.set(x, 2.02, z); pier.castShadow = pier.receiveShadow = true; group.add(pier);
-    world.addRail(x - 0.1, z, x + 0.1, z, 0.06, 3.98, 0.73);
+    pier.position.set(x, 2, z); pier.castShadow = pier.receiveShadow = true; group.add(pier);
+    world.addPost(x, z, 0, 4, 0.45);
   }
 }
 

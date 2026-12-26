@@ -882,15 +882,26 @@ export function buildLandmarks(scene, world) {
     const dark = C('#26343a'), steel = C('#737f80'), bronze = C('#aa7a46'), pane = C('#5c7c86');
     const point = (F, t, d, y) => { const [x, z] = F.at(t, d); return [x, y, z]; };
     const canopy = (F, radius, reach, height, surface, col, rim) => {
-      const center = point(F, 0, 0.08, height);
-      const edge = (a) => point(F, Math.cos(a) * radius, 0.08 + Math.sin(a) * reach, height - 0.16 * Math.sin(a));
+      // Tie the half ellipse into the wall. Both skins and the playable
+      // surface share a single pitched plane, including at the perimeter.
+      const rise = 0.16, thickness = 0.09;
+      const center = point(F, 0, 0, height);
+      const edge = (a) => point(F, Math.cos(a) * radius, Math.sin(a) * reach, height - rise * Math.sin(a));
+      const under = ([x,y,z]) => [x,y-thickness,z];
+      const ring = [];
+      beamBetween(metal, edge(0), edge(Math.PI), 0.067, rim);
       for (let i = 0; i < 16; i++) {
         const a = edge(i * Math.PI / 16), b = edge((i + 1) * Math.PI / 16);
         surface.tri(...center, ...a, ...b, col);
-        if (surface !== glass) surface.tri(...center, ...b, ...a, col);
-        beamBetween(metal, a, b, 0.065, rim);
+        surface.tri(...under(center), ...under(b), ...under(a), col);
+        metal.quad(a, under(a), under(b), b, rim);
         if (surface === glass && i % 2 === 0) beamBetween(metal, center, a, 0.035, rim);
+        ring.push(a[0], a[2]);
+        if (i === 15) ring.push(b[0], b[2]);
       }
+      const roofHeight = (x,z) => height - rise * ((x - F.cx) * F.ux + (z - F.cz) * F.uz) / reach;
+      synthetic(world, { ring, base: height - rise - thickness, top: height, roofHeight,
+        baseHeight: (x,z) => roofHeight(x,z) - thickness });
     };
 
     // MIT's entrance study documents the revolving vestibule and the glass canopy at Amherst and Wadsworth.
@@ -898,17 +909,25 @@ export function buildLandmarks(scene, world) {
     const east = e51.filter((f) => f.ux > 0.8 && f.uz < 0).sort((a, b) => a.mz - b.mz)[0];
     if (east) {
       const F = frameAt(638.4, -145.25, east.ux, east.uz);
-      fbox(stone, F, 0, 0.12, 1.6, 7.0, 3.2, 0.24, dark);
+      solidFacadeBox(stone, world, F, 0, 0.12, 1.6, 7.0, 3.2, 0.24, dark);
       for (const t of [-3.5, -2.2, -1.19, 1.19, 2.2, 3.5]) fbox(metal, F, t, 0.3, 1.55, 0.10, 3.1, 0.14, steel);
       fbox(metal, F, 0, 0.29, 3.1, 7.1, 0.13, 0.16, steel);
       for (const t of [-2.78, 2.78]) fbox(metal, F, t, 0.35, 1.25, 0.36, 0.046, 0.16, steel);
-      const top = 2.62;
+      const top = 2.62, vestibule = [...F.at(1.18, 0.2)];
+      const arc = (j, y) => { const a = j * Math.PI / 12; return point(F, 1.18 * Math.cos(a), 0.34 + 1.2 * Math.sin(a), y); };
       for (let i = 0; i < 12; i++) {
-        const arc = (j, y) => { const a = j * Math.PI / 12; return point(F, 1.18 * Math.cos(a), 0.34 + 1.2 * Math.sin(a), y); };
+        const [x,,z] = arc(i, top);
+        vestibule.push(x,z);
         glass.quad(arc(i, 0.08), arc(i + 1, 0.08), arc(i + 1, top), arc(i, top), pane);
+        beamBetween(metal, arc(i, 0.055), arc(i + 1, 0.055), 0.055, steel);
         beamBetween(metal, arc(i, top), arc(i + 1, top), 0.065, steel);
         if (i % 3 === 0 || i === 11) beamBetween(metal, arc(i, 0.08), arc(i, top), 0.027, steel);
       }
+      vestibule.push(...F.at(-1.18, 0.34), ...F.at(-1.18, 0.2));
+      for (const t of [-1.18, 1.18]) fbox(metal, F, t, 0.27, top / 2, 0.07, top, 0.18, steel);
+      addFlatPoly(metal, vestibule, null, top, steel);
+      addFlatPoly(metal, vestibule, null, top - 0.05, dark, false);
+      synthetic(world, { ring: vestibule, base: 0, top });
       canopy(F, 4.05, 3.1, 3.7, glass, C('#9cb4b6'), steel);
       out.e51 = { x: F.cx, z: F.cz, ux: F.ux, uz: F.uz, h: 5 };
 
@@ -928,7 +947,10 @@ export function buildLandmarks(scene, world) {
         faceBand(7.66, 12.27, FT.PUNCHED, 4.09, 0.78, 0.69, 4);
         faceBand(12.27, face.top, FT.PUNCHED, 3.03, 0.68, 0.32, 3);
         const rim = face.top - 0.12;
-        glass.quad(point(G, -half, 0.07, rim), point(G, half, 0.07, rim), point(G, half, 1.33, rim + 0.10), point(G, -half, 1.33, rim + 0.10), C('#90a4a4'));
+        glass.quad(point(G, -half, 0, rim), point(G, half, 0, rim), point(G, half, 1.33, rim + 0.10), point(G, -half, 1.33, rim + 0.10), C('#90a4a4'));
+        const lipHeight = (x, z) => rim + 0.10 * ((x - G.cx) * G.ux + (z - G.cz) * G.uz) / 1.33;
+        synthetic(world, { ring: [...G.at(-half,0), ...G.at(half,0), ...G.at(half,1.33), ...G.at(-half,1.33)],
+          base: rim - 0.036, top: rim + 0.10, roofHeight: lipHeight, baseHeight: (x,z) => lipHeight(x,z) - 0.036 });
         beamBetween(metal, point(G, -half, 1.34, rim + 0.1), point(G, half, 1.34, rim + 0.1), 0.075, dark);
         const frames = Math.ceil(face.L / 2.64);
         for (let k = 0; k <= frames; k++) {
@@ -943,19 +965,19 @@ export function buildLandmarks(scene, world) {
     const river = e51.filter((f) => f.uz > 0.8).sort((a, b) => b.L - a.L)[0];
     if (river) {
       const F = frameAt(river.mx, river.mz, river.ux, river.uz);
-      fbox(stone, F, 0, 0.2, 1.68, 9.7, 3.1, 0.35, dark);
-      fbox(stone, F, 0, 1.5, 3.35, 11.4, 0.21, 3, STONE_L);
-      for (const t of [-4.65, -1.6, 1.6, 4.65]) fbox(metal, F, t, 2.62, 1.63, 0.14, 3.26, 0.14, steel);
+      solidFacadeBox(stone, world, F, 0, 0.18, 1.68, 9.7, 3.1, 0.39, dark);
+      solidFacadeBox(stone, world, F, 0, 1.5, 3.35, 11.4, 0.21, 3, STONE_L);
+      for (const t of [-4.65, -1.6, 1.6, 4.65]) solidFacadeBox(metal, world, F, t, 2.62, 1.63, 0.14, 3.26, 0.14, steel);
       for (const t of [-4.6, -2.3, 0, 2.3, 4.6]) fbox(metal, F, t, 0.42, 1.64, 0.055, 2.95, 0.13, steel);
     }
 
     const e52 = world.byRef.get('E52');
     if (e52) {
-      // The city stair polygon is centered at the joint of the two collinear south facade edges.
-      const F = frameAt(709.3, -111.3, 0.409, 0.913);
+      // Project the stair axis onto the south wall, behind the outer riser.
+      const F = frameAt(709.2442, -111.4234, 0.412023, 0.911173);
       const landing = 0.96, doorTop = landing + 2.9, transomTop = landing + 6.45;
-      fbox(stone, F, 0, 0.17, (landing + transomTop) / 2, 6.54, transomTop - landing, 0.32, dark);
-      for (const t of [-3.46, 3.46]) fbox(stone, F, t, 0.31, (landing + transomTop) / 2, 0.42, transomTop - landing + 0.25, 0.52, STONE_L);
+      solidFacadeBox(stone, world, F, 0, 0.16, (landing + transomTop) / 2, 6.54, transomTop - landing, 0.34, dark);
+      for (const t of [-3.46, 3.46]) solidFacadeBox(stone, world, F, t, 0.28, (landing + transomTop) / 2, 0.42, transomTop - landing + 0.25, 0.58, STONE_L);
       fbox(stone, F, 0, 0.31, transomTop, 7.34, 0.32, 0.56, STONE_L);
       for (let i = 0; i <= 6; i++) fbox(metal, F, (i - 3) * 1.05, 0.37, (landing + transomTop) / 2, i % 2 ? 0.055 : 0.11, transomTop - landing, 0.14, bronze);
       for (const y of [landing + 0.12, landing + 1.1, doorTop, doorTop + 1.45, transomTop - 0.12]) fbox(metal, F, 0, 0.38, y, 6.42, 0.09, 0.16, bronze);
@@ -1005,7 +1027,7 @@ export function buildLandmarks(scene, world) {
         world.addRail(ax, az, bx, bz, h, h + 1.18, 0.07);
         beamBetween(metal, point(F, left, setback, h + 1.18), point(F, right, setback, h + 1.18), 0.033, steel);
         for (let t = left; t <= right + 0.01; t += (right - left) / 20) {
-          beamBetween(metal, point(F, t, setback, h + 0.66), point(F, t, setback, h + 1.18), 0.026, steel);
+          beamBetween(metal, point(F, t, setback, h), point(F, t, setback, h + 1.18), 0.026, steel);
         }
         // Slender sunshade lattice projects forward from the Samberg glass pavilion.
         const roofGlass = e52.parts.find((p) => p.base === h && p.spec?.type === FT.PAVILION);
@@ -1018,6 +1040,9 @@ export function buildLandmarks(scene, world) {
           for (let k = 0; k <= 26; k++) {
             const t = shadeL + (shadeR - shadeL) * k / 26;
             beamBetween(metal, point(F, t, -3.29, roofY + 0.02), point(F, t, -1.12, roofY - 0.14), 0.042, C('#a4adae'));
+            if (k % 2 && world.inside(roofGlass, ...F.at(t, -3.14))) {
+              beamBetween(metal, point(F, t, -3.14, roofGlass.wallTop), point(F, t, -3.14, roofY), 0.046, steel);
+            }
           }
         }
         out.e52Roof = { x: F.cx, z: F.cz, ux: F.ux, uz: F.uz, h };
@@ -1030,9 +1055,12 @@ export function buildLandmarks(scene, world) {
       const F = frameAt((ax + bx) / 2, (az + bz) / 2, (bz - az) / length, (ax - bx) / length);
       fbox(metal, F, 0, 0, deck + 0.16, L * 2, 0.32, W, steel);
       fbox(metal, F, 0, 0, roof - 0.14, L * 2, 0.28, W + 0.05, steel);
+      // Seat the panes inside the sill and head channels at both bridges.
       for (const side of [-1, 1]) {
         const d = side * W / 2;
-        glass.quad(point(F, -L, d, deck + 0.34), point(F, L, d, deck + 0.34), point(F, L, d, roof - 0.29), point(F, -L, d, roof - 0.29), pane);
+        const sill = deck + 0.32, head = roof - 0.28;
+        for (const y of [sill, head]) fbox(metal, F, 0, d, y, 2 * L, 0.08, 0.085, steel);
+        glass.quad(point(F, -L, d, sill), point(F, L, d, sill), point(F, L, d, head), point(F, -L, d, head), pane);
         for (let i = 0; i <= 8; i++) {
           const t = (i / 4 - 1) * L;
           beamBetween(metal, point(F, t, d, deck + 0.29), point(F, t, d, roof - 0.22), 0.037, steel);
@@ -1050,7 +1078,12 @@ export function buildLandmarks(scene, world) {
       synthetic(world, { ring, base: deck, top: roof, name: 'Tang–Chang skybridge', kind: 'walkway' });
     }
     const northLink = world.byRef.get('E51-E40')?.parts[0];
-    if (northLink) skywalk(619.90, -142.35, 611.25, -160.5, northLink.base, northLink.top, 2.85);
+    if (northLink) {
+      const { ref, name, kind, base, top } = northLink;
+      const ring = skywalk(619.90, -142.35, 611.25, -160.5, base, top, 2.85);
+      world.removeBuildings(b => b === northLink);
+      synthetic(world, { ref, name, kind, ring, base, top });
+    }
     if (!metal.empty) {
       const mesh = new THREE.Mesh(metal.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.48, roughness: 0.42 }));
       mesh.castShadow = mesh.receiveShadow = true;
@@ -1058,6 +1091,8 @@ export function buildLandmarks(scene, world) {
     }
     if (!glass.empty) {
       const mesh = new THREE.Mesh(glass.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.32, roughness: 0.17, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+      mesh.name = 'Tang and Chang entrance and skybridge glazing';
+      mesh.receiveShadow = true;
       group.add(mesh);
     }
   }
@@ -1071,19 +1106,25 @@ export function buildLandmarks(scene, world) {
       const concrete = new Acc(), glass = new Acc();
       const wall = C('#b1a58c'), trim = C('#c8bca1'), returns = C('#90836e'), pale = C('#c8b99c');
       const dark = C('#253331'), metal = C('#757d77');
-      const r = upper.ring, sign = Math.sign(ringArea(r)), eave = upper.wallTop, flareTop = upper.base, flareBase = 6.15, inset = 2.55;
-      const bottomRing = offsetRing(r, -inset);
+      const r = upper.ring, winding = Math.sign(ringArea(r)), eave = upper.wallTop, flareTop = upper.base, flareBase = 6.15, inset = 2.55;
+      const bottomRing = offsetRing(r, -inset), lobby = Array.from(bottomRing), faces = [];
       const lower = parts.find(p => p.base === 0), oldFlare = parts.find(p => p.base > 6 && p.top === flareTop);
       if (lower && oldFlare) {
-        lower.top = lower.wallTop = flareBase;
-        world.removeBuildings(p => p === oldFlare);
+        world.removeBuildings(p => p === oldFlare || p === lower);
         const section = new Float64Array(r.length);
         const contactRing = (feet, head) => {
           const amount = THREE.MathUtils.clamp((head - flareBase) / (flareTop - flareBase), 0, 1);
           for (let i = 0; i < r.length; i++) section[i] = bottomRing[i] + amount * (r[i] - bottomRing[i]);
           return section;
         };
-        synthetic(world, { name: upper.name, ref: 'E53', ring: r, base: flareBase, top: flareTop, contactRing });
+        // The nearest edge of the upper storey determines the sloping
+        // underside. A point under the overhang can be above the lobby.
+        const baseHeight = (x,z) => {
+          let inside = inset;
+          for (const f of faces) inside = Math.min(inside, (f.cx-x)*f.ux + (f.cz-z)*f.uz);
+          return flareTop - inside * (flareTop - flareBase) / inset;
+        };
+        synthetic(world, { name: upper.name, ref: 'E53', ring: r, base: flareBase, top: flareTop, baseHeight, contactRing });
       }
       const treads = 7, going = 0.36, landing = 0.75, run = landing + (treads - 1) * going;
       const recess = (F, mid, outer, y0, y1, variation) => {
@@ -1103,25 +1144,30 @@ export function buildLandmarks(scene, world) {
       };
       for (let i = 0; i < r.length; i += 2) {
         const j = (i + 2) % r.length, dx = r[j] - r[i], dz = r[j + 1] - r[i + 1], width = Math.hypot(dx, dz);
-        const F = frameAt((r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2, sign * dz / width, -sign * dx / width);
+        const F = frameAt((r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2, winding * dz / width, -winding * dx / width);
+        faces.push(F);
         const half = width / 2, baseHalf = half - inset;
         const west = F.ux < -0.8 && F.uz > 0;
         const grade = west ? Math.max(0, world.gradeAt(...F.at(0, run - inset))) : 0;
         const threshold = grade + 1.02;
         const bottom = 0.08, baseD = -inset;
         const taperD = (y) => baseD * (flareTop - y) / (flareTop - flareBase);
-        concrete.quad(fpoint(F, -baseHalf, baseD, flareBase), fpoint(F, -half, 0, flareTop), fpoint(F, half, 0, flareTop), fpoint(F, baseHalf, baseD, flareBase), wall);
+        // The surveyed corners aren't quite square. Use shared mitres on
+        // the four folds instead of subtracting the inset from each width.
+        const corner = k => [bottomRing[k], flareBase, bottomRing[k+1]];
+        const a = corner(winding > 0 ? i : j), b = corner(winding > 0 ? j : i);
+        concrete.quad(a, fpoint(F, -half, 0, flareTop), fpoint(F, half, 0, flareTop), b, wall);
         wallPanel(concrete, F, -baseHalf, baseHalf, baseD - 0.62, bottom, flareBase, returns);
-        wallPanel(concrete, F, -baseHalf, baseHalf, baseD, 5.04, flareBase, trim);
+        concrete.quad([a[0], 5.04, a[2]], a, b, [b[0], 5.04, b[2]], trim);
         wallPanel(concrete, F, -baseHalf, baseHalf, baseD, bottom, west ? grade + 0.11 : 1.1, wall);
-        const lowerCount = west ? 7 : 6, column = 0.34, lowerW = (baseHalf * 2) / lowerCount;
+        const lowerCount = west ? 7 : 6, column = 0.34, lowerW = (baseHalf * 2) / lowerCount, recessDepth = 0.45;
         for (let k = 0; k < lowerCount; k++) {
           const t = -baseHalf + (k + 0.5) * lowerW, centerDoor = west && k === 3;
           const y = centerDoor ? threshold : Math.max(1.5, grade + 0.40);
-          const d = centerDoor ? baseD - 0.45 : baseD + 0.025;
+          const d = centerDoor ? baseD - recessDepth : baseD + 0.025;
           wallPanel(glass, F, t - lowerW / 2 + column, t + lowerW / 2 - column, d, y, 5.04, dark);
           solidFacadeBox(concrete, world, F, t - lowerW / 2, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
-          fbox(concrete, F, t, baseD, (y + bottom) / 2, lowerW - column, y - bottom, 0.20, trim);
+          if (!centerDoor) fbox(concrete, F, t, baseD, (y + bottom) / 2, lowerW - column, y - bottom, 0.20, trim);
           for (let a = 1; a <= 2; a++) fbox(concrete, F, t + (a - 1.5) * lowerW / 3, d + 0.044, (y + 5.04) / 2, 0.043, 5.04 - y, 0.07, metal);
         }
         solidFacadeBox(concrete, world, F, baseHalf, baseD + 0.12, (5.05 + bottom) / 2, column * 2, 5.05 - bottom, 0.38, wall);
@@ -1144,28 +1190,43 @@ export function buildLandmarks(scene, world) {
             const a = 7.01, b = 8.48;
             glass.quad(fpoint(F, t - 0.28, taperD(a) + 0.02, a), fpoint(F, t - 0.28, taperD(b) + 0.02, b), fpoint(F, t + 0.28, taperD(b) + 0.02, b), fpoint(F, t + 0.28, taperD(a) + 0.02, a), dark);
           }
-          // The doorway is reached by the short flight within Shames Plaza.
+          // Return the jambs and soffit all the way to the recessed glass.
+          // Cut the same notch into the lobby and carry the landing inside.
+          const doorHalf = lowerW / 2 - column, doorD = baseD - recessDepth;
+          const returnDepth = recessDepth - 0.07; // meet the back of the projecting pier
+          lobby.splice(i+2, 0, ...F.at(-winding*doorHalf, baseD), ...F.at(-winding*doorHalf, doorD),
+            ...F.at(winding*doorHalf, doorD), ...F.at(winding*doorHalf, baseD));
+          fbox(concrete, F, 0, doorD + 0.04, (threshold + 5.04) / 2, 0.047, 5.04 - threshold, 0.07, metal);
+          for (const s of [-1,1]) {
+            fbox(concrete, F, s * (doorHalf + 0.04), doorD + returnDepth / 2,
+              (threshold + 5.04) / 2, 0.08, 5.04 - threshold, returnDepth, returns);
+            fbox(concrete, F, s * lowerW / 12, doorD + 0.03, threshold + 0.065, lowerW / 6 - 0.05, 0.13, 0.047, metal);
+            fbox(concrete, F, s * 0.13, doorD + 0.045, threshold + 1.02, 0.035, 0.48, 0.095, trim);
+          }
+          const soffit = [...F.at(-doorHalf, doorD), ...F.at(doorHalf, doorD), ...F.at(doorHalf, baseD), ...F.at(-doorHalf, baseD)];
+          addFlatPoly(concrete, soffit, null, 5.04, returns, false);
+          synthetic(world, { ring: soffit, base: 5.04, top: flareBase });
           const rise = (threshold - grade) / treads;
           const stairWidth = lowerW - 0.22;
-          fbox(concrete, F, 0, baseD + landing / 2, threshold / 2, stairWidth, threshold, landing, trim);
+          solidFacadeBox(concrete, world, F, 0, doorD + (landing + recessDepth) / 2, threshold / 2, stairWidth, threshold, landing + recessDepth, trim, true);
           for (let k = 0; k < treads - 1; k++) {
             const h = threshold - (k + 1) * rise;
-            fbox(concrete, F, 0, baseD + landing + (k + 0.5) * going, h / 2, stairWidth, h, going, k % 2 ? pale : trim);
+            solidFacadeBox(concrete, world, F, 0, baseD + landing + (k + 0.5) * going, h / 2, stairWidth, h, going, k % 2 ? pale : trim, true);
           }
           for (const t of [-stairWidth * 0.44, stairWidth * 0.44]) {
-            const railA = fpoint(F, t, baseD + landing * 0.45, threshold + 0.88), railB = fpoint(F, t, baseD + run, grade + 0.94);
-            beamBetween(concrete, railA, railB, 0.036, metal);
-            for (const q of [0.15, 0.48, 0.84]) {
-              const d = baseD + run * q, y = threshold + 0.88 - q * (threshold - grade);
-              beamBetween(concrete, fpoint(F, t, d, y - 0.83), fpoint(F, t, d, y), 0.030, metal);
+            const start = landing * 0.45;
+            const rail = d => fpoint(F, t, baseD + d, THREE.MathUtils.lerp(threshold + 0.88, grade + 0.94, (d - start) / (run - start)));
+            beamBetween(concrete, rail(start), rail(run), 0.036, metal);
+            for (let k = 0; k < treads; k++) {
+              const d = k === 0 ? start : landing + (k - 1) * going;
+              const a = rail(d), b = rail(landing + k * going), tread = threshold - k * rise;
+              if (k % 3 === 0) {
+                const post = k === 0 ? start : d + going / 2;
+                beamBetween(concrete, fpoint(F, t, baseD + post, tread), rail(post), 0.030, metal);
+              }
+              world.addRail(a[0], a[2], b[0], b[2], tread, a[1] + 0.036, 0.086);
             }
-            world.addRail(railA[0], railA[2], railB[0], railB[2], grade, threshold + 0.88, 0.086);
           }
-          (world.extraGround ??= []).push((x, z) => {
-            const dx = x - F.cx, dz = z - F.cz, t = dx * F.fx + dz * F.fz, d = dx * F.ux + dz * F.uz - baseD;
-            if (Math.abs(t) > stairWidth / 2 || d < 0 || d > run) return null;
-            return d < landing ? threshold : threshold - (1 + Math.floor((d - landing) / going)) * rise;
-          });
           const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.63, 0.32), new THREE.MeshStandardMaterial({
             map: textTexture('30', { w: 128, h: 64, font: '500 42px Arial, sans-serif', color: '#eee8d9', bg: '#282a27' }), roughness: 0.89,
           }));
@@ -1175,6 +1236,7 @@ export function buildLandmarks(scene, world) {
           const [x, z] = F.at(0, baseD); out.e53 = { x, z, ux: F.ux, uz: F.uz, h: threshold };
         }
       }
+      if (lower && oldFlare) synthetic(world, { ...lower, ring: lobby, top: flareBase, wallTop: flareBase });
       addFlatPoly(concrete, r, null, eave, C('#8e8879'));
       addWalls(concrete, plant.ring, plant.base, plant.top, wall, 1);
       addFlatPoly(concrete, plant.ring, null, plant.top, C('#aaa395'));

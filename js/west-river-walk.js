@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, WATER_Y, addBox, addFlatPoly, addWalls, hash1, pip, ringArea } from './world.js';
+import { Acc, WATER_Y, addBox, addFlatPoly, addWalls, hash1, pip, projectedHeight, ringArea } from './world.js';
 import { exposedFaces } from './west-campus-buildings.js';
 import { fixtureLanes } from './fixture-clearance.js';
 import { textTexture } from './textures.js';
@@ -520,7 +520,6 @@ function religiousActivityCenter(world,m) {
   }
   addFlatPoly(m.solid,base.ring,base.holes,base.top,C('#666d67'));
   const monitors=parts.filter(p=>world.data.B[p.i]?.roofMonitor);
-  world.removeBuildings((p)=>monitors.includes(p));
   for(const p of parts) {
     if(p===base) continue;
     if(!monitors.includes(p)) {
@@ -538,29 +537,21 @@ function religiousActivityCenter(world,m) {
     m.solid.quad(P(d,p.base),P(d,peak),P(c,eave),P(c,p.base),stucco);
     m.solid.quad(P(d,p.base),P(a,p.base),P(a,peak),P(d,peak),stucco);
     m.solid.quad(P(b,p.base),P(c,p.base),P(c,eave),P(b,eave),shadow);
+    const faces = [];
+    addFlatPoly(m.solid,p.ring,null,p.base,shadow,false);
     for(let col=0;col<5;col++) {
       const start=col/5,end=(col+1)/5;
       const [A,B]=sec(start,start),[D,C]=sec(end,end);
+      const [a,b,c,d] = [A,B,C,D].map(p=>new THREE.Vector3(...p));
+      faces.push([a,b,c],[a,c,d]);
       m.glass.quad(A,B,C,D,roofGlass.clone().multiplyScalar(0.94+0.11*hash1(p.cx+col)));
       const [ia,ib]=sec(start+0.004,start+0.004);
       const [da,db]=sec(start+0.009,start+0.009);
       for(const v of [ia,ib,da,db]) v[1]+=0.017;
       m.trim.quad(ia,ib,db,da,frame);
     }
-    // Keep the original plan and follow the modeled sloping roof in both grounding and collisions.
-    const cross=orientedSite(...a,b[0]-a[0],b[1]-a[1]);
-    const span=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    (world.extraGround??=[]).push((x,z)=>world.inside(p,x,z)?THREE.MathUtils.lerp(peak,eave,
-      THREE.MathUtils.clamp(cross.uv(x,z)[0]/span,0,1)):null);
-    for(let k=0;k<12;k++) {
-      const start=k/12,end=(k+1)/12;
-      const ring=[i(a,b,start),i(a,b,end),i(d,c,end),i(d,c,start)].flat();
-      const xs=ring.filter((_,j)=>j%2===0),zs=ring.filter((_,j)=>j%2===1);
-      const top=THREE.MathUtils.lerp(peak,eave,end);
-      world.addBuilding({...p,ring,top,wallTop:top,minx:Math.min(...xs),maxx:Math.max(...xs),
-        minz:Math.min(...zs),maxz:Math.max(...zs),cx:xs.reduce((sum,x)=>sum+x,0)/4,cz:zs.reduce((sum,z)=>sum+z,0)/4,
-        area:Math.abs(ringArea(ring))});
-    }
+    // Follow the same five panes down to the low side of the roof.
+    p.roofHeight = projectedHeight(faces,eave);
   }
 }
 

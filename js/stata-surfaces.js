@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { STEP, pip, ringArea } from './world.js';
 import { STATA_POINTS, STATA_TRIANGLES } from './stata-geometry.js';
 import { comptonSoffit, cutStataComptonStairs, withinStataComptonStairs } from './stata-campus-court.js';
-import { canopyClearance } from './stata-passage.js';
+import { lobbySections } from './stata-passage.js';
 import { stataTwinTriangles } from './stata-vassar-facades.js';
-import { stataVassarCanopyTriangles } from './stata-gates-vassar.js';
-import { stataEastReplacedTriangles } from './stata-east-facades.js';
+import { deckThickness, vassarEaves } from './stata-gates-vassar.js';
 
 export const terraceLevel = 5.686;
 // Match the precision of the final GPU vertex buffer along shared edges.
@@ -79,12 +78,11 @@ export function fitStataSurfaces(world, parts, closures, shells, panels) {
       lowRoofs.push({ ring:vertices.flatMap(p => [p.x,p.z]), roofHeight });
     }
     if (top <= terraceLevel) return;
-    // The roof prisms above the recessed Dreyfoos lobby stop at the same
-    // height where cutStataPassage trims the original survey walls.
-    const base = Number.isFinite(thickness) ? low - thickness
-      : id === 1245 || id === 1246 ? 37.289
-      : [1609,1611,1616,1636,1637].includes(id) ? canopyClearance : terraceLevel;
-    for (const outside of cutStataComptonStairs(vertices)) {
+    const bottom = Number.isFinite(thickness) ? low - thickness
+      : id === 1245 || id === 1246 ? 37.289 : terraceLevel;
+    const pieces = lobbySections(vertices,id,bottom) ??
+      cutStataComptonStairs(vertices).map(face => ({face,base:bottom}));
+    for (const {face:outside,base} of pieces) {
       const ring = outside.flatMap(p => [p.x,p.z]);
       const section = { ring, base, top, facet:id };
       if (top-low > .0001) {
@@ -99,10 +97,13 @@ export function fitStataSurfaces(world, parts, closures, shells, panels) {
   }
   for (let i=0; i<STATA_TRIANGLES.length; i+=3) {
     const id = i / 3;
-    if (stataTwinTriangles.has(id) || (id>=44 && id<=67) || (id>=1286 && id<=1291)) continue;
+    if (id===87 || stataTwinTriangles.has(id) || (id>=44 && id<=67) || (id>=1286 && id<=1291)) continue;
     const vertices = STATA_TRIANGLES.slice(i,i+3).map(point);
-    const thickness = stataVassarCanopyTriangles.has(id) ? .205 : stataEastReplacedTriangles.has(id) ? .15 : Infinity;
-    facet(vertices, id, thickness);
+    // Collier's curtain wall encloses the space under the folds. Only
+    // the three Vassar eaves project beyond the recessed brick perimeter.
+    const infill = vassarEaves.get(id);
+    facet(vertices, id, infill ? deckThickness : Infinity);
+    if (infill) facet(infill, id);
   }
   for (const [a,b,c,d] of panels) {
     for (const tri of [[a,b,c],[a,c,d]]) {

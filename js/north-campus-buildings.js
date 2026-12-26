@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly, addRibbon, addWalls, hash1, ringArea } from './world.js';
+import { Acc, addBox, addFlatPoly, addRibbon, addWalls, hash1, pip, ringArea } from './world.js';
 import { textTexture } from './textures.js';
 
 const color = (s) => new THREE.Color(s);
@@ -219,9 +219,25 @@ function buildAlbanyGarage(world, group) {
     const y = south.at(-1), vehicles = [];
     for (const [u, v, kind, direction] of [[9.385, 34.72, 'sedan', 1], [63.775, 34.72, 'suv', -1]]) {
       const [x, , z] = f.at(u, v, y);
-      vehicles.push({ x, z, y: y + 0.015, kind, heading: Math.atan2(f.nx, f.nz) + (direction < 0 ? Math.PI : 0) });
-      const halfLength = kind === 'suv' ? 2.43 : 2.31, body = rectangle(f, u - 0.93, u + 0.93, v - halfLength, v + halfLength);
-      addSolid(world, body, y + 0.15, y + (kind === 'suv' ? 1.80 : 1.44), '', 'Parked car on Albany Garage');
+      const floor = y + .015, heading = Math.atan2(f.nx, f.nz) + (direction < 0 ? Math.PI : 0);
+      // The garage deck has usable floors below it. Keep these solids local
+      // to this level and follow the hood and windshield up to the cabin.
+      function fitBody(profile, width) {
+        const forward = profile.filter((_, i) => i % 2 === 0).map(a => v + direction * a);
+        const heights = profile.filter((_, i) => i % 2 === 1);
+        const body = rectangle(f, u - width / 2, u + width / 2, Math.min(...forward), Math.max(...forward));
+        const part = addSolid(world, body, floor + Math.min(...heights), floor + Math.max(...heights),
+          '', 'Parked car on Albany Garage');
+        part.roofHeight = (px, pz) => {
+          const along = v + (px - x) * f.nx + (pz - z) * f.nz;
+          for (let i = 2; i < forward.length - 1; i++) {
+            const t = (along - forward[i]) / (forward[i + 1] - forward[i]);
+            if (t >= 0 && t <= 1) return floor + THREE.MathUtils.lerp(heights[i], heights[i + 1], t);
+          }
+          return floor + heights[2];
+        };
+      }
+      vehicles.push({ x, z, y: floor, kind, heading, fitBody });
     }
     world.site.parked.set('Albany Street Garage', vehicles);
   }
@@ -251,6 +267,15 @@ const albanyCurve = [-11.85, -309.58, 12.97, -326.45, 21.35, -332.47, 26.2, -334
   30.95, -336.3, 36.8, -336.41, 43.08, -335.43];
 const albanyFront = Array.from({ length: albanyCurve.length / 2 - 1 }, (_, i) =>
   face(albanyCurve[2 * i + 2], albanyCurve[2 * i + 3], albanyCurve[2 * i], albanyCurve[2 * i + 1]));
+
+const labRecesses = [
+  { east: 2.95, west: 15.8, sill: 7.8, head: 34.4, depth: 7.1 },
+  { east: 33.45, west: 50.35, sill: 8.25, head: 31.0, depth: 9.1 },
+];
+const mainPlan = (u, v) => {
+  const [x, , z] = mainFront.at(u, v, 0);
+  return [x, z];
+};
 
 function clipRing(ring, side) {
   const out = [];
@@ -295,8 +320,30 @@ export function prepareNorthCampusBuildings(data) {
   // The simplified source includes low infill volumes on both wings of 46.
   // Clip their ground façades away from TRANS_Rail 92 and retain a 21 cm portal soffit.
   for (const b of data.B.slice()) {
+    // Replace the zigzag behind the two street façades with their actual
+    // perimeter. Keep the surveyed rear edges along the rail passage.
+    if (b.ref === '46' && b.m === 35.5 && b.h === 40 && b.p[0] === 84) {
+      const front = mainPlan(0, 0);
+      for (let i = albanyCurve.length - 2; i >= 0; i -= 2) front.push(albanyCurve[i], albanyCurve[i + 1]);
+      b.p = [...front, ...b.p.slice(14), 111.2, -321.7];
+      b.labFront = true;
+    }
+    // The triangular glass entrance was an unlabelled part. Join its
+    // narrow back edge to the recessed curtain wall below the limestone.
+    if (!b.ref && b.mat === 'glass' && b.h === 12 && b.p[0] === 78.9 && b.p[1] === -332.8) {
+      b.p = [...b.p.slice(0, 6), ...mainPlan(34.25, -2.30), ...mainPlan(26.71, -2.30)];
+      b.ref = '46';
+      b.labEntry = true;
+    }
     if (b.ref !== '46' || !b.fill || b.h !== 6 || b.m) continue;
     const ring = [...albanyFront, mainFront].reduce((p, f) => clipRing(p, (x, z) => -0.075 - frontDistance(f, x, z)), b.p);
+    // Set back the tip of the infill that protruded through the glazing.
+    for (let i = 0; i < ring.length; i += 2) {
+      const u = (ring[i] - 105.5) * mainFront.nz - (ring[i + 1] + 330.4) * mainFront.nx;
+      if (u > 18.1 && u < 48.9 && frontDistance(mainFront, ring[i], ring[i + 1]) > -2.36) {
+        [ring[i], ring[i + 1]] = mainPlan(u, -2.36);
+      }
+    }
     const side = (x, z) => (x - ax) * corridor.nx + (z - az) * corridor.nz;
     const keep = [clipRing(ring, (x, z) => -3.13 - side(x, z)), clipRing(ring, (x, z) => side(x, z) - 3.85)]
       .filter((r) => r.length >= 6 && Math.abs(ringArea(r)) > 0.5);
@@ -379,7 +426,9 @@ function slottedWing(stone, glass, trim, f, low, high, offset = 0.037, continuou
   const bay = continuous ? L / windows : step;
   const reveal = color('#807c74'), frame = color('#4c514f');
   const openings = [];
-  for (let y = low + 3.05; y + 0.86 < high - 1.25; y += 4.38) {
+  // The top row on the raised wings clears the atrium roof at 35.5 m.
+  const pitch = low > 5 && high > 39 ? 4.60 : 4.38;
+  for (let y = low + 3.05; y + 0.86 < high - 1.25; y += pitch) {
     for (let k = 0; k < windows; k++) {
       const u = left + (k + 0.5) * bay;
       const wi = continuous ? bay - 0.14 : Math.min(1.66, bay * 0.69);
@@ -407,17 +456,28 @@ function paneReturns(stone, f, u0, u1, y0, y1, depth, offset = 0) {
   stone.quad(f.at(u1,offset,y1),f.at(u0,offset,y1),f.at(u0,back,y1),f.at(u1,back,y1),shade);
 }
 
-function mainStreetPortal(stone, trim, glass, roof, f) {
-  const ceiling = 5.89, glazing = 6.51;
+function mainStreetPortal(world, stone, trim, glass, roof, block) {
+  const f = mainFront, ceiling = 5.90, glazing = 6.51;
   const concrete = color('#9e9c92'), reveal = color('#747a75');
   const lightwell = [[3.68, -0.78], [14.42, -1.15], [13.54, -5.35], [7.08, -5.35]];
-  const ring = lightwell.flatMap(([u, v]) => {
-    const [x, , z] = f.at(u, v, 0);
-    return [x, z];
-  });
+  const ring = lightwell.flatMap(([u, v]) => mainPlan(u, v));
   // Close the gap between the Main Street fascia and the lower interior soffit.
   // The recessed blue lightwell is visible looking up from the rail passage.
-  addFlatPoly(roof, rectangle(f, 0, 18.13, -10.65, 0.035), [ring], ceiling, concrete, false);
+  addFlatPoly(roof, block.ring, [ring], ceiling, concrete, false);
+  // The two deep windows leave a walkable shelf in front of the glass.
+  // Use the same profile for the sill, jambs, lintel and recessed wall.
+  const slab = addSolid(world, block.ring, ceiling, glazing, '', 'Building 46 rail soffit');
+  slab.holes = [ring];
+  const outline = [...block.ring.slice(0, 2)];
+  for (const { east, west, sill, head, depth } of labRecesses) {
+    const back = -depth + 0.055;
+    outline.push(...mainPlan(east, 0), ...mainPlan(east, back), ...mainPlan(west, back), ...mainPlan(west, 0));
+    const fill = rectangle(f, east, west, back, 0);
+    addSolid(world, fill, glazing, sill, '', 'Building 46 window sill');
+    addSolid(world, fill, head, block.base, '', 'Building 46 window head');
+  }
+  outline.push(...block.ring.slice(2));
+  addSolid(world, outline, glazing, block.base, '', 'Building 46 upper laboratory block');
   addWalls(stone, ring, ceiling, glazing, reveal, -1);
   const point = (u, v, y) => {
     const [a, b, c, d] = lightwell;
@@ -434,27 +494,14 @@ function mainStreetPortal(stone, trim, glass, roof, f) {
   for (let v = 1; v < 3; v++) mullion(point(0, v / 3, glazing), point(1, v / 3, glazing));
 }
 
-function mainStreetFront(world, stone, trim, glass, roof) {
+function mainStreetFront(world, stone, trim, glass, roof, block) {
   const f = mainFront;
   const high = 39.84;
-  // The mapped sawtooth edge sits behind this facade. Follow the stone and
-  // recessed glazing so the deep window reveals and the rail passage stay open.
-  const wall = (a, b, base, top, faceV = 0.035) =>
-    barrier(world, f.at(a, faceV - 0.12, 0), f.at(b, faceV - 0.12, 0), base, top, 0.24);
-  const openings = [
-    { west: 15.8, east: 2.95, sill: 7.8, head: 34.4, depth: 7.1 },
-    { west: 50.35, east: 33.45, sill: 8.25, head: 31.0, depth: 9.1 },
-  ];
   let end = 0;
-  for (const { east, west, sill, head, depth } of openings) {
-    ashlarFace(stone, trim, f, end, east, 0.035, 5.90, high);
-    ashlarFace(stone, trim, f, east, west, 0.035, head, high);
-    ashlarFace(stone, trim, f, east, west, 0.035, 5.90, sill);
-    wall(end, east, 5.90, high);
-    wall(east, west, head, high);
-    wall(east, west, sill, head, -depth + 0.055);
-    for (const u of [east, west]) barrier(world, f.at(u, 0, 0), f.at(u, -depth, 0), sill, head, 0.12);
-    addSolid(world, rectangle(f, east, west, -depth, 0.035), 5.90, sill, '', 'Building 46 window sill');
+  for (const { east, west, sill, head, depth } of labRecesses) {
+    ashlarFace(stone, trim, f, end, east, 0, 5.90, high);
+    ashlarFace(stone, trim, f, east, west, 0, head, high);
+    ashlarFace(stone, trim, f, east, west, 0, 5.90, sill);
     paneReturns(stone, f, east, west, sill, head, depth);
     curtainWall(glass, trim, f, east + 0.045, west - 0.045, -depth + 0.055, sill, head, true);
     for (let v = -1.07; v > -depth; v -= 1.63) {
@@ -462,14 +509,18 @@ function mainStreetFront(world, stone, trim, glass, roof) {
     }
     end = west;
   }
-  ashlarFace(stone, trim, f, end, f.length, 0.035, 0.1, high);
-  wall(end, f.length, 0.1, high);
+  ashlarFace(stone, trim, f, end, f.length, 0, 0.1, high);
+  barrier(world, f.at(48.9, -0.12, 0), f.at(f.length, -0.12, 0), 0.1, 5.90, 0.24);
   // The limestone frame spans the track at its east end. The occupied low frontage begins west of the opening.
   curtainWall(glass, trim, f, 18.1, 48.9, -2.28, 0.18, 5.87, false);
-  ashlarFace(stone, trim, f, 48.95, f.length, 0.04, 0.12, 5.90);
-  wall(18.1, 48.9, 0.18, 5.87, -2.28);
-  wall(48.95, end, 0.12, 5.90);
-  mainStreetPortal(stone, trim, glass, roof, f);
+  ashlarFace(stone, trim, f, 48.9, end, 0, 0.1, 5.90);
+  barrier(world, f.at(18.1, -2.40, 0), f.at(48.9, -2.40, 0), 0.1, 5.90, 0.24);
+  for (const u of [18.1, 48.9]) {
+    const start = u === 18.1 ? -3.75 : 0;
+    stone.quad(f.at(u, start, 0.1), f.at(u, start, 5.90), f.at(u, -2.28, 5.90), f.at(u, -2.28, 0.1), color('#aaa69c'));
+    barrier(world, f.at(u, start, 0), f.at(u, -2.28, 0), 0.1, 5.90, 0.12);
+  }
+  mainStreetPortal(world, stone, trim, glass, roof, block);
   const photoRecesses = [
     [104.20, -329.84, 92.28, -331.05, 98.79, -322.28],
     [71.88, -332.58, 56.32, -334.11, 62.06, -325.57],
@@ -477,17 +528,11 @@ function mainStreetFront(world, stone, trim, glass, roof) {
   // In plan the two projecting stone frames sit over triangular glazed recesses.
   const cap = color('#c6beb0');
   plate(roof, rectangle(f, 0, f.length, -0.47, 0.08), high + 0.18, 0.22, cap);
-  // The mapped upper lab stops at a sawtooth edge behind Main Street.
-  // Connect that edge to the photographed parapet and cut the two skylights
-  // into this roof membrane, keeping the rail portal open far below.
-  const returnRoof = [105.5,-330.4, 43.08,-335.43, 42.7,-334.9, 55.4,-316.3,
-    78,-331.4, 79.8,-331.1, 84,-330.6, 93.9,-315.6, 111.2,-321.7];
-  const top = 40, underside = high - .03, membrane = color('#a5a29a');
-  addFlatPoly(roof, returnRoof, photoRecesses, top, membrane);
-  addFlatPoly(roof, returnRoof, photoRecesses, underside, color('#888980'), false);
-  addWalls(roof, returnRoof, underside, top, cap, 1);
+  const top = block.top, underside = high - .03;
+  addFlatPoly(roof, block.ring, photoRecesses, top, color('#a5a29a'));
+  addFlatPoly(roof, block.ring, photoRecesses, underside, color('#888980'), false);
+  addWalls(roof, block.ring, underside, top, cap, 1);
   for (const opening of photoRecesses) addWalls(roof, opening, underside, top, cap, -1);
-  addSolid(world, returnRoof, underside, top, '', 'Building 46 Main Street roof');
   for (const marker of photoRecesses) {
     const [ax, az, bx, bz, tx, tz] = marker;
     addFlatPoly(glass, marker, null, high + 0.15, color('#56666c'));
@@ -497,14 +542,17 @@ function mainStreetFront(world, stone, trim, glass, roof) {
         THREE.MathUtils.lerp(tx, bx, t), THREE.MathUtils.lerp(tz, bz, t));
       box(trim, member, member.length / 2, 0, high + 0.20, member.length, 0.125, 0.11, cap);
     }
-    addSolid(world, marker, high - 0.09, high + 0.16, '', 'Building 46 Main Street skylight');
   }
   // The two smaller study bays project from the same stone face alongside the large openings.
   for (const [u, y, width] of [[34.6, 17.5, 5.25], [49.1, 17.5, 4.78]]) {
-    addSolid(world, rectangle(f, u - width / 2, u + width / 2, 0, 1.23), y - 1.89, y + 1.495, '', 'Building 46 study bay');
+    const slab = rectangle(f, u - width / 2 - .175, u + width / 2 + .175, -.13, 1.25);
+    addSolid(world, slab, y - 1.89, y - 1.55, '', 'Building 46 study bay sill');
+    addSolid(world, slab, y + 1.265, y + 1.495, '', 'Building 46 study bay cap');
+    addSolid(world, rectangle(f, u - width / 2, u + width / 2, 0.03, 1.23), y - 1.55, y + 1.265, '', 'Building 46 study bay');
     box(stone, f, u, 0.56, y - 1.72, width + 0.35, 1.38, 0.34, color('#c9c0b0'));
     box(stone, f, u, 0.56, y + 1.38, width + 0.35, 1.38, 0.23, color('#c6bdaf'));
     curtainWall(glass, trim, f, u - width / 2, u + width / 2, 1.19, y - 1.53, y + 1.27, false);
+    panel(glass, f, u - width / 2, u + width / 2, 0.03, y - 1.55, y + 1.27, color('#435761'));
     for (const edge of [u - width / 2, u + width / 2]) {
       stone.quad(f.at(edge, 0.03, y - 1.54), f.at(edge, 0.03, y + 1.27),
         f.at(edge, 1.23, y + 1.27), f.at(edge, 1.23, y - 1.54), color('#a6a392'));
@@ -516,10 +564,25 @@ function mainStreetFront(world, stone, trim, glass, roof) {
   }
 }
 
+function mainStreetEntry(b, glass, trim, roof) {
+  const steel = color('#828e90');
+  plate(roof, b.ring, b.top, 0.19, steel);
+  exposedFaces(b.ring, (f, edge) => {
+    curtainWall(glass, trim, f, 0, f.length, 0, 0.12, b.top - 0.19);
+    box(trim, f, f.length / 2, 0, 0.09, f.length, 0.14, 0.18, color('#3d494b'));
+    box(trim, f, 0, 0, b.top / 2, 0.18, 0.18, b.top, steel);
+    if (edge !== 2) return;
+    const mid = f.length / 2;
+    for (const x of [mid - 1.03, mid, mid + 1.03]) box(trim, f, x, .095, 1.28, .075, .12, 2.56, steel);
+    box(trim, f, mid, .095, 2.59, 2.14, .12, .11, steel);
+    for (const x of [mid - .16, mid + .16]) box(trim, f, x, .13, 1.05, .042, .11, .64, steel);
+  });
+}
+
 function albanyStreetFront(world, stone, trim, glass, roof) {
   const high = 39.86;
   for (const f of albanyFront) {
-    slottedWing(stone, glass, trim, f, 0.08, high, 0.042, true);
+    slottedWing(stone, glass, trim, f, 0.08, high, 0, true);
     if (f.length > 8.0) {
       for (let u = 1.33; u + 2.58 < f.length; u += 4.73) {
         curtainWall(glass, trim, f, u, u + 2.23, 0.095, 0.36, 2.08, false);
@@ -528,13 +591,25 @@ function albanyStreetFront(world, stone, trim, glass, roof) {
     const coping = rectangle(f, 0, f.length, -4.3, 0);
     plate(roof, coping, high + 0.12, 0.22, color('#d0c8ba'));
     addSolid(world, coping, high - 0.10, high + 0.12, '', 'Building 46 Albany Street coping');
-    barrier(world, f.at(0, -0.078, 0), f.at(f.length, -0.078, 0), 0.08, high, 0.24);
+    barrier(world, f.at(0, -0.12, 0), f.at(f.length, -0.12, 0), 0.08, 5.90, 0.24);
   }
 }
 
 const atriumRoof = [23.67, -293.04, 44.74, -308.26, 54.56, -292.49, 30.51, -279.02];
 
 function atriumSkylight(world, roof, trim, glass) {
+  // The atrium spans the rail tunnel. Follow the adjacent lab walls up
+  // from the existing tunnel deck and glaze the two exposed ends.
+  const enclosure = [16.3,-289.8, 12.4,-294.4, 43.6,-314.8, 58.5,-292.5,
+    60.2,-291.96, 47.8,-284, 43.9,-281.5, 28.6108,-271.7126];
+  addSolid(world, enclosure, 6, 35.5, '46', 'Building 46 atrium');
+  addFlatPoly(roof, enclosure, null, 5.995, color('#817f75'), false);
+  plate(roof, enclosure, 35.5, .22, color('#969891'));
+  exposedFaces(enclosure, (f, edge) => {
+    if (edge === 0 || edge === 6) curtainWall(glass, trim, f, 0, f.length, 0, 5.995, 35.28);
+    // This face rises above the lower neighbouring laboratory.
+    if (edge === 10) curtainWall(glass, trim, f, 0, f.length, 0, 31.5, 35.28);
+  });
   const points = [0, 2, 4, 6].map((i) => atriumRoof.slice(i, i + 2));
   const bilinear = (u, v, dy = 0) => {
     const blend = (j) => THREE.MathUtils.lerp(THREE.MathUtils.lerp(points[0][j], points[1][j], u),
@@ -544,23 +619,41 @@ function atriumSkylight(world, roof, trim, glass) {
   const steel = color('#afb7b6'), joist = color('#718382');
   const glazing = color('#789099');
   const panels = [];
-  plate(roof, atriumRoof, 35.70, 0.2, color('#b5b0a5'));
+  addWalls(roof, atriumRoof, 35.5, 35.70, color('#b5b0a5'), 1);
+  addFlatPoly(roof, atriumRoof, null, 35.70, color('#b5b0a5'));
   for (let u = 0; u < 15; u++) for (let v = 0; v < 10; v++) {
     const a = u / 15, b = (u + 1) / 15, c = v / 10, d = (v + 1) / 10;
     const corners = [bilinear(a, c, 0.08), bilinear(a, d, 0.08), bilinear(b, d, 0.08), bilinear(b, c, 0.08)];
     glass.quad(...corners, glazing.clone().multiplyScalar(0.82 + hash1(u * 4.68 + v * 0.39) * 0.22));
     panels.push([corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]);
   }
+  // Close the four sides of the vault down to the perimeter curb.
+  // Each return follows the same subdivisions as the arched glazing.
+  function fascia(a, b) {
+    trim.quad([a[0], 35.70, a[2]], a, b, [b[0], 35.70, b[2]], joist);
+  }
+  for (const side of [0, 1]) {
+    for (let i = 0; i < 10; i++) fascia(bilinear(side, i / 10, .08), bilinear(side, (i + 1) / 10, .08));
+    fascia(bilinear(0, side, .08), bilinear(1, side, .08));
+  }
   function bar(a, b, thick, shade) {
     const dx = b[0] - a[0], dz = b[2] - a[2], len = Math.hypot(dx, dz);
-    addBox(trim, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, len + 0.035, 0.115,
-      thick, Math.atan2(-dz, dx), shade);
+    // Both ends meet the next frame even on the steep outer panels.
+    const edge = (p, sign) => [p[0] - sign * dz * thick / (2 * len), p[1], p[2] + sign * dx * thick / (2 * len)];
+    const rim = [edge(a, -1), edge(b, -1), edge(b, 1), edge(a, 1)];
+    const bottom = rim.map(([x, y, z]) => [x, y - 0.12, z]);
+    trim.quad(...rim, shade);
+    trim.quad(...bottom, shade);
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      trim.quad(rim[i], rim[j], bottom[j], bottom[i], shade);
+    }
   }
   for (let u = 0; u <= 15; u++) for (let v = 0; v < 10; v++) {
     bar(bilinear(u / 15, v / 10, 0.17), bilinear(u / 15, (v + 1) / 10, 0.17), u % 5 ? 0.12 : 0.24, steel);
   }
-  for (let v = 0; v <= 10; v++) bar(bilinear(0, v / 10, 0.20), bilinear(1, v / 10, 0.20), v % 5 ? 0.14 : 0.24, joist);
-  const atrium = addSolid(world, atriumRoof, 35.46, 36.70, '', 'Building 46 atrium skylight');
+  for (let v = 0; v <= 10; v++) bar(bilinear(0, v / 10, 0.18), bilinear(1, v / 10, 0.18), v % 5 ? 0.14 : 0.24, joist);
+  const atrium = addSolid(world, atriumRoof, 35.50, 36.70, '', 'Building 46 atrium skylight');
   atrium.roofHeight = (x, z) => {
     for (const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] of panels) {
       const denom = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
@@ -656,12 +749,15 @@ function roofExhaust(roof, trim, b) {
     const c = i % 2 ? b.cz : b.cx;
     return c + (p - c) * 0.74;
   });
-  const pipe = color('#b8bcbc');
+  // The rim is higher than the recessed exhaust screen.
+  const pipe = color('#b8bcbc'), grate = b.top - 0.46;
+  b.roofHeight = (x, z) => pip(x, z, inner) ? grate : b.top;
   addWalls(trim, b.ring, b.base, b.top, pipe, 1);
-  addWalls(trim, inner, b.top - 0.47, b.top, color('#5a6669'), -1);
+  addWalls(trim, inner, grate, b.top, color('#5a6669'), -1);
   addWalls(trim, flange, b.top - 0.27, b.top, pipe, 1);
   addFlatPoly(roof, flange, [inner], b.top, color('#d0cfcb'));
-  addFlatPoly(roof, inner, null, b.top - 0.46, color('#333b40'));
+  addFlatPoly(roof, flange, [b.ring], b.top - 0.27, pipe, false);
+  addFlatPoly(roof, inner, null, grate, color('#333b40'));
 }
 
 function vassarEntrance(world, lab, stone, trim, glass, paving) {
@@ -742,6 +838,19 @@ function buildBrainAndCognitiveSciences(world, group) {
       roofExhaust(roof, trim, b);
       continue;
     }
+    if (src.labEntry) {
+      mainStreetEntry(b, glass, trim, roof);
+      continue;
+    }
+    if (src.labFront) {
+      mainStreetFront(world, stone, trim, glass, roof, b);
+      // Start with the west return at Albany. The first seven faces
+      // already have their own Main Street and Albany Street elevations.
+      exposedFaces(b.ring, (f, edge) => {
+        if (edge >= albanyCurve.length) slottedWing(stone, glass, trim, f, 5.90, b.top - 0.05, 0);
+      });
+      continue;
+    }
     if (b.base === 40 && b.top === 43) {
       plate(roof, b.ring, b.top, 0.23, color('#6f7372'));
       addWalls(stone, b.ring, b.base, b.top - 0.19, color('#adaaa1'), 1);
@@ -754,8 +863,6 @@ function buildBrainAndCognitiveSciences(world, group) {
       addFlatPoly(roof, mass, null, base, color('#817f75'), false);
       plate(roof, mass, b.top, 0.18, color('#8c8d87'));
       exposedFaces(mass, (f) => {
-        // Main and Albany have authored outer faces. Close the diagonal returns along the rail opening.
-        if (b.area > 1000 && f.nz < -0.30 && Math.abs(f.nx) < 0.70) return;
         slottedWing(stone, glass, trim, f, base, b.top - 0.05);
       });
       continue;
@@ -793,7 +900,6 @@ function buildBrainAndCognitiveSciences(world, group) {
       exposedFaces(b.ring, (f) => ashlarFace(stone, trim, f, 0, f.length, 0.03, b.base, b.top - 0.02));
     }
   }
-  mainStreetFront(world, stone, trim, glass, roof);
   albanyStreetFront(world, stone, trim, glass, roof);
   atriumSkylight(world, roof, trim, glass);
   vassarEntrance(world, lab, stone, trim, glass, paving);

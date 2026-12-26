@@ -39,6 +39,10 @@ const roofMass = [3.25, width, back, -6.38];
 const centerAttic = [atriumWest, atriumEast, -6.38, recess];
 const screenTop = roof - 0.18;
 const screenSpans = [[-0.38, atriumWest + 0.72], [atriumEast - 0.72, width + 0.38]];
+const screenBase = floors[1] + 0.02;
+const glassRows = [floors[1] + 0.28, third + 0.21, fourth + 0.2, floors[4] + 0.21,
+  floors[5] + 0.21, floors[6] + 0.21, eighth + 0.10, screenTop];
+const screenBack = -0.95, screenFront = 0.27, paneFoot = 0.24, paneHead = -0.39;
 const lowerWings = [[0, atriumWest], [atriumEast, width]];
 const roofEquipment = [[21.1, 27.9, -22.5, -16.9, 1.26], [25.7, 32.2, -19.55, -13.77, 0.86],
   [40, 48.75, -18.85, -12.1, 1.46], [54.1, 62.1, -29.58, -19.13, 0.58], [57.6, 63.5, -34.15, -29.59, 0.78]];
@@ -66,7 +70,9 @@ export function prepareComputingBuilding(data) {
     part(rect(...centerAttic), eighth, roof - 0.72),
   ];
   for (const [u0, u1] of screenSpans) {
-    parts.push(part(rect(u0, u1, -0.95, 0.27), eighth, screenTop));
+    const screen = part(rect(u0, u1, screenBack, screenFront), screenBase, screenTop);
+    screen.screenSpan = [u0, u1];
+    parts.push(screen);
   }
   for (const u of supports) {
     parts.push(part(rect(u - 1.37, u + 1.37, supportV - 0.58, supportV + 0.58), 0, 2.53));
@@ -74,7 +80,7 @@ export function prepareComputingBuilding(data) {
   }
   for (const [a, b, d, e, h] of roofEquipment) parts.push(part(rect(a, b, d, e), roof + 0.035, roof + h));
   // The first projecting bays start above the recessed entrance terrace.
-  for (const [a, b] of lowerWings) parts.push(part(rect(a, b, -6, -0.28), floors[1] + 0.08, upperBase));
+  for (const [a, b] of lowerWings) parts.push(part(rect(a, b, -6, -0.53), floors[1] + 0.08, upperBase));
   data.B[current] = parts[0];
   data.B.push(...parts.slice(1));
 }
@@ -270,29 +276,60 @@ function facadeRibbons({ structure, trim, officeGlow }) {
   }
 }
 
-function southShingles({ structure, trim, wingGlass, officeGlow }) {
-  const inner = -0.61;
-  const bottomY = floors[1] + 0.28;
-  const rows = [bottomY, third + 0.21, fourth + 0.2, floors[4] + 0.21, floors[5] + 0.21,
-    floors[6] + 0.21, eighth + 0.10, screenTop];
-  for (const [side, [u0, u1]] of [[-0.23, atriumWest + 0.56], [atriumEast - 0.56, width + 0.23]].entries()) {
-    // Fold a metal cap over the inclined glass and its frame, leaving the roof terrace open behind it.
-    const [start, end] = screenSpans[side];
-    box(trim, start, end, -0.95, 0.27, screenTop - 0.082, screenTop, palette.silver);
+// Each row slopes inwards and the next one starts at the projecting sill.
+// A body crossing a sill touches its full depth. A point between sills can
+// approach the inclined glass, including in flight above the terrace.
+function screenSection(part, start, end) {
+  const ring = Array.from(part.ring);
+  return (feet, head) => {
+    if (feet <= glassRows[0] || head >= screenTop - 0.082) return part.ring;
+    for (let i = 1; i < glassRows.length; i++) {
+      const low = glassRows[i - 1], high = glassRows[i];
+      if (feet >= high) continue;
+      const ledge = i === glassRows.length - 2 ? eighth : high - 0.035;
+      if (head >= ledge || feet <= low + 0.038) return part.ring;
+      const t = THREE.MathUtils.clamp((feet - low - 0.018) / (high - low - 0.043), 0, 1);
+      const front = THREE.MathUtils.lerp(paneFoot, paneHead, t);
+      ring[4] = origin[0] + ux * end - uz * front;
+      ring[5] = origin[1] + uz * end + ux * front;
+      ring[6] = origin[0] + ux * start - uz * front;
+      ring[7] = origin[1] + uz * start + ux * front;
+      return ring;
+    }
+    return part.ring;
+  };
+}
+
+function southShingles({ structure, trim, wingGlass, officeGlow }, world) {
+  const inner = -0.61, rows = glassRows;
+  for (const b of world.byRef.get(ref).parts) {
+    const span = world.data.B[b.i]?.screenSpan;
+    if (span) b.contactRing = screenSection(b, ...span);
+  }
+  for (const [side, [start, end]] of screenSpans.entries()) {
+    const u0 = start + 0.03, u1 = end - 0.03;
+    // Continuous shoes on the first bay and the terrace bridge the gap
+    // between the set-back slab and the outer face of the inclined glass.
+    box(trim, start, end, screenBack, screenFront, screenBase, rows[0] + .02, palette.frame);
+    box(trim, start, end, screenBack, screenFront, eighth, eighth + .12, palette.silver);
+    box(trim, start, end, screenBack, screenFront, screenTop - .082, screenTop, palette.silver);
     for (const u of [u0, u1]) {
-      wingGlass.quad(at(u, -0.91, eighth), at(u, 0.24, eighth),
-        at(u, -0.39, screenTop - 0.06), at(u, -0.91, screenTop - 0.06), palette.exteriorGlass);
-      box(trim, u - 0.03, u + 0.03, -0.95, -0.87, eighth, screenTop - 0.06, palette.frame);
+      box(trim, u - .03, u + .03, screenBack, -.87, screenBase, screenTop - .06, palette.frame);
     }
     const bays = 10, bw = (u1 - u0) / bays;
     for (let row = 0; row + 1 < rows.length; ++row) {
       const low = rows[row], high = rows[row + 1];
       const roofScreen = row === rows.length - 2;
+      if (row && !roofScreen) box(trim, start, end, screenBack, screenFront, low - .035, low + .035, palette.ledge);
+      for (const u of [u0, u1]) {
+        wingGlass.quad(at(u, -.91, low), at(u, paneFoot, low),
+          at(u, paneHead, high), at(u, -.91, high), palette.exteriorGlass);
+      }
       for (let bay = 0; bay < bays; ++bay) {
         const a = u0 + bay * bw, b = a + bw;
         const seed = row * 20 + bay + side * 200;
         const shade = palette.exteriorGlass.clone().multiplyScalar(0.91 + hash1(seed + 5) * 0.17);
-        const bottom = 0.24, top = -0.39;
+        const bottom = paneFoot, top = paneHead;
         const A = at(a + 0.018, bottom, low + 0.018), B = at(b - 0.02, bottom, low + 0.018);
         const C = at(b - 0.02, top, high - 0.025), D = at(a + 0.018, top, high - 0.025);
         wingGlass.quad(A, B, C, D, shade);
@@ -309,6 +346,7 @@ function southShingles({ structure, trim, wingGlass, officeGlow }) {
         }
         box(trim, a - 0.019, a + 0.019, inner - 0.08, inner + 0.04, low + 0.06, high - 0.07, palette.frame);
         if (roofScreen) {
+          front(wingGlass, a, b, -.91, low, high - .07, shade);
           beam(trim, A, at(a + 0.018, -0.87, low + 0.018), 0.041, 0.05, palette.ledge);
           beam(trim, D, at(a + 0.018, -0.79, high - 0.025), 0.041, 0.05, palette.ledge);
         }
@@ -547,7 +585,7 @@ export function buildComputingBuilding(world) {
   paving(group, world);
   supportsAndService(surfaces, world);
   facadeRibbons(surfaces);
-  southShingles(surfaces);
+  southShingles(surfaces, world);
   atrium(surfaces);
   upperDecks(surfaces);
   const soffit = new Acc();

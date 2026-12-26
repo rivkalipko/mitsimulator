@@ -19,7 +19,7 @@ const stations = [
 const garageAngle = Math.atan2(ux, uz);
 const garageRoadPoint = (side, along) => [garageX + side * rx + along * ux, garageZ + side * rz + along * uz];
 const garageAlong = (x, z) => (x - garageX) * ux + (z - garageZ) * uz;
-const garageSide = (x, z) => (x - garageX) * rx + (z - garageZ) * rz;
+export const garageSide = (x, z) => (x - garageX) * rx + (z - garageZ) * rz;
 
 function garageFloor(along) {
   for (let i = 1; i < stations.length; i++) {

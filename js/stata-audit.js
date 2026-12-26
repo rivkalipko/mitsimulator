@@ -26,7 +26,21 @@ function fitStataOutlines(sections) {
       const outline = section[2].slice();
       const corner = outline.findIndex((x,j) => !(j%2) && x===109.34 && outline[j+1]===-181);
       if (corner >= 0) outline.splice(corner,2,105.402,-181.095,109.33,-181.013);
+      // The garden edge was inset from the three glass corners beneath
+      // the Hockfield canopy. Share its exact plan with the folded sheet.
+      const garden = outline.findIndex((x,j) => j%2===0 && x===185.129 && outline[j+1]===-224.5);
+      if (garden >= 0) {
+        const eave = [384,385,419].flatMap(i => [STATA_POINTS[3*i],STATA_POINTS[3*i+2]]);
+        outline.splice(garden,10,...eave);
+      }
       return [section[0],section[1],outline,section[3]];
+    }
+    // The west jamb tapers to a point where the portal crosses the wall.
+    // Clip its plan with the same opening as the visible masonry.
+    if (i === 2) {
+      const corner = [791,793,789].map(j => new THREE.Vector3().fromArray(STATA_POINTS,j*3).setY(0));
+      const [jamb] = cutStataPassage(corner,1614);
+      return [section[0],section[1],jamb.flatMap(p => [p.x,p.z]),[]];
     }
     if (i === 3) return [section[0], section[1], linkOutline, []];
     // Both course slices follow the same four surveyed Dreyfoos brick walls.
@@ -57,7 +71,7 @@ const dreyfoosBrick = new Set([877, 879, 881, 883, 897, 899, 901, 903, 1219, 122
 // surface. The measured, walkable treads replace these particular faces.
 const isAmphitheaterSlope = (id) => (id >= 44 && id <= 67) || (id >= 1286 && id <= 1291);
 const amphitheaterRetainingFaces = new Set([217, 232]);
-const isReplacedTriangle = id => isAmphitheaterSlope(id) || stataTwinTriangles.has(id) ||
+const isReplacedTriangle = id => id === 87 || isAmphitheaterSlope(id) || stataTwinTriangles.has(id) ||
   stataVassarCanopyTriangles.has(id) || stataEastReplacedTriangles.has(id);
 const wallFront = new THREE.Vector3(), wallA = new THREE.Vector3(), wallB = new THREE.Vector3(), wallC = new THREE.Vector3();
 const wallEdge = new THREE.Vector3();
@@ -203,6 +217,10 @@ export function buildStataBuilding(world) {
   const [roofA, roofB, roofC, roofD] = dreyfoosRoofIds;
   closure(roofA, roofB, roofC, paleRoof);
   closure(roofA, roofC, roofD, paleRoof);
+  // Split roof 87 at the shared wall vertex. A single long edge
+  // missed the change in height at the foot of the upper wall by 38 mm.
+  closure(142, 319, 144, paleRoof);
+  closure(319, 143, 144, paleRoof);
   // Two vertical returns where silver roof facets meet at different heights.
   closure(195, 196, 197, silverRoof);
   closure(196, 198, 197, silverRoof);

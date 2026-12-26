@@ -48,7 +48,7 @@ export function prepareWestSiteDetails(data) {
   if(service) Object.assign(service,{p:[-541.8,403.23,-538.79,410.10,-541.43,411.28,-544.48,404.44],
     h:2.87,c:'#8e8a7c'});
   const stop=data.B.find(b=>!b.ref && b.h===12 && b.p.length===8 && b.p[0]===-855.1 && b.p[1]===515.1);
-  if(stop) Object.assign(stop,{ref:westgateStopRef,n:westgateStopRef,k:'roof',m:2.46,h:2.82});
+  if(stop) Object.assign(stop,{ref:westgateStopRef,n:westgateStopRef,k:'roof',p:rect(shelter,0,7.85,0,2.86),m:2.55,h:2.80});
 }
 
 function panel(acc,f,u0,u1,y0,y1,shade,v=0) {
@@ -448,6 +448,16 @@ function westgateShuttle(world,m) {
   const pad = rect(shelter,-.13,7.98,-.04,3.17);
   addFlatPoly(m.ground,pad,null,.082,paving); walkable(world,pad,.082);
   const yAt = v => 2.80 - .13 * Math.abs((v-1.43)/1.43)**2;
+  // Match the eight chords of the curved roof. The generic minimum
+  // building thickness would otherwise extend well above this shelter.
+  const roof = world.byRef.get(westgateStopRef).parts[0];
+  const chord = 2.86/8;
+  const height = (x,z) => {
+    const v = ((x-shelter.x)*shelter.nx + (z-shelter.z)*shelter.nz) / (shelter.nx**2+shelter.nz**2);
+    const t = THREE.MathUtils.clamp(v/chord,0,8), i = Math.min(7,Math.floor(t));
+    return THREE.MathUtils.lerp(yAt(i*chord),yAt((i+1)*chord),t-i);
+  };
+  Object.assign(roof,{top:2.80,wallTop:2.80,roofHeight:height,baseHeight:(x,z)=>height(x,z)-.11});
   for (let i=0;i<8;i++) {
     const a=i*2.86/8,b=(i+1)*2.86/8;
     const p0=point(shelter,0,a,yAt(a)), p1=point(shelter,7.85,a,yAt(a));

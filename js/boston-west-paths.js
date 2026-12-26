@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Acc, addBox, addFlatPoly, addWalls } from './world.js';
+import { Acc, addBand, addBox, addFlatPoly, addWalls, offsetRing, pip } from './world.js';
 import { textTexture } from './textures.js';
 
 // Match survey vertices rather than indices, which change as other areas are fitted.
@@ -96,34 +96,63 @@ export function buildKenmoreStation(world) {
     addBox(acc,(ax+bx)/2,y,(az+bz)/2,Math.hypot(bx-ax,bz-az),height,depth,
       Math.atan2(az-bz,bx-ax),color);
   }
+  // Overhead members meet the rim at square ends. Register those exact
+  // corners so the camera cannot slip through a beam or column head.
+  function beam(ax,az,bx,bz,low,high,width,color) {
+    rail(ax,az,bx,bz,(low+high)/2,high-low,width,color);
+    const scale=width/(2*Math.hypot(bx-ax,bz-az));
+    const dx=(az-bz)*scale, dz=(bx-ax)*scale;
+    // Use the same precision as the rendered vertices at this distance.
+    const ring=Float32Array.of(ax+dx,az+dz,bx+dx,bz+dz,bx-dx,bz-dz,ax-dx,az-dz);
+    world.indexSolid({ring,holes:[],i:-1,base:low,top:high,wallTop:high,roof:'flat',
+      minx:Math.fround(Math.min(ax,bx)-Math.abs(dx)),maxx:Math.fround(Math.max(ax,bx)+Math.abs(dx)),
+      minz:Math.fround(Math.min(az,bz)-Math.abs(dz)),maxz:Math.fround(Math.max(az,bz)+Math.abs(dz))});
+  }
 
   for (const b of parts) {
     const kind = world.data.B[b.i]?.stationPart;
     if (!kind) continue;
+    // Fit the thin rim after the generic building pass, which otherwise
+    // raises roofs less than half a metre thick above their mapped height.
+    if (kind === 'canopy') b.base = b.top - .24;
     const { ring, base, top } = b;
     if (kind === 'canopy') {
       // The survey fan widens eastwards. Steel ribs carry the glazing over
       // the busway, with the columns set behind the pedestrian through-route.
-      addFlatPoly(glass,ring,null,top,glazing);
-      addWalls(structure,ring,top-.24,top,steel,1);
+      const inner = offsetRing(ring,-.16);
+      addFlatPoly(glass,inner,null,top,glazing);
+      addWalls(structure,ring,base,top,steel,1);
+      addWalls(structure,inner,base,top,steel,-1);
+      addBand(structure,inner,ring,base,steel,true);
+      addBand(structure,inner,ring,top,trim);
+      b.baseHeight = (x,z) => pip(x,z,inner) ? top-.035 : base;
       const south = x => 1190.5 - .6*(x+310.3)/41.7;
-      const north = x => 1184.7 - 7*(x+310.2)/41.3;
+      // Interpolate along the actual jogs in the north rim. A straight
+      // chord leaves daylight between the beam ends and the perimeter.
+      function north(x) {
+        for (let i=8; i<ring.length-2; i+=2) {
+          if (x>=ring[i+2]) return THREE.MathUtils.lerp(ring[i+1],ring[i+3],(x-ring[i])/(ring[i+2]-ring[i]));
+        }
+        return ring.at(-3);
+      }
       for (let i=0; i<20; i++) {
         const x = -309.2 + i*2.07;
         const z0=north(x)+.06, z1=south(x)-.06;
         const main = i%4 === 1;
-        rail(x,z0,x,z1,main ? 4.57 : 4.85,main ? .72 : .19,main ? .23 : .075,main ? steel : trim);
+        beam(x,z0,x,z1,main ? 4.21 : 4.755,top-.018,main ? .23 : .075,main ? steel : trim);
         if (!main) continue;
         const z=z1-1.74;
         addBox(structure,x,2.28,z,.23,4.5,.23,0,steel);
         addBox(structure,x,.24,z,.42,.42,.42,0,concrete);
-        addBox(structure,x,4.24,z,.64,.48,1.4,0,steel);
+        beam(x,z-.7,x,z+.7,4,4.48,.64,steel);
         world.addPost(x,z,0,.45,.23);
-        world.addPost(x,z,.45,base,.16);
+        world.addPost(x,z,.45,4.53,.16);
       }
       for (let i=1; i<5; i++) {
         const interpolate = x => THREE.MathUtils.lerp(north(x),south(x),i/5);
-        rail(-310.18,interpolate(-310.18),-268.9,interpolate(-268.9),4.95,.08,.075,trim);
+        const west=-310.18, east=-268.9+.30*i/5;
+        const start=interpolate(west), end=interpolate(east);
+        beam(west,start,east,end,4.91,4.99,.075,trim);
       }
       const edge = [-310.16,1185.08, -268.7,1183.98, -268.6,1189.9, -310.28,1190.5];
       addFlatPoly(platform,edge,null,.087,concrete);
@@ -131,7 +160,9 @@ export function buildKenmoreStation(world) {
       rail(-310.12,1185.22,-268.77,1184.12,.095,.015,.23,new THREE.Color('#d9b05b'));
       for (const x of [-301,-277]) {
         const z = south(x)-1.8;
-        for (const dx of [-1.72,1.72]) addBox(structure,x+dx,4.37,z,.055,1.10,.055,0,steel);
+        for (const dx of [-1.72,1.72]) {
+          beam(x+dx,z-.0275,x+dx,z+.0275,3.81,4.99,.055,steel);
+        }
         addBox(structure,x,3.42,z,4.5,.91,.12,0,green);
         world.addRail(x-2.25,z,x+2.25,z,2.965,3.875,.12);
         nameplate(x,z+.066,3.42,0,4.46);

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Acc, addBox, addFlatPoly, hash1, pip } from './world.js';
+import { Acc, addBox, addFlatPoly, hash1, pip, projectedHeight } from './world.js';
 import { FacadeAcc, G, MAT, T } from './facade.js';
+import { STATA_POINTS } from './stata-geometry.js';
 import { buildDreyfoosBays, dreyfoosBaySections } from './stata-dreyfoos-bays.js';
 
 const originX = 60.7, originZ = -230.9;
@@ -41,11 +42,13 @@ export function registerStataPassage(site) {
 
 // The survey fills the recessed lobby all the way down to the portal.
 const lobbyScanFaces = new Set([279, 280, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892]);
-export const canopyClearance = 8.68;
+const canopyClearance = 8.68;
 // The enclosed link begins at the glazing. Its projecting soffit and the
 // thinner folded canopy in front have their own walkable collision surfaces.
-export const linkOutline = [[-4.61,9.4],[-3.92,26.55],[4.37,26.38],[4.37,9.05],[-.75,9.05]]
-  .flatMap(([s,d]) => plan(s,d));
+export const linkOutline = [
+  ...[791,793].flatMap(i => [STATA_POINTS[i*3],STATA_POINTS[i*3+2]]),
+  ...plan(4.37,26.38), ...plan(4.37,9.05), ...plan(-.75,9.05),
+];
 export const isDreyfoosCanopyFace = id => lobbyScanFaces.has(id);
 
 export function withinStataPassage(x, y, z) {
@@ -72,6 +75,23 @@ function splitFace(face, distance) {
 
 const side = p => (p.x - originX) * uz - (p.z - originZ) * ux;
 const along = p => station(p.x, p.z);
+// The roof triangles span both the enclosed lobby and the opening.
+// Split along the glazing and the brick jamb, not the survey diagonals.
+export function lobbySections(vertices, id, floor) {
+  if (![1609,1611,1612,1616,1636,1637,1642].includes(id)) return null;
+  const sections = [];
+  const keep = (face, base) => {
+    if (face.length >= 3) sections.push({face,base});
+  };
+  const [east, recess] = splitFace(vertices, p => side(p) - 8.03);
+  const [link, entry] = splitFace(recess, p => along(p) - 9.05);
+  const [behind, front] = splitFace(entry, p => along(p) - 4.61);
+  const [lobby, walk] = splitFace(behind, p => side(p) - 4.32);
+  for (const face of [east, link, lobby]) keep(face, floor);
+  for (const face of [front, walk]) keep(face, canopyClearance);
+  return sections;
+}
+
 const passageCuts = coveredPassage.map(({ d0, d1, l0, l1, r0, r1 }) => {
   const fraction = p => (along(p) - d0) / (d1 - d0);
   return [
@@ -135,12 +155,22 @@ function metalTubes(group) {
   const steel = new THREE.MeshStandardMaterial({ color: 0xb7b7b2, metalness: .56, roughness: .42 });
   const batches = new Map();
   const up = new THREE.Vector3(0, 1, 0);
-  const tube = (a, b, radius, endRadius = radius, material = steel, sides = 12) => {
+  const tube = (a, b, radius, endRadius = radius, material = steel, sides = 12, ceiling) => {
     const start = new THREE.Vector3(...point(...a)), end = new THREE.Vector3(...point(...b));
     const direction = end.clone().sub(start);
     const geometry = new THREE.CylinderGeometry(endRadius, radius, direction.length(), sides);
     geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, direction.normalize()));
     geometry.translate(...start.lerp(end, .5));
+    if (ceiling) {
+      const p = geometry.attributes.position;
+      const v = new THREE.Vector3();
+      for (let i=0; i<p.count; i++) {
+        if (p.getY(i) < (a[1]+b[1])/2) continue;
+        v.fromBufferAttribute(p,i);
+        p.setY(i,ceiling(v.x,v.z)+.01);
+      }
+      geometry.computeVertexNormals();
+    }
     if (!batches.has(material)) batches.set(material, []);
     batches.get(material).push(geometry);
   };
@@ -245,6 +275,15 @@ export function buildStataPassage(world) {
   world.addRail(...plan(4.38,lobbyFront), ...plan(8.03,lobbyFront), .14, 7.14, .15);
   world.addRail(...plan(8.13,.17), ...plan(8.13,9.10), .14, canopyClearance, .23);
 
+  // Turn the entrance glazing around the corner beneath the rear folds.
+  // It meets the corridor ceiling at 5.08 m and the lintel at 7.095 m.
+  box(walls,4.48,6.09,6.92,.19,2.04,4.65,shadow);
+  for (let j=0; j<4; j++) {
+    box(glazing,4.36,6.13,5.20+j*1.12,.08,1.93,1.082,color('#435b61'));
+    box(trim,4.32,6.13,4.64+j*1.12,.06,1.97,.045,silver);
+  }
+  box(trim,4.32,5.145,6.90,.09,.106,4.54,trimColor);
+
   // The glazed link above the opening reads as a horizontal slot behind the folded canopy.
   box(walls, -.08, 5.26, 9.14, 8.40, .37, .34, shadow);
   box(walls, -.08, 6.24, 9.36, 8.38, 1.62, .25, trimColor);
@@ -311,8 +350,16 @@ export function buildStataPassage(world) {
   const mix = (a, b, t) => a.map((v,k) => THREE.MathUtils.lerp(v, b[k], t));
   for (const [corners, count] of [[left,39],[farLeft,17],[ridge,25],[center,28],[right,26]]) {
     for (let i = 1; i < count; i++) {
-      const a = mix(corners[0], corners[1], i / count), b = mix(corners[3], corners[2], i / count);
-      tube([a[0],a[1] + .014,a[2]],[b[0],b[1] + .014,b[2]],.009,.009,undefined,6);
+      // The two triangles are not coplanar. Bend each rib at the same
+      // diagonal as the sheet so it cannot float above the metal.
+      const rib = (a,b) => {
+        const p = mix(corners[a],corners[b],i/count);
+        p[1] += .008;
+        return p;
+      };
+      const joint = rib(0,2);
+      tube(rib(0,1),joint,.009,.009,undefined,6);
+      tube(joint,rib(3,2),.009,.009,undefined,6);
     }
   }
   const ribs = new THREE.MeshStandardMaterial({ color:0x5a625d, metalness:.38, roughness:.58 });
@@ -329,10 +376,23 @@ export function buildStataPassage(world) {
     [[-4.33,.191,6.90],[-3.92,6.79,5.94],.57,.47],
     [[3.40,.212,10.39],[3.25,5.05,9.72],.39,.34],
   ];
+  const deck = panels.flatMap(panel => {
+    const [a,b,c,d] = panel.map(([x,y,z]) => new THREE.Vector3(x,y-.135,z));
+    return [[a,b,c],[a,c,d]];
+  });
+  const undersideAt = projectedHeight(deck,soffit);
   for (const [a,b,r,t] of columns) {
-    tube(a,b,r,t);
-    const c = mix(a,b, Math.min(1,2.2 / (b[1] - a[1])));
-    world.addRail(...plan(a[0], a[2]), ...plan(c[0], c[2]), a[1], b[1], r * 2);
+    const top = b[2]>9.5 ? () => soffit : undersideAt;
+    tube(a,b,r,t,undefined,16,top);
+    const h = top(...plan(b[0],b[2]));
+    // The shaft leans away from the pavement. Follow its axis up to the
+    // roof instead of projecting its footprint through the entire façade.
+    const n = Math.ceil((h-a[1])/.45);
+    for (let i=0; i<n; i++) {
+      const lo=mix(a,b,i/n), hi=mix(a,b,(i+1)/n);
+      world.addRail(...plan(lo[0],lo[2]),...plan(hi[0],hi[2]),
+        a[1]+(h-a[1])*i/n,a[1]+(h-a[1])*(i+1)/n,2*THREE.MathUtils.lerp(r,t,i/n));
+    }
   }
 
   const yellow = new THREE.MeshStandardMaterial({ color: 0xd6ac40, roughness: .73 });
@@ -376,6 +436,7 @@ export function buildStataPassage(world) {
   const lintel = (l,r,d1,d2,base,top) => shells.push({
     ring:[...plan(l,d1), ...plan(r,d1), ...plan(r,d2), ...plan(l,d2)], base, top,
   });
+  lintel(4.32,8.07,4.61,9.23,5.08,7.135);
   lintel(4.32,8.07,4.61,5.03,7.095,8.725);
   lintel(4.09,8.07,4.865,9.615,7.135,10.285);
   return { shells, panels };

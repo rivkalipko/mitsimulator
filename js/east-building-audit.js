@@ -60,7 +60,13 @@ export function prepareEastBuildingAudit(data) {
   // junctions and the connection from the south side of the street.
   for (const route of data.R ?? []) {
     const p = route.p;
-    if (route.n === 'Deacon Street') {
+    // End the approaches on the landings. Turn onto the centre of Dewey's
+    // stair before the handrails, keeping the shared plaza path in place.
+    if (route.k === 'footway' && p.at(-2) === 690.5 && p.at(-1) === -166.8) {
+      p.splice(-2, 2, 686.81, -166.20, 689.32, -167.33);
+    } else if (route.k === 'steps' && p.at(-2) === 709.3 && p.at(-1) === -111.3) {
+      p.splice(-2, 2, 709.66, -110.49);
+    } else if (route.n === 'Deacon Street') {
       for (let i=0; i<p.length; i+=2) {
         if (p[i] === 419.1 && p[i+1] === -251.1) p[i+1] = -249.7;
         if (p[i] === 476.4 && p[i+1] === -245.2) p[i+1] = -243.8;

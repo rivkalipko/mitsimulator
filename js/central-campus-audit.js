@@ -962,6 +962,11 @@ function modelInstitute(world) {
     }
     const upper = b.base > 29, entrance = role === 'institute-gallery';
     addFlatPoly(panels, b.ring, null, b.top, entrance ? color('#888a83') : roof);
+    // The crown projects past the laboratory walls along Main Street and
+    // at the court returns. Close the exposed bottoms at the survey height.
+    if (role === 'institute-cap' || role === 'institute-roof') {
+      addFlatPoly(panels, b.ring, b.holes, b.base, limestone, false);
+    }
     for (const f of faceList(b.ring)) {
       const l = f.length;
       const south = f.nz > 0.71, toMain = f.nz < -0.73;

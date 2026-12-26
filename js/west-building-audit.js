@@ -464,6 +464,9 @@ export function buildWestBuildingAudit(world) {
       if(ref==='W41') addWalls(brick,offsetRing(p.ring,-.045),p.base,p.top,metRed,1,0,1,1);
       const planted=graduate&&p.base===0;
       addFlatPoly(roofs,p.ring,p.holes,p.top,planted?C('#a19b88'):C('#c2c0b6'));
+      // The surveyed tower edge projects past the planted terrace at the
+      // setback. Keep the soffit aligned with the tower, not the lower roof.
+      if(graduate && p.base===primaryTop) addFlatPoly(solid,p.ring,p.holes,p.base,C('#b7bbb4'),false);
       if(planted){
         const inner=offsetRing(p.ring,-0.58);
         addFlatPoly(roofs,inner,p.holes,p.top+0.022,C('#838676'));
