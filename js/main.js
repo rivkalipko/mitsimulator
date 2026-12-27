@@ -611,6 +611,9 @@ const endPointer = (e) => {
 };
 canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('lostpointercapture', e => {
+  // Acquiring pointer lock may end mouse capture while look/harpoon control
+  // is still active; that is not a lost touch gesture.
+  if (e.pointerType !== 'touch' && document.pointerLockElement === canvas) return;
   endPointer(e);
   endHarpoon(e.pointerId);
 });
