@@ -414,6 +414,100 @@ export function makeFacades(quality) {
 }
 
 // ------------------------------------------------------------------ ground surfaces (tile size in meters noted)
+// Paint a detail on a repeating tile, including the portion crossing any edge.
+// Keep all coordinates authored in metres/reference pixels and scale the context
+// once. Low and high quality then describe identical added details.
+function tilePaint(x, y, r, size, paint) {
+  const minX = x - r < 0 ? -1 : 0, maxX = x + r >= size ? 1 : 0;
+  const minY = y - r < 0 ? -1 : 0, maxY = y + r >= size ? 1 : 0;
+  for (let i = minX; i <= maxX; ++i) for (let j = minY; j <= maxY; ++j)
+    paint(x - i * size, y - j * size);
+}
+
+function sidewalkDetails(g, h, size) {
+  const scale = size / 1024, R = 1024, step = R / 4;
+  g.save(); h.save(); g.scale(scale, scale); h.scale(scale, scale);
+  // Fine control joints have a rounded lip, a recessed channel and accumulated dirt.
+  for (const axis of [0, 1]) {
+    for (let i = 0; i <= 4; i++) {
+      const at = i * step;
+      const rect = (ctx, offset, w) => axis === 0
+        ? ctx.fillRect(at + offset, 0, w, R) : ctx.fillRect(0, at + offset, R, w);
+      g.fillStyle = 'rgba(53,47,39,.27)'; rect(g, -2.7, 5.4);
+      g.fillStyle = 'rgba(248,239,219,.24)'; rect(g, 1.15, 1.1);
+      h.fillStyle = '#737373'; rect(h, -2.8, 5.6);
+      h.fillStyle = '#505050'; rect(h, -.8, 1.6);
+    }
+  }
+  // Weathering is strongest along the edges of slabs; small mineral flecks and
+  // a few irregular hairline cracks stay low-contrast so repetition is unobtrusive.
+  seed = 2121;
+  for (let i = 0; i < 28; i++) {
+    const axis = rnd() < .5, at = Math.floor(rnd() * 4) * step + rr(-5, 5);
+    const along = rnd() * R, r = rr(18, 47);
+    tilePaint(axis ? at : along, axis ? along : at, r, R, (x, y) => {
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(73,64,50,.13)'); gr.addColorStop(1, 'rgba(73,64,50,0)');
+      g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+    });
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = rnd() * R, y = rnd() * R;
+    const offsets = [[0,0]];
+    for (let j = 1; j <= 6; j++) offsets.push([j * rr(10, 14), rr(-7, 7) + j * 2]);
+    tilePaint(x, y, 100, R, (cx, cy) => {
+      g.beginPath(); g.moveTo(cx, cy);
+      for (const [dx, dy] of offsets.slice(1)) g.lineTo(cx + dx, cy + dy);
+      g.strokeStyle = 'rgba(63,57,47,.24)'; g.lineWidth = 1.05; g.stroke();
+    });
+  }
+  g.restore(); h.restore();
+}
+
+function asphaltDetails(g, h, size) {
+  const scale = size / 1024, R = 1024;
+  g.save(); h.save(); g.scale(scale, scale); h.scale(scale, scale);
+  seed = 2222;
+  // Weathered utility-cut surfaces: flat mended areas rather than large potholes.
+  // Coarse aggregate shows near the ground; these broader changes remain visible
+  // on bicycle/flight views without introducing raised road collision geometry.
+  for (let i = 0; i < 4; i++) {
+    const x = rr(0, R), y = rr(0, R), w = rr(46, 105), l = rr(95, 220);
+    const angle = rnd() < .5 ? 0 : Math.PI / 2;
+    const v = rr(.045, .085);
+    const edges = Array.from({length: 12}, () => rr(-2.2, 2.2));
+    tilePaint(x, y, Math.hypot(w, l) / 2 + 8, R, (cx, cy) => {
+      g.save(); g.translate(cx, cy); g.rotate(angle);
+      g.beginPath();
+      const p = [[-w/2,-l/2],[0,-l/2],[w/2,-l/2],[w/2,0],
+        [w/2,l/2],[0,l/2],[-w/2,l/2],[-w/2,0]];
+      p.forEach(([px, py], j) => j
+        ? g.lineTo(px + edges[j % 12], py + edges[(j+4) % 12])
+        : g.moveTo(px + edges[j], py + edges[(j+4) % 12]));
+      g.closePath(); g.fillStyle = `rgba(21,22,24,${v})`; g.fill();
+      g.strokeStyle = 'rgba(19,18,17,.24)'; g.lineWidth = 2.5; g.stroke();
+      g.restore();
+    });
+  }
+  // Tar-sealed cracks are narrower, smoother and less black than freshly-cut holes.
+  for (let i = 0; i < 8; i++) {
+    const x = rnd() * R, y = rnd() * R, a = rnd() * Math.PI * 2;
+    const offsets = [[0,0]]; let dx = 0, dy = 0;
+    for (let j = 0; j < 6; j++) {
+      dx += Math.cos(a + rr(-.22,.22)) * rr(11,22);
+      dy += Math.sin(a + rr(-.22,.22)) * rr(11,22);
+      offsets.push([dx,dy]);
+    }
+    tilePaint(x, y, 180, R, (cx, cy) => {
+      g.beginPath(); g.moveTo(cx,cy);
+      for (const [ox,oy] of offsets.slice(1)) g.lineTo(cx+ox,cy+oy);
+      g.strokeStyle = 'rgba(29,27,24,.42)'; g.lineWidth = 2.15; g.stroke();
+      g.strokeStyle = 'rgba(86,78,68,.20)'; g.lineWidth = .7; g.stroke();
+    });
+  }
+  g.restore(); h.restore();
+}
+
 export function makeGround(quality) {
   const S = quality === 'high' ? 1024 : 512;
   const res = {};
@@ -425,8 +519,7 @@ export function makeGround(quality) {
     blotches(g, S, S, 50, 'rgba(70,65,60,1)', [10, 80], 0.08);
     const n = 4, step = S / n;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rr(0.0, 0.05)})`; g.fillRect(i * step, j * step, step, step); }
-    g.fillStyle = 'rgba(60,58,55,0.55)'; h.fillStyle = '#404040';
-    for (let i = 0; i <= n; i++) { g.fillRect(i * step - 1.5, 0, 3, S); g.fillRect(0, i * step - 1.5, S, 3); h.fillRect(i * step - 2, 0, 4, S); h.fillRect(0, i * step - 2, S, 4); }
+    sidewalkDetails(g, h, S);
     res.concrete = { map: tex(c), normalMap: tex(heightToNormal(hc, S / 2, 3), { srgb: false }), size: 6 };
   }
   // asphalt, 10 m tile
@@ -437,8 +530,7 @@ export function makeGround(quality) {
     speckle(h, S, S, 40000, ['#9a9a9a', '#606060'], [1, 2], 0.5);
     blotches(g, S, S, 40, 'rgba(20,20,22,1)', [30, 140], 0.12);
     blotches(g, S, S, 20, 'rgba(120,118,112,1)', [20, 90], 0.06);
-    g.strokeStyle = 'rgba(25,25,27,0.55)'; g.lineWidth = 1.2;
-    for (let i = 0; i < 14; i++) { g.beginPath(); let x = rnd() * S, y = rnd() * S; g.moveTo(x, y); for (let k = 0; k < 8; k++) { x += rr(-25, 25); y += rr(-25, 25); g.lineTo(x, y); } g.stroke(); }
+    asphaltDetails(g, h, S);
     res.asphalt = { map: tex(c), normalMap: tex(heightToNormal(hc, S / 2, 1.2), { srgb: false }), size: 10 };
   }
   // grass, 5 m tile
