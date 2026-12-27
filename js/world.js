@@ -21,6 +21,7 @@ import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { LawnPlacement } from './lawn-placement.js';
 import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
 import { BRIDGE_CURB, BRIDGE_DECK, BRIDGE_WALK, createHarvardBridge, buildHarvardBridge, outsideBridgePaths } from './harvard-bridge.js';
+import { drawHarvardBridgeMap } from './bridge-map.js';
 import { buildSmootMarkings } from './bridge-smoots.js';
 import { addRibbon, joinGroundPaths } from './ground-ribbons.js';
 
@@ -1671,7 +1672,7 @@ export class World {
       g.strokeStyle = r.vassarCycleTrack ? '#b6b6ad' : foot ? '#f1ede6' : '#fdfcfa'; g.lineWidth = foot ? 1.6 : r.w;
       g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke();
     }
-    if (this.bridge) { const b = this.bridge; g.strokeStyle = '#fdfcfa'; g.lineWidth = 21; g.beginPath(); g.moveTo(b.ax, b.az); g.lineTo(b.bx, b.bz); g.stroke(); }
+    drawHarvardBridgeMap(g, this.bridge, BRIDGE_DECK, BRIDGE_WALK, BRIDGE_CURB);
     this.site?.drawMap(g);
     g.strokeStyle = '#a09788'; g.lineWidth = 1.8; g.beginPath();
     for (let i = 0; i < GRAND_JUNCTION.length; i += 2) g[i ? 'lineTo' : 'moveTo'](GRAND_JUNCTION[i], GRAND_JUNCTION[i + 1]);
