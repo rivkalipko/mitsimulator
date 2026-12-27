@@ -5,6 +5,7 @@ import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
+import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
 const C = (h) => new THREE.Color(h);
@@ -636,7 +637,31 @@ export function buildLandmarks(scene, world) {
     const stH = 2.2, nSteps = 14, stD = 4.2 / nSteps, styl = 3.8;
     solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
     for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.06, h, stD, k % 2 ? STONE : STONE_D, true); }
-    for (const s of [-1, 1]) solid(s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE);
+    // Photo-matched stepped limestone cheek walls with the famous address.
+    // All new solids sit outside the existing 25m stairs; preserve their
+    // 14 treads, landing, rail and door locations.
+    const cheeks = lobby7CheekWallPlan(12.5, styl + nSteps * stD, stH);
+    const panel = cheeks[0].panel;
+    const addrCanvas = document.createElement('canvas');
+    addrCanvas.width = world.quality === 'low' ? 512 : 1024;
+    addrCanvas.height = Math.round(addrCanvas.width * panel.h / panel.w);
+    drawLobby7Address(addrCanvas.getContext('2d'), addrCanvas.width, addrCanvas.height);
+    const addrTex = new THREE.CanvasTexture(addrCanvas); addrTex.colorSpace = THREE.SRGBColorSpace; addrTex.anisotropy = 4;
+    const addrMat = new THREE.MeshStandardMaterial({ map: addrTex, transparent: true,
+      roughness: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const addrGeom = new THREE.PlaneGeometry(panel.w, panel.h);
+    const cheekTones = { base: STONE_D, body: C('#d5ccbb'), cap: STONE_L };
+    for (const cheek of cheeks) {
+      for (const c of cheek.courses) solid(cheek.t, (c.start + c.end) / 2, (c.bottom + c.top) / 2,
+        c.width, c.top - c.bottom, c.end - c.start, cheekTones[c.tone]);
+      const marker = new THREE.Mesh(addrGeom, addrMat);
+      const [mx, mz] = F.at(cheek.t, panel.d);
+      marker.position.set(mx, panel.y, mz);
+      marker.rotation.y = Math.atan2(F.ux, F.uz);
+      marker.name = 'Lobby 7 engraved address marker';
+      marker.receiveShadow = true;
+      group.add(marker);
+    }
     // Bronze rails along the two outer flights, clear of all three portals.
     const rail = C('#514839');
     for (const side of [-1, 1]) {

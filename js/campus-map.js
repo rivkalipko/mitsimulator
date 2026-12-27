@@ -1,6 +1,7 @@
 import { fixtureLanes } from './fixture-clearance.js';
 import { walkingHeight } from './footpaths.js';
 import { BRIDGE_CURB } from './harvard-bridge.js';
+import { modeledEntry, atModeledEntry } from './map-entry-guidance.js';
 
 // Test at street level, even when the selected point sits below a canopy,
 // a skybridge or an upper floor. A clear point inside a walled court isn't
@@ -64,7 +65,11 @@ export function mapLanding(world, traffic, x, z, place) {
       // Stand far enough back to see the building. Prefer an unobstructed
       // camera arm and a paved walkway over an equally close patch of turf.
       let cost = r;
-      if (building && !(place?.ref === '46' && world.bcsAtrium && r === 0)) {
+      const atEntry = atModeledEntry({x:px,z:pz,y}, place?.entry);
+      // Revalidating an already selected point should not relocate it
+      // unless the original point has become blocked.
+      const preserve = r === 0 && place?.preserveLanding && (!place.entry || atEntry);
+      if (building && !atEntry && !preserve) {
         const dx = px - building.cx, dz = pz - building.cz;
         const distance = Math.hypot(dx, dz) || 1;
         for (const d of [2, 4, 6]) {
@@ -75,10 +80,11 @@ export function mapLanding(world, traffic, x, z, place) {
         const gap = world.distToRef(ref, px, pz);
         cost += Math.max(0, 6-gap)*2.6 + Math.max(0, gap-12);
       }
+      if (place?.entry && !atEntry) cost += 12;
       if (cost >= score || !connected(px, pz, y)) continue;
       score = cost;
       best = { x: px, z: pz, y };
-      if (!building || r === 0 && cost === 0) return best;
+      if ((!building && !place?.entry) || preserve || r === 0 && cost === 0) return best;
     }
   }
   return best || null;
@@ -138,17 +144,16 @@ export function campusDirectory(world, landmarks, areas) {
   for (const g of world.byRef.values()) {
     const label = names[g.ref] || g.label || aliases[g.ref.toUpperCase()]?.[0] || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
     let x = g.cx, z = g.cz;
-    // Use the pedestrian approach for buildings with modeled entrances.
-    if (g.ref === '7' && landmarks.lobby7) {
-      const f = landmarks.lobby7;
-      x = f.x + f.ux * 11; z = f.z + f.uz * 11;
+    const entry = modeledEntry(g.ref, landmarks, world);
+    if (entry) {
+      // Target the actual modeled E/Action interaction zone; mapLanding
+      // still tests walking height, road traffic and connected ground.
+      ({x,z} = entry);
     } else if (g.ref === '10' && landmarks.lobby10) {
       const f = landmarks.lobby10;
       x = f.x + f.ux * 14; z = f.z + f.uz * 14;
-    } else if (g.ref === '46' && world.bcsAtrium) {
-      ({ x, z } = world.bcsAtrium.entrance);
     }
-    places.push({ ref: g.ref, name: label, x, z, lookX: g.cx, lookZ: g.cz, area: g.area });
+    places.push({ ref: g.ref, name: label, x, z, lookX: g.cx, lookZ: g.cz, area: g.area, entry });
   }
   for (const a of areas) places.push({ name:a.n, ref:'', x:a.x, z:a.z });
   const { x0, z0, x1, z1 } = world.bounds;
