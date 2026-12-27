@@ -18,6 +18,7 @@ import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
 import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
+import { nearbyShore, isShoreLand } from './shore-guide.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -1546,6 +1547,14 @@ function district(x, z) {
 }
 const initials = (s) => s.replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 let lastLocKey = '';
+let shoreGuide = null;
+function swimmingHint(x,z) {
+  if (!shoreGuide || time-shoreGuide.time > 4 || time<shoreGuide.time || Math.hypot(x-shoreGuide.x,z-shoreGuide.z)>10) {
+    shoreGuide={x,z,time,target:nearbyShore({x,z},(px,pz)=>isShoreLand(world,px,pz))};
+  }
+  const bearing=waypointBearing({x,z},shoreGuide.target,cam.yaw);
+  return bearing ? `Dry land ${waypointDistance(bearing.metres)} · ${bearing.direction.toLowerCase()} (direct)` : 'Swimming · use M / Map to locate land';
+}
 function updateLocation() {
   const x = player.x, z = player.z;
   if (inside) {
@@ -1558,8 +1567,9 @@ function updateLocation() {
     return;
   }
   let badge = '', cls = 'place', name = '', sub = district(x, z);
+  if (!player.swimming) shoreGuide=null;
   const roofB = player.onGround && player.y > 2.5 ? world.solidAt(x, player.y - 0.3, z) : null;
-  if (player.swimming) { badge = '≈'; cls = 'water'; name = 'Charles River'; sub = 'Swimming. Not recommended.'; }
+  if (player.swimming) { badge = '≈'; cls = 'water'; name = 'Charles River'; sub = swimmingHint(x,z); }
   else if (world.bridge?.onDeck(x, z)) { badge = 'HB'; cls = 'water'; name = 'Harvard Bridge'; sub = `${clamp(smootsAt(x, z), 0, 364.4).toFixed(1)} smoots from Boston`; }
   else if (world.bcsAtrium?.contains(player)) {
     badge = '46'; cls = ''; name = 'Brain and Cognitive Sciences'; sub = world.bcsAtrium.location(player);
