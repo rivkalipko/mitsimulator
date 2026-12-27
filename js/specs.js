@@ -1,6 +1,7 @@
 // Per-building facade specs. MIT buildings get hand-written entries by building number; OpenStreetMap's
 // per-piece colour/material refine them; everything else gets plausible variety from its type and location.
 import * as THREE from 'three';
+import { ashdownFacade } from './ashdown-facade.mjs';
 import { T, MAT, G } from './facade.js';
 
 const C = (h) => new THREE.Color(h);
@@ -105,7 +106,7 @@ export const MIT = {
   NW16: { ...INDUSTRIAL, wall: '#ab7e6d' }, NW17: { ...INDUSTRIAL, wall: '#ab7e6d' }, NW20: INDUSTRIAL, NW21: { ...INDUSTRIAL, mat: MAT.CONCRETE, wall: '#c3bfb5' }, NW22: { ...INDUSTRIAL, wall: '#ab7e6d' }, NW23: { ...INDUSTRIAL, wall: '#ab7e6d' },
   NW30: { type: T.ARCHED, mat: MAT.BRICK, bayW: 3.6, floorH: 3.9, winW: 0.5, winH: 0.64, tint: 0, mcols: 2, mrows: 3, frame: '#2f3332', wall: '#9a5841', cornice: 0.3, parapet: 0.8 },
   // Ashdown House (Rawn, 2008): curved silver metal panels alternating with red brick
-  NW35: { ...DORM_BRICK, wall: '#b46d52', winW: 0.55, winH: 0.6, frame: '#7d8790', segPal: [[MAT.BRICK, '#b46d52'], [MAT.METAL, '#c4c9cd']], segBlock: 2 }, NW61: DORM_BRICK, NW86: { ...DORM_BRICK, bayW: 3.2, wall: '#9c5a44', winW: 0.5 }, NW98: LAB_CONC,
+  NW35: { ...DORM_BRICK, wall: '#b46d52', winW: 0.55, winH: 0.6, frame: '#7d8790' }, NW61: DORM_BRICK, NW86: { ...DORM_BRICK, bayW: 3.2, wall: '#9c5a44', winW: 0.5 }, NW98: LAB_CONC,
   // Maseeh Hall (1901, the former Riverbank Court Hotel): red-brick Tudor with white trim
   W1: { ...DORM_BRICK, wall: '#a75e48', bayW: 3.2, floorH: 3.5, winW: 0.4, winH: 0.58, mrows: 3, frame: '#f2f0ea', plinth: 1.1, cornice: 0.5 },
   W2: { ...DORM_BRICK, bayW: 2.15, floorH: 3.48, winW: 0.71, winH: 0.68, wall: '#854d44', frame: '#d1c5ae', plinth: 0.74 },
@@ -200,6 +201,15 @@ export function specFor(src, b, i, ctx) {
       bayW: 0.94, floorH: b.wallTop - b.base, winW: 1, winH: 1,
       tint: 1, mcols: 1, mrows: 2, frame: '#737f79', wall: '#52665e',
       ground: G.SAME }, b, h3, i, true);
+  }
+  if (ref === 'NW35') {
+    const { role, ...wing } = ashdownFacade(src);
+    // Preserve the same roof cornice/parapet and footprint. The glass bridge
+    // receives floor-height curtain glazing, not random bands of masonry.
+    return finish({ ...MIT.NW35, ...wing,
+      mat: role==='brick'?MAT.BRICK:MAT.METAL, type: role==='glass'?T.CURTAIN:T.PUNCHED,
+      tint: role==='glass'?1:0, mcols: role==='glass'?1:2, mrows: role==='glass'?1:2,
+      ground: G.SAME },b,h3,i,true);
   }
   if (ref === 'E52' && src.mat === 'glass' && b.base > 20) {
     // The seventh-floor Samberg addition is a single tall glazed volume above the old limestone cornice.

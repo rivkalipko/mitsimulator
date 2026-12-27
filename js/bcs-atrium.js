@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, hash1, pip } from './world.js';
 import { textTexture } from './textures.js';
+import { drawAtriumMap, atriumMapLevel, atriumMapHeading } from './bcs-atrium-map.mjs';
 
 // The third-floor gathering space spans the tracks. Work in metres aligned
 // with the lab wings. The glazing and truss seats use the surveyed roof in
@@ -30,7 +31,11 @@ function access() {
       return p.y >= atriumLevel-.08 && p.y < 35.28 && pip(p.x,p.z,room);
     },
     location(p) {
-      return p.y >= atriumLevel + gallery - .05 ? 'Atrium gallery · Floor 4' : 'Atrium · Floor 3';
+      return atriumMapLevel(p.y-atriumLevel)===4 ? 'Atrium gallery · Floor 4' : 'Atrium · Floor 3';
+    },
+    drawMinimap(g,w,h,p) {
+      const [x,y,z]=local([p.x,p.y,p.z]);
+      drawAtriumMap(g,w,h,{x,y,z,heading:atriumMapHeading(p.heading,theta)});
     },
     interaction(p) {
       const door = this.entrance;
