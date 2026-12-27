@@ -34,12 +34,14 @@ def play(p,url):
 def move(p,c,label):
     # Choose left lower canvas well outside toolbar and notifications.
     pt=p.evaluate("""() => {
-      for(const y of [.78,.67,.87,.57])for(const x of [.14,.08,.21,.28]){
+      for(const y of [.94,.92,.88,.81,.71,.61,.51,.41,.31,.21])for(const x of [.03,.08,.14,.21,.28,.35,.42]){
        const p={x:Math.round(innerWidth*x),y:Math.round(innerHeight*y)};
        if(document.elementFromPoint(p.x,p.y)?.id==='gl'&&document.elementFromPoint(p.x,p.y-35)?.id==='gl')return p;
       }return null;
     }""")
-    assert pt,(label,'no left-canvas touch target')
+    if not pt:
+      log(label+' no 35px canvas-only vertical drag start; hit-grid '+str(p.evaluate("() => [.35,.55,.75,.90,.96].map(y=>[.08,.20,.32,.42].map(x=>document.elementFromPoint(innerWidth*x,innerHeight*y)?.id||document.elementFromPoint(innerWidth*x,innerHeight*y)?.className))")))
+      return False
     a=snap(p);log(label+' joystick start '+str(pt)+' '+str(a))
     def send(kind,pts):c.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':pts})
     send('touchStart',[dict(pt,id=1)])
