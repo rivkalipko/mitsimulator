@@ -1734,7 +1734,9 @@ function renderPanel() {
   if (panelKind === 'settings') {
     if (panelTab === 'Controls') {
       body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
-        <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>`;
+        <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>
+        <div class="row"><span>Tutorial checklist<small>See the getting-started tips again, without resetting your progress.</small></span><button class="btn small" id="showTips">Show tutorial</button></div>`;
+      $('showTips').onclick = () => { closeOverlays(); showTutorial(); canvas.focus(); };
     } else if (panelTab === 'Fun mode') {
       const F = [['doubleJump', 'Double jump', 'Jump again in mid-air.'], ['glider', 'Glider', 'Hold Space while falling to glide down.'], ['fastClimb', 'Fast climbing', 'Scale the Green Building in seconds.'], ['moon', 'Moon gravity', 'Jumps go much higher. Landings are gentle.'], ['speed', 'Super speed', 'Run and ride about twice as fast.']];
       body.innerHTML = F.map(([k, t, d]) => `<label class="row"><span>${t}<small>${d}</small></span><input type="checkbox" class="switch" id="fun-${k}" data-fun="${k}" ${settings.fun[k] ? 'checked' : ''}></label>`).join('');
@@ -1856,20 +1858,27 @@ const TIPS = [
   ['activity', 'Start an activity: press J', 'Open Activities with the flag button'],
   ['rat', 'Find a Brass Rat hidden on campus'],
 ];
+function showTutorial() {
+  progress.tipsHidden = false;
+  progress.tipsPinned = true;
+  saveProgress();
+  $('tipsList').replaceChildren();
+  updateTips();
+}
 function updateTips() {
   progress.tips = progress.tips || {};
   const t = progress.tips; let changed = false;
   const mark = (k, v) => { if (v && !t[k]) { t[k] = true; changed = true; } };
   mark('look', cam.lastLook > 0); mark('climb', player.climbing); mark('bike', player.riding); mark('corridor', inside); mark('activity', !!run); mark('rat', rats && rats.count > 0);
   const all = TIPS.every(([k]) => t[k]);
-  const show = state === 'play' && !photo && !progress.tipsHidden && !all;
+  const show = state === 'play' && !photo && !progress.tipsHidden && (!all || progress.tipsPinned);
   $('tips').hidden = !show;
   if (changed) saveProgress();
   if (show && (changed || !$('tipsList').childElementCount)) {
     $('tipsList').innerHTML = TIPS.map(([k, s, touchText]) => `<div class="tip ${t[k] ? 'done' : ''}"><i>${t[k] ? '✓' : ''}</i><span>${touch.active && touchText ? touchText : s}</span></div>`).join('');
   }
 }
-$('tipsClose').onclick = () => { progress.tipsHidden = true; saveProgress(); $('tips').hidden = true; };
+$('tipsClose').onclick = () => { progress.tipsHidden = true; progress.tipsPinned = false; saveProgress(); $('tips').hidden = true; };
 let photo = false, flight = null;
 function toggleFlight() {
   if (!flight) {
