@@ -7,6 +7,7 @@ import { buildPerson, animatePerson, randomLook } from './actors.js';
 import { hash1 } from './world.js';
 import { buildLobbies, lobbyFixtureAt, lobbyFixtureTop } from './corridor-lobbies.js';
 import { CorridorWindows } from './corridor-windows.js';
+import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
 
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
@@ -326,6 +327,30 @@ export class Corridor {
     const westDoorX = -12;
     this.windows = new CorridorWindows();
     buildLobbies(scene, { floor, ceil, wallX, wallZ, add, windowM: this.windowM, windows: this.windows, lightM: this.lightM, W, H });
+    // Compact two-sided in-game wayfinding; one atlas and one mesh. These
+    // panels are navigation aids, not models of surveyed MIT sign fixtures.
+    const signFaces=corridorSignFaces(), signCanvas=document.createElement('canvas');
+    drawCorridorSignAtlas(signCanvas,signCanvas.getContext('2d'),signFaces);
+    const signMat=new THREE.MeshBasicMaterial({map:tex(signCanvas),color:'#f5f3e9'});
+    const signGeometries=signFaces.flatMap(face=>{
+      const g=new THREE.PlaneGeometry(SIGN_WIDTH,SIGN_HEIGHT);
+      g.rotateY(face.rotation); g.translate(face.x,face.y,0);
+      const uv=g.attributes.uv;
+      for(let i=0;i<uv.count;i++)uv.setXY(i,...signAtlasUV(face,uv.getX(i),uv.getY(i)));
+      // Slim brackets extend to the modeled 3.9m ceiling, so the
+      // suspended panels never look like floating signs.
+      const brackets=[-.96,.96].map(z=>{
+        const p=new THREE.PlaneGeometry(.055,.55);
+        p.rotateY(face.rotation);p.translate(face.x,3.625,z);
+        const uv=p.attributes.uv;
+        for(let i=0;i<uv.count;i++)uv.setXY(i,.001,.001);
+        return p;
+      });
+      return [g,...brackets];
+    });
+    const wayfinding=add(mergeGeometries(signGeometries),signMat,0,0,0,0,0,false);
+    wayfinding.name='Infinite Corridor wayfinding';
+    signGeometries.forEach(g=>g.dispose());
     // east end doors
     const E = CORRIDOR_LEN;
     floor(E - 6, E + 4, -5, 5); ceil(E - 6, E + 4, -5, 5, 6);
