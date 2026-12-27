@@ -58,7 +58,7 @@ function checkPlacement(world, lanes, bench, occupied) {
   return null;
 }
 
-function modelBench(acc, bench) {
+function modelBench(acc, bench, lowDetail = false) {
   const { x, z, y, low, tx, tz, nx, nz, length, depth, backless, id } = bench;
   const yaw = Math.atan2(-tz, tx);
   const concrete = SCULPTURE_SEATS.has(id);
@@ -70,6 +70,19 @@ function modelBench(acc, bench) {
       const u = side * length * 0.326;
       addBox(acc, x + tx * u, low + supportHeight / 2, z + tz * u,
         length * 0.107, supportHeight, depth * 0.70, yaw, precast);
+    }
+    return;
+  }
+  if (lowDetail) {
+    const timber = wood[Math.abs(id) % wood.length];
+    addBox(acc, x, y + 0.45, z, length, 0.06, depth, yaw, timber);
+    if (!backless) addBox(acc, x - nx * (depth / 2 - 0.035), y + 0.75,
+      z - nz * (depth / 2 - 0.035), length, 0.40, 0.07, yaw, timber);
+    const supports = Math.max(2, Math.ceil(length / 1.4));
+    for (let i = 0; i < supports; i++) {
+      const u = (i / (supports - 1) - 0.5) * (length - Math.min(0.24, length / 3));
+      addBox(acc, x + tx * u, low + legHeight / 2 - 0.01, z + tz * u,
+        0.063, legHeight + 0.02, depth * 0.87, yaw, frame);
     }
     return;
   }
@@ -120,7 +133,7 @@ export function buildCampusBenches(scene, world) {
       length, depth: Math.max(0.30, depth), backless: length >= 3.7 || depth > 0.84 || SCULPTURE_SEATS.has(id) };
     const reason = checkPlacement(world, lanes, bench, occupied);
     if (reason) { rejected.push({ id, x, z, reason }); continue; }
-    modelBench(acc, bench);
+    modelBench(acc, bench, world.quality === 'low');
     occupied.push(benchFootprint(bench));
     benches.push(bench);
   }
