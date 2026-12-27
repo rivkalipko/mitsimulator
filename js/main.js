@@ -31,6 +31,7 @@ import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
 import { Sound } from './audio.js';
+import { sampleAmbient } from './ambient-audio.js';
 import { buildSkyline } from './skyline.js';
 import { buildCitgoSign } from './citgo-sign.js';
 import { buildPrudentialEntrance, preparePrudentialEntrance, PRUDENTIAL_ENTRANCE_REF } from './prudential-entrance.js';
@@ -2284,8 +2285,8 @@ function renderScene(dt, view) {
       audioT = 0.25;
       const listener = flight ? camera.position : player;
       let w = 0; if (!inside) for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [0, 0]]) if (world.typeAt(listener.x + dx, listener.z + dz) === 1) w += 0.2;
-      let cd = 999; if (!inside) for (const c of traffic.cars) { const d = Math.hypot(c.x - listener.x, c.z - listener.z, listener.y); if (d < cd) cd = d; }
-      audioEnv = { inside, height: Math.max(0, listener.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, carDist: cd, wind: sky.cloud, swimming: player.swimming, season: world.season };
+      const spatial = sampleAmbient(listener, camera.getWorldDirection(_v3a), traffic.cars, crowd.npcs, inside);
+      audioEnv = { inside, height: Math.max(0, listener.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, ...spatial, wind: sky.cloud, swimming: player.swimming, season: world.season };
     }
     if (audioEnv) sfx.update(dt, audioEnv);
     if (inside && corridor.mithenge > 0.5 && !mithengeSounded) { mithengeSounded = true; sfx.pad(); }
