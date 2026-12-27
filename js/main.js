@@ -1,5 +1,5 @@
 import { clearCameraNearPlane } from './camera-clearance.mjs';
-import { activityBearingText, circuitMapStops } from './activity-guide.mjs';
+import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
 import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
@@ -400,7 +400,7 @@ function resetPlayerStride() {
 }
 
 function teleport(x, z, heading, atGrade = false, level) {
-  if (run?.kind === 'bikeCircuit') endRun(false, 'You left the bicycle circuit by traveling instantly.');
+  if (timedTravelLocked(run)) endRun(false, 'Instant travel ended the timed activity.');
   stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
@@ -1283,7 +1283,7 @@ function startRun(id) {
     toast(run.name, touch.active ? 'Call a bike if needed, mount with Action, then ride into the first marker.' : 'Press B to call a bike if needed, E to mount, then ride into the first marker.');
     return;
   }
-  if (id === 'mithenge') { if (run?.kind === 'bikeCircuit') endRun(false, 'You left the bicycle circuit.'); watchMIThenge(); return; }
+  if (id === 'mithenge') { if (timedTravelLocked(run)) endRun(false, 'You left the timed activity.'); watchMIThenge(); return; }
   if (run) endRun(false);
   closeOverlays();
   if (id === 'sprint') {
@@ -1362,7 +1362,7 @@ function updateRun(dt) {
     run.countdown -= dt;
     $('tTime').textContent = run.countdown > 0 ? 'Ready ' + Math.ceil(run.countdown) : 'Go!';
     player.vx = player.vz = 0;
-    if (run.kind === 'smoot') { const a = ACTS.smoot; player.x = a.start.x; player.z = a.start.z; }
+    if (run.kind === 'smoot') { const a = ACTS.smoot; player.x = a.start.x; player.z = a.start.z; player.y = a.start.y; player.vy = 0; }
     if (run.kind === 'sprint') { player.x = 0.6; player.z = 0; }
     $('tObj').textContent = run.kind === 'smoot' ? 'Follow the sidewalk markings down to zero in Boston.' : run.kind === 'sprint' ? 'Run the whole Infinite Corridor to the Building 8 doors.' : `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top.`;
     return;
@@ -1375,8 +1375,9 @@ function updateRun(dt) {
     $('tObj').textContent = 'Follow the sidewalk markings down to zero in Boston.';
     $('tProg').textContent = `${done.toFixed(1)} / 364.4 smoots · ${(done * SMOOT).toFixed(0)} m`;
     $('tBar').style.width = (done / 364.4 * 100).toFixed(1) + '%';
-    if (!player.swimming && (Math.abs(world.bridge.offsetAt(player.x, player.z)) > 14 || s > 372)) endRun(false, 'You left the bridge. That run is over.');
-    else if (s <= 0) {
+    const result = smootRunState(player, s, world.bridge.offsetAt(player.x, player.z), world.bridge.roadHeightAt(player.x, player.z));
+    if (result === 'left') endRun(false, 'You left the bridge. That run is over.');
+    else if (result === 'complete') {
       const best = progress.best.smoot; const nb = !best || run.t < best;
       if (nb) progress.best.smoot = run.t; saveProgress(); unlock('smoot');
       endRun(true, `364.4 smoots and one ear in ${fmt(run.t)}${nb ? '. New personal best!' : `. Best: ${fmt(best)}`}`);
@@ -1711,9 +1712,10 @@ function drawBigMap() {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   // Reserve screen space for destinations first. Add building numbers
   // and place names only when their actual text rectangles fit.
-  $('mapTravel').disabled = !waypoint || run?.kind === 'bikeCircuit';
-  $('mapActions').hidden = !waypoint && !mapProblem && run?.kind !== 'bikeCircuit';
-  $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? `Bicycle circuit: ${run.next} of ${run.route.length} checkpoints. Gold = next, green = completed, blue-gray = upcoming. Numbers show order, not a route. Instant travel disabled.` : mapProblem || (waypoint ?
+  const travelLocked = timedTravelLocked(run);
+  $('mapTravel').disabled = !waypoint || travelLocked;
+  $('mapActions').hidden = !waypoint && !mapProblem && !travelLocked;
+  $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? `Bicycle circuit: ${run.next} of ${run.route.length} checkpoints. Gold = next, green = completed, blue-gray = upcoming. Numbers show order, not a route. Instant travel disabled.` : travelLocked ? (mapProblem ? mapProblem + ' ' : '') + 'Instant travel disabled during timed activities. You can still mark a waypoint.' + (waypoint ? ' · ' + (waypoint.name || 'Waypoint') : '') : mapProblem || (waypoint ?
     `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m direct · ${landingDescription(waypoint,waypoint.entry,waypoint.ref)}` : '');
   const used = [], labels = [];
   for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
@@ -1858,7 +1860,7 @@ function drawBigMap() {
   $('mapClose').onclick = closeOverlays;
   $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
-    if (!waypoint || run?.kind === 'bikeCircuit') return;
+    if (!waypoint || timedTravelLocked(run)) return;
     // A car may have reached the destination since the player marked it.
     const target = mapLanding(world, traffic, waypoint.x, waypoint.z, {...waypoint,preserveLanding:true});
     if (!target) {
