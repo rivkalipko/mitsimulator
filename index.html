@@ -200,9 +200,13 @@ input[type="text"] { width: 100%; }
 .act p { margin: 3px 0 0; font-size: 13px; color: #cfcac1; line-height: 1.45; max-width: 52ch; }
 .act .best { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; }
 .act .best b { color: var(--good); font-weight: 500; }
-.tour { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; margin-top: 8px; font-size: 12.5px; }
-.tour span { color: var(--muted); }
-.tour span.done { color: var(--good); }
+.tour-progress { width: 100%; height: 9px; accent-color: var(--good); }
+.tour { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,240px),1fr)); gap: 8px; margin-top: 8px; font-size: 13px; }
+.tour-stop { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 9px; }
+.tour-stop div { min-width: 0; }
+.tour-stop small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.tour-stop b.done { color: var(--good); }
+.tour-stop button { flex: none; max-width: 105px; white-space: normal; }
 .ach { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .ach div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; color: var(--muted); }
 .ach div.got { color: var(--fg); border-color: rgba(134,212,159,0.5); }
