@@ -3,6 +3,7 @@ import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
+import { landingDescription } from './map-entry-guidance.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1580,7 +1581,7 @@ let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
-  waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref };
+  waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref, entry: place?.entry };
   mapProblem = target ? '' : 'No walkable ground nearby. Pick a spot on land.';
   setWaypointMarker();
   if (place) {
@@ -1622,7 +1623,7 @@ function drawBigMap() {
   $('mapTravel').disabled = !waypoint;
   $('mapActions').hidden = !waypoint && !mapProblem;
   $('mapStatus').textContent = mapProblem || (waypoint ?
-    `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m away` : '');
+    `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m direct · ${landingDescription(waypoint,waypoint.entry,waypoint.ref)}` : '');
   const used = [], labels = [];
   for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
     if (el.hidden) continue;
@@ -1754,14 +1755,17 @@ function drawBigMap() {
   $('mapTravel').onclick = () => {
     if (!waypoint) return;
     // A car may have reached the destination since the player marked it.
-    const target = mapLanding(world, traffic, waypoint.x, waypoint.z);
-    if (!target) { selectDestination(waypoint.x, waypoint.z); return; }
-    Object.assign(waypoint, target); setWaypointMarker();
+    const target = mapLanding(world, traffic, waypoint.x, waypoint.z, {...waypoint,preserveLanding:true});
+    if (!target) {
+      mapProblem = 'The selected outdoor point is temporarily blocked. Try again or mark another spot.';
+      drawBigMap(); return;
+    }
+    mapProblem = ''; Object.assign(waypoint, target); setWaypointMarker();
     const face = waypoint.lookX == null ? undefined : Math.atan2(waypoint.lookX - target.x, waypoint.lookZ - target.z);
     teleport(target.x, target.z, face, true);
     if (face !== undefined) { cam.yaw = face + Math.PI; cam.pitch = 0.10; }
     closeOverlays();
-    arrivalToast(waypoint.name || 'Waypoint', 'You arrived on foot.');
+    arrivalToast(waypoint.name || 'Waypoint', landingDescription(waypoint,waypoint.entry,waypoint.ref));
   };
 }
 let wpMarker = null;
@@ -1793,7 +1797,7 @@ function setWaypointMarker() {
   if (!wpMarker) wpMarker = makeMarker(0x4a9bff);
   else if (!wpMarker.parent) { scene.add(wpMarker); markers.add(wpMarker); }
   const { x, z } = waypoint;
-  waypoint.y = world.groundSurfaceAt(x, z);
+  waypoint.y = Number.isFinite(waypoint.y) ? waypoint.y : world.groundSurfaceAt(x, z);
   wpMarker.position.set(x, waypoint.y, z);
 }
 
