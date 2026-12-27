@@ -57,7 +57,7 @@ def check(p,mobile):
         else: p.locator('#photoSave').click(timeout=30000)
     d=dl.value
     assert d.suggested_filename=='MIT-Simulator.png',d.suggested_filename
-    with open(d.path(),'rb') as f: assert f.read(8)==b'\\x89PNG\\r\\n\\x1a\\n'
+    with open(d.path(),'rb') as f: assert f.read(8)==bytes.fromhex('89504e470d0a1a0a')
     assert len(downloads)==1
     log('PASS nonblank local PNG, no auto download/upload, explicit save '+str(mobile))
     if mobile: p.locator('#photoExit').tap(timeout=30000)
