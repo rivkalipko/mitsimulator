@@ -756,7 +756,7 @@ export class Boats {
         pose.elevation,'YZX');
       object.updateMatrix(); crew.oars.setMatrixAt(i,object.matrix);
       object.position.set(0,.30,z+pose.slide);
-      object.rotation.set(pose.lean,0,0);
+      object.rotation.set(-pose.lean,0,0);
       object.updateMatrix(); crew.athletes.setMatrixAt(i,object.matrix);
     }
     crew.oars.instanceMatrix.needsUpdate = true;
