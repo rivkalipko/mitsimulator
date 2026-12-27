@@ -8,6 +8,7 @@ import { hash1 } from './world.js';
 import { buildLobbies, lobbyFixtureAt, lobbyFixtureTop } from './corridor-lobbies.js';
 import { updateCorridorShadow } from './corridor-shadow.mjs';
 import { CorridorWindows } from './corridor-windows.js';
+import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
 
 export const CORRIDOR_LEN = 251;
@@ -215,7 +216,38 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
         box(back,center,H/2,face(-.55),width,H,.05);
         for (const edge of [left,right]) box(enamel,edge,H/2,face(-.275),.08,H,.58);
         for (const height of [.13,H-.12]) box(trim,center,height,face(-.255),width,.24,.60);
-        for(const height of [.71,1.39,2.08]) {
+        const breakerspace=s<0 && left===BREAKERSPACE_CASE[0] && right===BREAKERSPACE_CASE[1];
+        if(breakerspace) {
+          // Distinctive science exhibits visible from the corridor through the
+          // existing shallow case: no new walkable rooms or collision changes.
+          const paint=(w,h,draw)=>{const [c,g]=cv(w,h);draw(g,w,h);return new THREE.MeshStandardMaterial({map:tex(c),roughness:.6});};
+          const header=paint(1536,128,drawBreakerHeader);
+          add(new THREE.PlaneGeometry(width-.35,.72),header,center,3.48,face(-.48),rot,0,false);
+          for(const station of breakerStations(left,right)) {
+            box(enamel,station.x,1.14,face(-.28),station.width,.08,.46);
+            const art=paint(640,384,(g,w,h)=>drawBreakerPanel(g,w,h,station));
+            add(new THREE.PlaneGeometry(station.width-.15,1.5),art,station.x,2.15,face(-.46),rot,0,false);
+            // Small schematic lab objects on the sill: optical head, sample
+            // chamber, and tensile-frame specimen. They fit the recess.
+            const x=station.x,z=face(-.27);
+            box(aluminum,x,1.25,z,.62,.13,.30);
+            if(station.type==='fibres') {
+              box(trim,x-.16,1.55,z,.13,.55,.19);
+              box(enamel,x,1.79,z,.48,.17,.29);
+              box(trim,x+.12,1.55,z,.16,.20,.16);
+              box(aluminum,x+.12,1.39,z,.27,.043,.22);
+            } else if(station.type==='lattice') {
+              box(enamel,x,1.55,z,.56,.50,.31);
+              box(trim,x,1.54,face(-.09),.32,.27,.05);
+              box(aluminum,x,1.80,z,.20,.15,.22);
+            } else {
+              for(const sgn of [-1,1]) box(aluminum,x+sgn*.23,1.52,z,.08,.49,.17);
+              box(trim,x,1.76,z,.57,.10,.17);
+              box(wood,x,1.53,z,.055,.31,.06);
+            }
+          }
+        }
+        for(const height of breakerspace?[]:[.71,1.39,2.08]) {
           box(caseShelf,center,height,face(-.28),width,.054,.45);
           const count=Math.floor(width/.46);
           for(let j=0;j<count;j++) {
