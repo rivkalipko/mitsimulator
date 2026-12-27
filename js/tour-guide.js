@@ -34,3 +34,23 @@ export function tourGuideRows(tour, visited, places, inside = false) {
     // Incomplete stops first, preserving the original tour order within both groups.
     rows: [...rows.filter(row => !row.done), ...rows.filter(row => row.done)] };
 }
+
+// Choose an optional nearby approach, not a shortest walkable route.
+export function nearbyTourStop(journal, position) {
+  if (!Number.isFinite(position?.x) || !Number.isFinite(position?.z)) return null;
+  let best = null;
+  for (const row of journal.rows) {
+    if (row.done || !row.canMark || !Number.isFinite(row.place?.x) || !Number.isFinite(row.place?.z)) continue;
+    const distance = Math.hypot(position.x - row.place.x, position.z - row.place.z);
+    if (!best || distance < best.distance) best = { row, distance };
+  }
+  return best;
+}
+
+// Normal outdoor visits require the avatar close to ground level, not on
+// an unrelated roof or swimming beneath an attraction. A little tolerance
+// permits small steps and jumps. Bridge and dome have their own rules.
+export function groundTourVisit(player, groundY) {
+  return !player.swimming && Number.isFinite(groundY) &&
+    Number.isFinite(player.y) && Math.abs(player.y - groundY) <= 2;
+}
