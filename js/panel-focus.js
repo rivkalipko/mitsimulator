@@ -21,13 +21,13 @@ export function createPanelFocus(panel, {close, fallback}) {
   function restore() {
     if (!entered) return;
     entered = false;
-    const target = available(origin) && !panel.contains(origin) ? origin : fallback();
+    const target = available(origin) && origin !== doc.body && !panel.contains(origin) ? origin : fallback();
     origin = null;
     if (available(target)) target.focus();
   }
 
-  panel.addEventListener('keydown', e => {
-    if (panel.hidden) return;
+  doc.addEventListener('keydown', e => {
+    if (panel.hidden || !entered) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation(); // Do not reopen Settings via the game hotkey.
@@ -43,7 +43,7 @@ export function createPanelFocus(panel, {close, fallback}) {
       e.preventDefault();
       (e.shiftKey ? last : first).focus();
     }
-  });
+  }, true);
   // Prevent script/other controls from accidentally sending focus behind the
   // visible modal while preserving the original opener for restoration.
   doc.addEventListener('focusin', e => {
