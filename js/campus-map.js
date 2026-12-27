@@ -165,7 +165,7 @@ export function campusDirectory(world, landmarks, areas) {
   return places;
 }
 
-export function mapSearch(input, list, places, pick) {
+export function mapSearch(input, list, places, pick, returnToMap = () => {}) {
   let active = 0;
   const close = () => { list.hidden = true; input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant'); };
   function highlight() {
@@ -185,14 +185,16 @@ export function mapSearch(input, list, places, pick) {
       btn.append(badge, p.name);
       // Keep focus on the combobox when Safari would blur it before click.
       btn.onmousedown = e => e.preventDefault();
-      btn.onclick = () => { close(); input.value = ''; input.blur(); pick(p); };
+      btn.onclick = () => { close(); input.value = ''; input.blur(); pick(p); returnToMap(); };
       list.append(btn);
     }
     highlight();
   }
   input.oninput = input.onfocus = update;
   input.onkeydown = e => {
-    if (e.key === 'Escape') { close(); input.blur(); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation(); close(); input.blur(); returnToMap(); return;
+    }
     if (list.hidden || !list.children.length) return;
     if (e.key === 'Enter') { e.preventDefault(); list.children[active].click(); }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

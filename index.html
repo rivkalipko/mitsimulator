@@ -380,12 +380,12 @@ input[type="text"] { width: 100%; }
 </div>
 <div id="labels"></div>
 
-<div id="mapView" class="overlay" hidden>
+<div id="mapView" class="overlay" role="dialog" aria-modal="true" aria-labelledby="mapTitle" hidden>
   <canvas id="bigmap" tabindex="0" role="application" aria-label="Campus map. Arrow keys pan; plus and minus zoom; Home centers; Enter marks the map center."></canvas>
   <div class="map-key-crosshair" aria-hidden="true"></div>
   <div class="map-ui">
     <div class="map-title">
-      <b>Campus map</b>
+      <b id="mapTitle">Campus map</b>
       <input type="search" id="mapSearch" placeholder="Find a building or place" aria-label="Find a building or place" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mapResults">
       <div id="mapResults" role="listbox" aria-label="Campus places" hidden></div>
       <span class="map-mouse">Drag to pan · scroll to zoom · click to mark<br>Keyboard: arrows · +/− · Enter to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
