@@ -1660,6 +1660,7 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
+if (/[?&]debug\b/.test(location.search)) window.__photoMapRead = () => ({cx:bigmap.cx,cz:bigmap.cz,zoom:bigmap.zoom,waypoint}); // diagnostic only
 let resetMapSearch, resetMapDiscovery, refreshMapTrips, mapPlaces, mapStreetSegments, mapProblem = '';
 const mapTrips = createMapTripHistory();
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
