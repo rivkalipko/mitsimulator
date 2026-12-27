@@ -22,7 +22,7 @@ While standing outdoors between activities, press **C** or choose **Settings →
 
 ## Run locally
 
-From the repository root, run `python3 -m http.server 8000` and open [localhost:8000](http://localhost:8000/). The app needs a browser with WebGL and an internet connection for its pinned rendering libraries and fonts. GitHub Pages serves the files directly from `main`.
+From the repository root, run `python3 -m http.server 8000` and open [localhost:8000](http://localhost:8000/). The app needs a browser with WebGL and an internet connection for its pinned rendering libraries and fonts. If its version-pinned JavaScript library downloads fail, the app makes one fresh-page retry using the same package versions from UNPKG instead of jsDelivr; it does not change graphics preferences. GitHub Pages serves the files directly from `main`.
 
 ## Map data
 
