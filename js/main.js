@@ -42,6 +42,7 @@ import { setWindowTime } from './facade.js';
 import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
+import { LOBBY10_INTERIOR_START, lobby10InteriorDoorNear, lobby10ExteriorDoorNear, lobby10ExteriorArrival } from './lobby10-passage.mjs';
 import { Sound } from './audio.js';
 import { sampleAmbient } from './ambient-audio.js';
 import { buildSkyline } from './skyline.js';
@@ -981,6 +982,7 @@ function setInside(v) {
 }
 const corridorStarts = {
   lobby7: [-8, 0, Math.PI / 2],
+  lobby10: LOBBY10_INTERIOR_START,
   east: [CORRIDOR_LEN + 1, 0, -Math.PI / 2],
   sprint: [0.6, 0, Math.PI / 2],
   mithenge: [150, 1.15, -Math.PI / 2],
@@ -1043,12 +1045,18 @@ function enterCorridor(where = 'lobby7') {
   player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
   resetPlayerStride();
   cam.yaw = player.heading + Math.PI; cam.pitch = 0.12;
-  toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
+  if (where === 'lobby10') arrivalToast('Memorial Lobby', 'Killian Court is behind you. Lobby 7 is west and Building 8 east along the Infinite Corridor.');
+  else toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
 }
 function leaveCorridor(where) {
   exitInterior();
   const e = where === 'east' ? exits.east : landmarks[where];
-  if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
+  if (e && where === 'lobby10') {
+    const target = lobby10ExteriorArrival(e), s = findOpenSpot(target.x,target.z);
+    teleport(s.x,s.z,target.heading,true);
+    cam.yaw = player.heading + Math.PI; cam.pitch = .12;
+    arrivalToast('Killian Court', 'Memorial Lobby is behind you.');
+  } else if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
 }
 function watchMIThenge() {
   closeOverlays();
@@ -1067,11 +1075,14 @@ function findInteraction() {
   if (inside) {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
+    if (landmarks.lobby10 && !flight && !photo && lobby10InteriorDoorNear(player)) return { key: 'E', text: 'Exit Memorial Lobby to Killian Court', act: () => leaveCorridor('lobby10') };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
     if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = pickDialogue(near, { inside: true, activity: !!run }); } };
     return null;
   }
   if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
+  if (!run && !flight && !photo && !player.swimming && player.onGround && lobby10ExteriorDoorNear(player,landmarks.lobby10))
+    return { key: 'E', text: 'Enter Memorial Lobby from Killian Court', act: () => enterCorridor('lobby10') };
   const transfer = !run && world.bcsAtrium?.interaction(player);
   if (transfer) return { key: 'E', text: transfer.text, act: () => {
     const { x, z, heading, level, pitch } = transfer.to;
@@ -1680,7 +1691,7 @@ function selectDestination(x, z, place) {
 }
 function openMap() {
   if (state !== 'play' || !$('mapView').hidden) return;
-  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
+  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Memorial Lobby, or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
   mapFocus.remember();
