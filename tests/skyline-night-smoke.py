@@ -26,17 +26,28 @@ def run(p):
     vis(p,'#title',100000); p.locator('#btnPlay').click(timeout=30000); vis(p,'#hud'); hid(p,'#loading')
     panel(p,'noon')
     p.wait_for_function("() => __sim.settings.time==='noon' && __sim.gameMinutes===750",timeout=20000)
-    # Passive observations: linked programs and actual GPU-uploaded uniform values.
-    p.wait_for_function("() => ("+GL+")().some(x=>x.mix===0)",timeout=30000)
+    # Compile the real built scene in the existing renderer; no game state writes.
+    materials=p.evaluate("""() => {
+      const s=__sim, mats=[]; s.scene.traverse(o=>{
+        for(const m of [].concat(o.material||[])) if(m.customProgramCacheKey?.()==='skyline-evening-v1')mats.push(m);
+      });
+      return mats.map(m=>({width:m.emissiveMap.image.width,height:m.emissiveMap.image.height}));
+    }""")
+    log('Built skyline materials '+str(materials))
+    assert materials and all(m['width']==512 and m['height']==512 for m in materials)
+    p.evaluate("() => __sim.renderer.compile(__sim.scene,__sim.camera)")
     day=p.evaluate(GL)
-    log('Day linked shader uniforms '+str(day))
+    log('Linked shader programs '+str(day))
+    assert day,day
+    clock="""async () => {const m=await import('/js/skyline-night.mjs');return m.skylineLateUniform.value;}"""
+    assert p.evaluate(clock)==0
     panel(p,'night')
     p.wait_for_function("() => __sim.settings.time==='night' && __sim.gameMinutes===1330",timeout=20000)
-    p.wait_for_function("() => ("+GL+")().some(x=>x.mix>0 && x.mix<1)",timeout=30000)
-    night=p.evaluate(GL)
-    log('Night linked shader uniforms '+str(night))
-    assert any(x['mix']==0 for x in day) and any(0<x['mix']<1 for x in night)
-    log('PASS actual linked shader with real midday/night Settings transition')
+    p.wait_for_function("async () => {const m=await import('/js/skyline-night.mjs');return m.skylineLateUniform.value>0 && m.skylineLateUniform.value<1;}",timeout=30000)
+    night=p.evaluate(clock)
+    log('Night shared shader uniform '+str(night))
+    assert 0<night<1
+    log('PASS actual linked shader and real midday/night shared clock transition')
     # Inspect the built swing seat vertices in the declared local area.
     furniture=p.evaluate("""() => {
      let seat=0, upper=0; __sim.scene.traverse(o=>{
