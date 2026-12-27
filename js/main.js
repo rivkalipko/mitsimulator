@@ -1637,6 +1637,10 @@ function drawMinimap() {
     g.fillStyle = '#a31f34'; g.beginPath(); g.arc(ox + player.x * sx, cy + player.z * sx * 1.6, 5 * W / 176, 0, TAU); g.fill();
     return;
   }
+  if (world.bcsAtrium?.contains(player)) {
+    world.bcsAtrium.drawMinimap(g,W,H,player);
+    return;
+  }
   const mp = world.map; const scale = (W / 176) * 0.55 * (player.riding ? 0.8 : 1);
   const rot = settings.northUp ? 0 : cam.yaw;
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#cfc9bd'; g.fillRect(0, 0, W, H);
