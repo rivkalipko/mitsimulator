@@ -189,6 +189,18 @@ export function specFor(src, b, i, ctx) {
     return finish({ ...INDUSTRIAL, type:T.PLAIN, mat:MAT.BRICK, wall:'#914736',
       parapet:0, cornice:0, plinth:0, ground:G.SAME }, b, h3, i, true);
   }
+  // The separate W15 glazed entrance corridor is not part of the brick drum.
+  // MIT's restoration kept its stained-glass walls and stainless-steel framing:
+  // https://capitalprojects.mit.edu/projects/mit-chapel-building-w15
+  // Contemporary exterior description: bottle-green, translucent walls in a metal frame,
+  // https://www.usmodernist.org/PA/PA-1956-01.pdf#page=18
+  // The dimensions are the existing mapped footprint/height; glazing grid is approximate.
+  if (ref === 'W15' && src.mat === 'glass' && b.top - b.base <= 4) {
+    return finish({ ...MIT.W15, type: T.PAVILION, mat: MAT.METAL,
+      bayW: 0.94, floorH: b.wallTop - b.base, winW: 1, winH: 1,
+      tint: 1, mcols: 1, mrows: 2, frame: '#737f79', wall: '#52665e',
+      ground: G.SAME }, b, h3, i, true);
+  }
   if (ref === 'E52' && src.mat === 'glass' && b.base > 20) {
     // The seventh-floor Samberg addition is a single tall glazed volume above the old limestone cornice.
     s = { ...OFFICE_GLASS, type: T.PAVILION, floorH: b.wallTop - b.base, bayW: 2.10, tint: 1, mcols: 1, mrows: 2,
