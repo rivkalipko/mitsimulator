@@ -20,7 +20,8 @@ def run(p):
     route=initial['run']['route']; assert [x['ref'] for x in route]==['W79','W20','32','E14']
     assert all(math.isfinite(x[k]) for x in route for k in ('x','y','z'))
     assert math.hypot(initial['p'][0]-route[0]['x'],initial['p'][2]-route[0]['z'])<5,initial
-    assert p.locator('#tTime').inner_text().strip().lower()=='ready'
+    wait(p,"() => document.querySelector('#tTime').textContent.trim().toLowerCase()==='ready'",20000)
+    log('Ready tracker after first update')
     p.keyboard.press('m'); vis(p,'#mapView')
     p.locator('#mapSearch').fill('W20'); p.locator('#mapSearch').press('Enter'); vis(p,'#mapActions')
     assert p.locator('#mapTravel').is_disabled()
@@ -39,7 +40,7 @@ def run(p):
     finally: p.keyboard.up('w')
     progressed=snap(p); log('PASS real rider passed first checkpoint and clock running '+str(progressed))
     assert 'Stratton' in progressed['run']['target']['label']
-    assert '1 of 4' in p.locator('#tProg').inner_text().lower()
+    wait(p,"() => document.querySelector('#tProg').textContent.toLowerCase().includes('1 of 4')",20000)
     p.keyboard.press('Backspace'); hid(p,'#tracker'); wait(p,"() => !__sim.run")
     p.keyboard.press('j'); vis(p,'#panel')
     assert 'Last attempt' in p.locator('.act').filter(has=p.locator('[data-start=bikeCircuit]')).inner_text()
