@@ -1,3 +1,4 @@
+import { activityBearingText, circuitMapStops } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
 import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
@@ -1406,7 +1407,7 @@ function updateRun(dt) {
     const p = run.route[run.next];
     $('tTime').textContent = run.started ? fmt(run.t) : 'Ready';
     $('tObj').textContent = !player.riding ? 'Call your bike and mount it to ride through the checkpoint.' : `Ride to ${p.name}. Follow the gold marker; instant travel is disabled.`;
-    $('tProg').textContent = `${run.next} of ${run.route.length} checkpoints · ${Math.round(Math.hypot(p.x-player.x,p.z-player.z))} m away`;
+    $('tProg').textContent = `${run.next} of ${run.route.length} checkpoints · ${activityBearingText(waypointBearing(player,p,cam.yaw),inside)}`;
     $('tBar').style.width = (run.next / run.route.length * 100) + '%';
     if (bikeCheckpointReached(player,p)) {
       run.started = true; run.next++;
@@ -1420,7 +1421,7 @@ function updateRun(dt) {
     run.left -= dt;
     $('tTime').textContent = `${Math.max(0, run.left).toFixed(1)}s`;
     $('tObj').textContent = `Free ${run.food} outside ${run.where}.`;
-    $('tProg').textContent = `${run.got} of 5 grabbed · ${Math.round(Math.hypot(run.target.x - player.x, run.target.z - player.z))} m away`;
+    $('tProg').textContent = `${run.got} of 5 grabbed${inside ? ' · Return outdoors' : ' · ' + activityBearingText(waypointBearing(player,run.target,cam.yaw),inside)}`;
     $('tBar').style.width = (run.got / 5 * 100) + '%';
     if (run.marker?.userData.icon) run.marker.userData.icon.rotation.y += dt * 1.5;
     if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - run.target.groundY) < 2 && !inside && !player.swimming) {
@@ -1709,8 +1710,8 @@ function drawBigMap() {
   // Reserve screen space for destinations first. Add building numbers
   // and place names only when their actual text rectangles fit.
   $('mapTravel').disabled = !waypoint || run?.kind === 'bikeCircuit';
-  $('mapActions').hidden = !waypoint && !mapProblem;
-  $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? 'Bicycle circuit: instant travel is disabled. Follow the gold checkpoint; you can still mark the map.' : mapProblem || (waypoint ?
+  $('mapActions').hidden = !waypoint && !mapProblem && run?.kind !== 'bikeCircuit';
+  $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? `Bicycle circuit: ${run.next} of ${run.route.length} checkpoints. Gold = next, green = completed, blue-gray = upcoming. Numbers show order, not a route. Instant travel disabled.` : mapProblem || (waypoint ?
     `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m direct · ${landingDescription(waypoint,waypoint.entry,waypoint.ref)}` : '');
   const used = [], labels = [];
   for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
@@ -1730,6 +1731,20 @@ function drawBigMap() {
     return true;
   }
   const pins = markerList();
+  // Completed and upcoming checkpoints remain visible without creating
+  // navigational waypoints or implying straight lines are traversable roads.
+  const circuitStops = run?.kind === 'bikeCircuit' ? circuitMapStops(run.route, run.next) : [];
+  for (const stop of circuitStops) {
+    if (stop.status === 'next') continue; // the existing active marker takes priority
+    const [x,y] = toS(stop.x,stop.z);
+    if (x < 0 || y < 0 || x > W || y > H) continue;
+    used.push({left:x-11*dpr,right:x+11*dpr,top:y-11*dpr,bottom:y+11*dpr});
+    g.beginPath(); g.arc(x,y,9*dpr,0,TAU);
+    g.fillStyle = stop.status === 'done' ? '#287d52' : '#526778'; g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 2*dpr; g.stroke();
+    g.font = `700 ${11*dpr}px "IBM Plex Sans", sans-serif`; g.fillStyle = '#fff'; g.fillText(String(stop.number),x,y);
+    label(stop.name,x,y-23*dpr,11,'activity');
+  }
   for (const m of pins) {
     const [x,y] = toS(m.x,m.z);
     used.push({ left:x-10*dpr, right:x+10*dpr, top:y-10*dpr, bottom:y+10*dpr });
@@ -1768,7 +1783,7 @@ function drawBigMap() {
   }
   for (const mk of pins) {
     const [x, y] = toS(mk.x, mk.z);
-    g.fillStyle = mk.pin ? '#1f6fd1' : '#a31f34'; g.beginPath(); g.arc(x, y, 8 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke();
+    g.fillStyle = mk.pin ? '#1f6fd1' : (run?.kind === 'bikeCircuit' && mk === run.target ? '#e3ad37' : '#a31f34'); g.beginPath(); g.arc(x, y, 8 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.stroke();
   }
   const [px, py] = toS(player.x, player.z);
   g.save(); g.translate(px, py); g.rotate(-player.heading); g.fillStyle = '#a31f34'; g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;
