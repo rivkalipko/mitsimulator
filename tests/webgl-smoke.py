@@ -1,0 +1,71 @@
+// Standalone browser smoke: `python -m pip install playwright==1.51.0`,
+// `python -m playwright install chromium`, `python tests/webgl-smoke.py`.
+import os
+import subprocess
+import sys
+import time
+from playwright.sync_api import sync_playwright
+
+def launch_server():
+    return subprocess.Popen(
+        [sys.executable, '-m', 'http.server', '8765', '--bind', '127.0.0.1'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+def run(browser):
+    results = {}
+    for mode in ('safe','normal'):
+        context = browser.new_context(viewport={'width':800,'height':600})
+        page = context.new_page()
+        errors = []
+        logs = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('console', lambda msg: logs.append(msg.type + ': ' + msg.text) if msg.type in ('error','warning') else None)
+        suffix = '?safe-graphics=1' if mode == 'safe' else ''
+        page.goto('http://127.0.0.1:8765/' + suffix, wait_until='domcontentloaded', timeout=30000)
+        try:
+            page.wait_for_function("""() => !document.getElementById('title').hidden ||
+               !document.getElementById('loadRetry').hidden""", timeout=80000)
+            title = page.locator('#title').is_visible()
+            if title:
+                page.locator('#btnPlay').click(timeout=12000)
+                page.locator('#hud').wait_for(state='visible',timeout=12000)
+                page.wait_for_timeout(1200)
+                if not page.locator('#hud').is_visible() or page.locator('#loading').is_visible():
+                    raise RuntimeError('HUD did not remain visible')
+                # Browser-level interaction, not an assertion only about static markup.
+                page.locator('#btnMap').click(timeout=10000)
+                page.locator('#mapView').wait_for(state='visible',timeout=10000)
+                page.locator('#mapClose').click(timeout=10000)
+                page.locator('#mapView').wait_for(state='hidden',timeout=10000)
+            results[mode] = title
+        except Exception as e:
+            print(mode + ' error: ' + str(e), flush=True)
+            results[mode] = False
+        finally:
+            try:
+                print(mode + ' load text: ' + page.locator('#loadText').text_content(timeout=4000), flush=True)
+                print(mode + ' final URL: ' + page.url, flush=True)
+            except Exception:
+                pass
+            print(mode + ' page errors: ' + str(errors[:20]), flush=True)
+            print(mode + ' console warnings/errors: ' + str(logs[-20:]), flush=True)
+            try:
+                page.screenshot(path=mode + '-startup.png',timeout=5000)
+            except Exception:
+                pass
+            context.close()
+    print('RESULTS: ' + str(results), flush=True)
+    assert all(results.values()), 'Both safe and normal startup must reach playable map flow'
+
+if __name__ == '__main__':
+    server = launch_server()
+    try:
+        time.sleep(1)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage'])
+            try: run(browser)
+            finally: browser.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
