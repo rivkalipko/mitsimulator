@@ -10,6 +10,7 @@ import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
 import { buildPerson, disposePerson, animatePerson, buildBeaver, buildBike, Cyclists, Crowd, Geese, LINES, TIM_LINES, turn, LOOK_OPTIONS, buildHackProp } from './actors.js';
 import { Flight } from './flight.js';
+import { createPanelFocus } from './panel-focus.js';
 import { Renderer } from './render.js';
 import { Trees, GrassField, windTime } from './nature.js';
 import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
@@ -1693,9 +1694,14 @@ function setWaypointMarker() {
 
 // ------------------------------------------------------------------ panels
 let panelKind = null, panelTab = null;
+const panelFocus = createPanelFocus($('panel'), {
+  close: () => closeOverlays(),
+  fallback: () => state === 'title' ? $('btnCustomize') : canvas,
+});
 function openPanel(kind, tab) {
   stowHarpoon();
   document.exitPointerLock?.();
+  panelFocus.remember();
   panelKind = kind; keys.clear();
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
@@ -1707,11 +1713,13 @@ function openPanel(kind, tab) {
     tabEl.appendChild(b);
   }
   $('panel').hidden = false; renderPanel();
+  panelFocus.enter();
 }
 function closeOverlays() {
   resetMapSearch?.();
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
+  panelFocus.restore();
 }
 $('panelClose').onclick = closeOverlays;
 $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel')) closeOverlays(); });
