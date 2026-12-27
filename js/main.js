@@ -1,3 +1,4 @@
+import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
 import { bindPanelTabs } from './panel-tabs.js';
@@ -392,6 +393,7 @@ function resetPlayerStride() {
 }
 
 function teleport(x, z, heading, atGrade = false, level) {
+  if (run?.kind === 'bikeCircuit') endRun(false, 'You left the bicycle circuit by traveling instantly.');
   stowHarpoon();
   if (player.riding) dismount();
   if (inside) setInside(false);
@@ -1223,6 +1225,7 @@ function setupActivities() {
   if (br) ACTS.smoot = { id: 'smoot', name: 'Smoot the Bridge', start: br.walkPointAt(br.L, -1), finish: br.walkPointAt(0, -1) };
   if (gd) ACTS.dome = { id: 'dome', name: 'Hack the Dome', start: { x: killian.x, z: killian.z } };
   ACTS.food = { id: 'food', name: 'Free Food Run' };
+  ACTS.bikeCircuit = { id: 'bikeCircuit', name: 'Campus Bike Circuit' };
   ACTS.sprint = { id: 'sprint', name: 'Infinite Sprint' };
   ACTS.mithenge = { id: 'mithenge', name: 'Watch MIThenge' };
   for (const a of Object.values(ACTS)) if (a.start) { a.marker = makeMarker(0xe25569); a.marker.userData.act = true; a.marker.position.set(a.start.x, a.start.y ?? world.groundAt(a.start.x, a.start.z, 5), a.start.z); }
@@ -1246,7 +1249,27 @@ function showRunTracker() {
 
 function startRun(id) {
   if (id === 'food' && (inside || flight || player.swimming)) { toast('Free Food Run', 'Head outdoors onto campus before starting.'); return; }
-  if (id === 'mithenge') { watchMIThenge(); return; }
+  if (id === 'bikeCircuit') {
+    if (state !== 'play' || inside || flight || player.swimming) { toast('Campus Bike Circuit', 'Head outdoors before starting.'); return; }
+    const route = resolveBikeCircuit(campusDirectory(world, landmarks, []), place => {
+      const p = mapLanding(world, traffic, place.x, place.z, place);
+      return p && freeGroundSpot(p.x,p.z,p.y,.45,player.heading) ? p : null;
+    });
+    if (!route) { toast('Campus Bike Circuit', 'One of the four outdoor checkpoints is blocked. Try again later.'); return; }
+    if (run) endRun(false);
+    closeOverlays();
+    const first = route[0];
+    teleport(first.x,first.z,Math.atan2(route[1].x-first.x,route[1].z-first.z),true,first.y);
+    cam.yaw = player.heading + Math.PI;
+    callBike();
+    run = {kind:'bikeCircuit',name:'Campus Bike Circuit',t:0,countdown:0,route,next:0,started:false};
+    run.marker = makeMarker(0xffc93c);
+    setBikeCircuitTarget();
+    showRunTracker();
+    toast(run.name, touch.active ? 'Call a bike if needed, mount with Action, then ride into the first marker.' : 'Press B to call a bike if needed, E to mount, then ride into the first marker.');
+    return;
+  }
+  if (id === 'mithenge') { if (run?.kind === 'bikeCircuit') endRun(false, 'You left the bicycle circuit.'); watchMIThenge(); return; }
   if (run) endRun(false);
   closeOverlays();
   if (id === 'sprint') {
@@ -1269,6 +1292,11 @@ function startRun(id) {
     if (!nextFood()) return;
   }
   showRunTracker();
+}
+function setBikeCircuitTarget() {
+  const p = run.route[run.next];
+  run.target = {x:p.x,z:p.z,y:p.y+3,label:`${run.next+1}/${run.route.length} · ${p.name}`};
+  run.marker.position.set(p.x,p.y,p.z);
 }
 function nextFood() {
   const drop = chooseFoodDrop(ACTS.foodRefs, run.visited, player, ref => world.byRef.get(ref), foodSpot);
@@ -1325,7 +1353,7 @@ function updateRun(dt) {
     $('tObj').textContent = run.kind === 'smoot' ? 'Follow the sidewalk markings down to zero in Boston.' : run.kind === 'sprint' ? 'Run the whole Infinite Corridor to the Building 8 doors.' : `Climb onto the Great Dome and leave ${HACK_NAMES[run.hack]} on top.`;
     return;
   }
-  run.t += dt;
+  if (run.kind !== 'bikeCircuit' || run.started) run.t += dt;
   const fmt = formatRunTime;
   if (run.kind === 'smoot') {
     const s = smootsAt(player.x, player.z); const done = clamp(364.4 - s, 0, 364.4);
@@ -1361,6 +1389,21 @@ function updateRun(dt) {
       const best = progress.best.sprint; const nb = !best || run.t < best; if (nb) progress.best.sprint = run.t; saveProgress(); unlock('sprint');
       endRun(true, `251 meters of Infinite Corridor in ${fmt(run.t)}${nb ? '. New personal best!' : `. Best: ${fmt(best)}`}`);
     }
+  } else if (run.kind === 'bikeCircuit') {
+    if (inside || player.swimming) { endRun(false, 'Stay outdoors and out of the river during the bicycle circuit.'); return; }
+    const p = run.route[run.next];
+    $('tTime').textContent = run.started ? fmt(run.t) : 'Ready';
+    $('tObj').textContent = !player.riding ? 'Call your bike and mount it to ride through the checkpoint.' : `Ride to ${p.name}. Follow the gold marker; instant travel is disabled.`;
+    $('tProg').textContent = `${run.next} of ${run.route.length} checkpoints · ${Math.round(Math.hypot(p.x-player.x,p.z-player.z))} m away`;
+    $('tBar').style.width = (run.next / run.route.length * 100) + '%';
+    if (bikeCheckpointReached(player,p)) {
+      run.started = true; run.next++;
+      if (run.next === run.route.length) {
+        const best = progress.best.bikeCircuit, nb = !best || run.t < best;
+        if (nb) progress.best.bikeCircuit = run.t;
+        saveProgress(); endRun(true,`All four checkpoints in ${fmt(run.t)}${nb ? '. New personal best!' : ''}`);
+      } else { setBikeCircuitTarget(); toast('Campus Bike Circuit', `Next: ${run.route[run.next].name}`); }
+    }
   } else if (run.kind === 'food') {
     run.left -= dt;
     $('tTime').textContent = `${Math.max(0, run.left).toFixed(1)}s`;
@@ -1383,7 +1426,7 @@ function updateRun(dt) {
 function endRun(success, msg) {
   if (!run) return;
   trackGame('level_end', { level_name: run.kind, success, run_seconds: Math.round(run.t) });
-  if (msg && ['smoot', 'dome', 'sprint', 'food'].includes(run.kind)) {
+  if (msg && ['smoot', 'dome', 'sprint', 'food', 'bikeCircuit'].includes(run.kind)) {
     lastEndedRun = run.kind;
     // Keep a read-only summary for this visit, independent of saved scores.
     recentRunResults[run.kind] = {success, t: run.t, msg, got: run.got,
@@ -1644,9 +1687,9 @@ function drawBigMap() {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   // Reserve screen space for destinations first. Add building numbers
   // and place names only when their actual text rectangles fit.
-  $('mapTravel').disabled = !waypoint;
+  $('mapTravel').disabled = !waypoint || run?.kind === 'bikeCircuit';
   $('mapActions').hidden = !waypoint && !mapProblem;
-  $('mapStatus').textContent = mapProblem || (waypoint ?
+  $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? 'Bicycle circuit: instant travel is disabled. Follow the gold checkpoint; you can still mark the map.' : mapProblem || (waypoint ?
     `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m direct · ${landingDescription(waypoint,waypoint.entry,waypoint.ref)}` : '');
   const used = [], labels = [];
   for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
@@ -1777,7 +1820,7 @@ function drawBigMap() {
   $('mapClose').onclick = closeOverlays;
   $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
-    if (!waypoint) return;
+    if (!waypoint || run?.kind === 'bikeCircuit') return;
     // A car may have reached the destination since the player marked it.
     const target = mapLanding(world, traffic, waypoint.x, waypoint.z, {...waypoint,preserveLanding:true});
     if (!target) {
@@ -1963,16 +2006,17 @@ function renderPanel() {
         ['01', 'smoot', 'Smoot the Bridge', 'In 1958, fraternity pledge Oliver Smoot was laid end to end across the Harvard Bridge to measure it: 364.4 smoots, plus or minus one ear. Cross from Cambridge to Boston as fast as you can without leaving the bridge.', `Best <b>${fmtT(b.smoot)}</b>`],
         ['02', 'dome', 'Hack the Dome', 'Students have put a police cruiser, a fire truck and plenty more on the Great Dome. Start in Killian Court, climb Building 10, and leave your own hack on top. Hold Space against any wall to climb.', `Best <b>${fmtT(b.dome)}</b> · ${progress.hacks.length} hack${progress.hacks.length === 1 ? '' : 's'} placed`],
         ['03', 'food', 'Free Food Run', 'Someone just posted to the free food list. Get there before it is gone, then the next post goes up somewhere else. Five in a row wins.', `Best <b>${fmtT(b.food)}</b>${b.foodMax ? ` · most grabbed ${b.foodMax}` : ''}`],
+        ['08', 'bikeCircuit', 'Campus Bike Circuit', 'Ride west to east through Simmons Hall, the Student Center, Stata and the Media Lab. Mount your bike at the first marker to begin the timer. All four checkpoints require riding; use the map for navigation, not instant travel.', `Best <b>${fmtT(b.bikeCircuit)}</b>`],
         ['05', 'sprint', 'Infinite Sprint', 'Run the whole Infinite Corridor, Lobby 7 to Building 8: 251 meters of terrazzo. Dodge the students.', `Best <b>${fmtT(b.sprint)}</b>`],
         ['06', 'mithenge', 'Watch MIThenge', 'Twice a year the setting sun lines up exactly with the Infinite Corridor. This jumps the clock to November 12 just before sunset and puts you in the hallway.', progress.ach.mithenge ? '<b>Seen it</b>' : 'Not seen yet'],
         ['07', 'rats', 'Brass Rats', 'Twelve class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all.', `<b>${rats.count}</b> of ${rats.total} found`],
         ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
       ];
-      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
+      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
       body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = rats.hint(); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
       body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
         const id = el.dataset.start;
-        if (['food', 'sprint', 'mithenge'].includes(id)) return startRun(id);
+        if (['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id)) return startRun(id);
         const a = ACTS[id], bridge = world.bridge;
         const s = id === 'smoot' ? bridge.walkPointAt(bridge.L - 2.4, -1) : findOpenSpot(a.start.x, a.start.z);
         teleport(s.x, s.z, id === 'dome' ? spawn.heading : Math.atan2(-bridge.ux, -bridge.uz));
