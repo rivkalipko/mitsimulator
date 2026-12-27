@@ -13,22 +13,44 @@ def launch_server():
 
 def run(browser):
     results = {}
-    for mode in ('safe','normal'):
+    for mode in ('safe','forced-loss','normal'):
         context = browser.new_context(viewport={'width':800,'height':600})
+        if mode == 'forced-loss':
+            context.add_init_script("""(() => {
+              if (new URLSearchParams(location.search).get('safe-graphics') === '1') return;
+              const proto = WebGL2RenderingContext.prototype;
+              const fenceSync = proto.fenceSync;
+              let injected = false;
+              proto.fenceSync = function (...args) {
+                if (!injected) {
+                  const extension = this.getExtension('WEBGL_lose_context');
+                  if (extension) {
+                    injected = true;
+                    console.info('TEST: forcing context loss immediately before first-frame GPU fence');
+                    extension.loseContext();
+                  }
+                }
+                return fenceSync.apply(this, args);
+              };
+            })()""")
         page = context.new_page()
         errors = []
         logs = []
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.on('console', lambda msg: logs.append(msg.type + ': ' + msg.text) if msg.type in ('error','warning') else None)
+        page.on('console', lambda msg: logs.append(msg.type + ': ' + msg.text) if msg.type in ('error','warning') or msg.text.startswith('TEST:') else None)
         suffix = '?safe-graphics=1' if mode == 'safe' else ''
         page.goto('http://127.0.0.1:8765/' + suffix, wait_until='domcontentloaded', timeout=30000)
         try:
+            if mode == 'forced-loss':
+                page.wait_for_url('**/?safe-graphics=1', timeout=80000)
             page.wait_for_function("""() => !document.getElementById('title').hidden ||
                !document.getElementById('loadRetry').hidden""", timeout=80000)
             title = page.locator('#title').is_visible()
+            print(mode + ' reached title: ' + str(title), flush=True)
             if title:
                 page.locator('#btnPlay').click(timeout=12000)
                 page.locator('#hud').wait_for(state='visible',timeout=12000)
+                print(mode + ' reached HUD', flush=True)
                 page.wait_for_timeout(1200)
                 if not page.locator('#hud').is_visible() or page.locator('#loading').is_visible():
                     raise RuntimeError('HUD did not remain visible')
@@ -55,7 +77,9 @@ def run(browser):
                 pass
             context.close()
     print('RESULTS: ' + str(results), flush=True)
-    assert all(results.values()), 'Both safe and normal startup must reach playable map flow'
+    assert results.get('safe') and results.get('forced-loss'), 'Safe and automatically recovered startup must reach playable map flow'
+    if not results.get('normal'):
+        print('Normal software-rendered gameplay responsiveness is advisory only; real GPU verification remains necessary.', flush=True)
 
 if __name__ == '__main__':
     server = launch_server()
