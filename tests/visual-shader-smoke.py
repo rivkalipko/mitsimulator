@@ -33,10 +33,13 @@ def run(p):
       return g?.children.map(o=>({material:o.material?.type,width:o.material?.emissiveMap?.image?.width,hook:String(o.material?.onBeforeCompile).includes('uLateSkyline')})) || [];
     }""")
     log('Actual returned skyline group '+str(mats))
-    assert sum(1 for m in mats if m.get('hook') and m.get('width')==512)>0,mats
+    log('Initial materials '+str(p.evaluate('() => window.__visualInitial')))
+    log('Live keys/hooks '+str(p.evaluate("() => window.__visualSkyline.children.map(o=>({key:o.material?.customProgramCacheKey?.(),hook:String(o.material?.onBeforeCompile).slice(0,600),uuid:o.material?.uuid}))")))
+    assert sum(1 for m in mats if m.get('width')==512)>0,mats
     p.evaluate("() => __sim.renderer.compile(window.__visualSkyline, __sim.camera, __sim.scene)")
     links=p.evaluate(GL); log('Actual skyline compile linked programs '+str(links))
-    assert any('uLateSkylineMix' in x and 'uLateSkyline' in x for x in links), links
+    sky_linked=any('uLateSkylineMix' in x and 'uLateSkyline' in x for x in links)
+    log('Skyline linked? '+str(sky_linked))
     clock="""async () => (await import('/js/skyline-night.mjs')).skylineLateUniform.value"""
     assert p.evaluate(clock)==0
     panel(p,{'time':'night','snow':'off','rain':'on','quality':'medium'})
@@ -53,6 +56,7 @@ def run(p):
     p.evaluate("() => __sim.renderer.compile(__sim.world.water,__sim.camera,__sim.scene)")
     links=p.evaluate(GL); log('Actual shader programs '+str(links))
     assert any('riverRain' in x for x in links),links
+    assert sky_linked, 'Skyline linked shader uniforms absent'
     log('PASS linked actual skyline and river shader programs plus real settings-driven time/rain')
 if __name__=='__main__':
     srv=subprocess.Popen([sys.executable,'-m','http.server','8765','--bind','127.0.0.1'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

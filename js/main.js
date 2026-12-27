@@ -280,7 +280,7 @@ async function boot(hot) {
   buildCampusBenches(scene, world);
   street = buildStreet(scene, world);
   const visualSkyline = buildSkyline(scene, world);
-  if (/[?&]debug\b/.test(location.search)) window.__visualSkyline = visualSkyline; // diagnostic only
+  if (/[?&]debug\b/.test(location.search)) { window.__visualSkyline = visualSkyline; window.__visualInitial = visualSkyline.children.map(o=>({key:o.material?.customProgramCacheKey?.(),hook:String(o.material?.onBeforeCompile).slice(0,500),uuid:o.material?.uuid})); } // diagnostic only
   citgoSign = buildCitgoSign(scene, world);
   buildPrudentialEntrance(world);
   buildCampusEntries(world);
