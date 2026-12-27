@@ -1143,7 +1143,7 @@ function updateLabels() {
 
 // ------------------------------------------------------------------ activities
 const ACTS = {};
-let run = null, hackProp = null;
+let run = null, hackProp = null, lastEndedRun = null;
 const HACKS = ['cruiser', 'firetruck', 'cone'];
 const HACK_NAMES = { cruiser: 'a police cruiser', firetruck: 'a fire truck', cone: 'a giant traffic cone' };
 const FOOD_REFS = ['10', '32', 'W20', '26', '76', 'E14', '4', '50', 'W16', '14', '66', 'E52', '2', '6', '8', '54', 'W79', 'W7', 'E25', '16', '56', '68', '36', '34', 'E62', 'E51', 'W1', 'W4', '1', '3', '5', '7', '13', '24', '46', 'E15', 'E17', 'E19', 'E23', 'W11', 'W31', 'W35'];
@@ -1325,10 +1325,24 @@ function updateRun(dt) {
 function endRun(success, msg) {
   if (!run) return;
   trackGame('level_end', { level_name: run.kind, success, run_seconds: Math.round(run.t) });
+  if (msg && ['smoot', 'dome', 'sprint', 'food'].includes(run.kind)) lastEndedRun = run.kind;
   if (run.marker) scene.remove(run.marker);
   run = null; $('tracker').hidden = true;
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = true;
   if (msg) toast(success ? 'Run complete' : 'Run over', msg, 5);
+}
+// Reuse the regular activity button rather than inventing another start path.
+// Bridge and dome attempts still require going to their starting markers.
+function addRetryButton(foot, body) {
+  const id = lastEndedRun;
+  if (run || !id || !ACTS[id]) return;
+  const normal = body.querySelector(`[data-start="${id}"]`);
+  if (!normal) return;
+  const retry = document.createElement('button');
+  retry.className = 'btn small';
+  retry.textContent = `Retry ${ACTS[id].name}`;
+  retry.onclick = () => { if (!run) normal.click(); };
+  foot.appendChild(retry);
 }
 function placeHack(kind) {
   const gd = world.greatDome; if (!gd) return;
@@ -1825,6 +1839,7 @@ function renderPanel() {
       }; });
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
+      else addRetryButton(foot, body);
     } else if (panelTab === 'Campus tour') {
       const n = TOUR.filter((t) => progress.tour[t.id]).length;
       body.innerHTML = `<p style="margin:0">Visit landmarks to check them off. <span class="mono">${n} / ${TOUR.length}</span></p><div class="tour">${TOUR.map((t) => `<span class="${progress.tour[t.id] ? 'done' : ''}">${progress.tour[t.id] ? '✓' : '○'} ${t.name}</span>`).join('')}</div>`;
