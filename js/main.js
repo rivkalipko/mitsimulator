@@ -2,7 +2,7 @@ import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
-import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
+import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVerticalDelta } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
@@ -42,6 +42,7 @@ import { setWindowTime } from './facade.js';
 import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
+import { LOBBY10_INTERIOR_START, lobby10InteriorDoorNear, lobby10ExteriorDoorNear, lobby10ExteriorArrival } from './lobby10-passage.mjs';
 import { Sound } from './audio.js';
 import { sampleAmbient } from './ambient-audio.js';
 import { buildSkyline } from './skyline.js';
@@ -89,7 +90,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('mitsim:' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
-const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', rain: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', rain: 'auto', northUp: false, fps: false, help: true, sens: 1, invertLookY: false, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
 // A failed initial high-quality frame can evict the GPU context. The
 // one-retry URL flag is page-scoped, never a persisted preference.
 const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
@@ -517,6 +518,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   switch (e.code) {
+    case 'KeyX': cam.pitch = 0; cam.lastLook = time; break;
     case 'KeyC': toggleFlight(); break;
     case 'KeyE': interact(); break;
     case 'KeyB': callBike(); break;
@@ -568,6 +570,7 @@ function readInput() {
 // mouse / touch look
 let drag = null;
 const lookBy = (dx, dy) => {
+  dy = lookVerticalDelta(dy, settings.invertLookY);
   const lens = flight || cam;
   lens.yaw -= dx * .0042 * settings.sens;
   if (flight) {
@@ -981,6 +984,7 @@ function setInside(v) {
 }
 const corridorStarts = {
   lobby7: [-8, 0, Math.PI / 2],
+  lobby10: LOBBY10_INTERIOR_START,
   east: [CORRIDOR_LEN + 1, 0, -Math.PI / 2],
   sprint: [0.6, 0, Math.PI / 2],
   mithenge: [150, 1.15, -Math.PI / 2],
@@ -1043,12 +1047,18 @@ function enterCorridor(where = 'lobby7') {
   player.y = 0; player.vx = player.vz = player.vy = 0; player.climbing = false; player.swimming = false;
   resetPlayerStride();
   cam.yaw = player.heading + Math.PI; cam.pitch = 0.12;
-  toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
+  if (where === 'lobby10') arrivalToast('Memorial Lobby', 'Killian Court is behind you. Lobby 7 is west and Building 8 east along the Infinite Corridor.');
+  else toast('Infinite Corridor', 'Lobby 7 to Building 8 is 251 m. Lobby 10, under the Great Dome, is the halfway point.');
 }
 function leaveCorridor(where) {
   exitInterior();
   const e = where === 'east' ? exits.east : landmarks[where];
-  if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
+  if (e && where === 'lobby10') {
+    const target = lobby10ExteriorArrival(e), s = findOpenSpot(target.x,target.z);
+    teleport(s.x,s.z,target.heading,true);
+    cam.yaw = player.heading + Math.PI; cam.pitch = .12;
+    arrivalToast('Killian Court', 'Memorial Lobby is behind you.');
+  } else if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
 }
 function watchMIThenge() {
   closeOverlays();
@@ -1067,11 +1077,14 @@ function findInteraction() {
   if (inside) {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
+    if (landmarks.lobby10 && !flight && !photo && lobby10InteriorDoorNear(player)) return { key: 'E', text: 'Exit Memorial Lobby to Killian Court', act: () => leaveCorridor('lobby10') };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
     if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = pickDialogue(near, { inside: true, activity: !!run }); } };
     return null;
   }
   if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
+  if (!run && !flight && !photo && !player.swimming && player.onGround && lobby10ExteriorDoorNear(player,landmarks.lobby10))
+    return { key: 'E', text: 'Enter Memorial Lobby from Killian Court', act: () => enterCorridor('lobby10') };
   const transfer = !run && world.bcsAtrium?.interaction(player);
   if (transfer) return { key: 'E', text: transfer.text, act: () => {
     const { x, z, heading, level, pitch } = transfer.to;
@@ -1680,7 +1693,7 @@ function selectDestination(x, z, place) {
 }
 function openMap() {
   if (state !== 'play' || !$('mapView').hidden) return;
-  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
+  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Memorial Lobby, or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
   mapFocus.remember();
@@ -1946,7 +1959,7 @@ $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel'))
 const KEYMAP = [
   ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
   ['Equip or stow harpoon', 'G'], ['Fire and hold the tether', 'Hold R or left mouse'], ['Reel in faster while swinging', 'Hold Shift'],
-  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Look while flying', 'I J K L / X level'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
+  ['Look around', 'Mouse / U O left right / I K up down'], ['Level the view', 'X'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Look while flying', 'I J K L / X level'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
 ];
 function swatchRow(key, options) {
   return `<div class="swatches">${options.map((c) => `<button class="sw" style="background:${c}" data-k="${key}" data-v="${c}" aria-label="${key} ${c}" aria-pressed="${look[key] === c}"></button>`).join('')}</div>`;
@@ -1962,7 +1975,9 @@ function renderPanel() {
     if (panelTab === 'Controls') {
       body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
         <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>
+        <label class="row"><span>Invert vertical look<small>Reverse up/down for mouse, touch and keyboard camera controls.</small></span><input type="checkbox" class="switch" id="invert-look" ${settings.invertLookY ? 'checked' : ''}></label>
         <div class="row"><span>Tutorial checklist<small>See the getting-started tips again, without resetting your progress.</small></span><button class="btn small" id="showTips">Show tutorial</button></div>`;
+      $('invert-look').onchange = e => { settings.invertLookY = e.target.checked; saveSettings(); };
       $('showTips').onclick = () => { closeOverlays(); showTutorial(); canvas.focus(); };
     } else if (panelTab === 'Fun mode') {
       const F = [['doubleJump', 'Double jump', 'Jump again in mid-air.'], ['glider', 'Glider', 'Hold Space while falling to glide down.'], ['fastClimb', 'Fast climbing', 'Scale the Green Building in seconds.'], ['moon', 'Moon gravity', 'Jumps go much higher. Landings are gentle.'], ['speed', 'Super speed', 'Run and ride about twice as fast.']];
@@ -2287,8 +2302,8 @@ function cameraPointBlocked(space, distance) {
 }
 function updateCamera(dt, view) {
   if (flight) {
-    flight.look(Number(keys.has('KeyL')) - Number(keys.has('KeyJ')),
-      Number(keys.has('KeyK')) - Number(keys.has('KeyI')), dt);
+    const turn = keyboardLookAxes(keys, true, settings.invertLookY, overlayOpen());
+    flight.look(turn.x, turn.y, dt);
     flight.update(camera, world, readInput(), keys.has('KeyQ'), dt);
     const height = Math.round(camera.position.y) + ' m';
     if ($('flightHeight').textContent !== height) $('flightHeight').textContent = height;
@@ -2469,6 +2484,15 @@ function loop(t) {
   sceneElapsed = Math.min(0.1, sceneElapsed + dt);
   if (settings.time === 'live') gameMinutes += dt / 60;
   else if (settings.time === 'cycle') gameMinutes += dt;
+  if (state === 'play' && !flight && !overlay) {
+    const turn = keyboardLookAxes(keys, false, settings.invertLookY, false);
+    if (turn.x || turn.y) {
+      cam.yaw -= turn.x * 1.45 * dt * settings.sens;
+      const low = harpoon.equipped ? -1.25 : Math.min(-.45, cam.pitch);
+      cam.pitch = clamp(cam.pitch + turn.y * 1.15 * dt * settings.sens, low, 1.35);
+      cam.lastLook = time;
+    }
+  }
   if (flight) {
     const eye = flight.position;
     person.root.visible = Math.hypot(eye.x - player.x, eye.z - player.z) > .68 || eye.y > player.y + 2.2;
