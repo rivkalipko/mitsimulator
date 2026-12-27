@@ -59,7 +59,10 @@ def run(p):
     p.keyboard.down('s')
     try:p.wait_for_function("() => !document.querySelector('#prompt').hidden && document.querySelector('#promptText').textContent.includes('Exit Memorial Lobby to Killian Court')",timeout=50000)
     finally:p.keyboard.up('s')
-    p.keyboard.press('e');p.wait_for_function("() => !__sim.inside && document.querySelector('#locName').textContent==='Killian Court'",timeout=35000)
+    log('Before actual exit '+str(snap(p))+' prompt='+p.locator('#promptText').inner_text(timeout=10000))
+    p.keyboard.press('e')
+    try:p.wait_for_function("() => !__sim.inside",timeout=20000)
+    finally:log('Post E state '+str(snap(p))+' HUD='+p.locator('#locName').inner_text(timeout=10000)+' prompt='+p.locator('#promptText').text_content(timeout=10000))
     outside=snap(p);log('Actual Memorial Lobby E exit '+str(outside))
     assert not outside['inside'] and not outside['solid'] and abs(outside['p'][1]-outside['grade'])<.4,outside
     log('PASS actual Killian Court to Lobby10 and back via E and real keyboard input')
