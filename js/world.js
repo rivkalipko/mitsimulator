@@ -1,3 +1,4 @@
+import { seawallPanels } from './cambridge-seawall.mjs';
 import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
 import { nearestBuildingInCells } from './nearest-building.mjs';
 import { wetPaving } from './rain.js';
@@ -1237,6 +1238,7 @@ export class World {
     const bank = new Acc(), bed = new Acc();
     for (const w of d.W) {
       addWalls(bank, w, WATER_Y - 3, 0.05, C('#8e8a80'), -1);
+      for (const panel of seawallPanels(w)) bank.quad(...panel.points, C(panel.col));
       addFlatPoly(bed, w, null, WATER_Y - 3, RIVERBED_DAY);
     }
     const bm = new THREE.Mesh(bank.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); bm.receiveShadow = true; this.group.add(bm);
