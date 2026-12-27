@@ -1,3 +1,4 @@
+import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
 import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
@@ -1906,7 +1907,7 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
+  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
@@ -2033,11 +2034,12 @@ function renderPanel() {
         ['08', 'bikeCircuit', 'Campus Bike Circuit', 'Ride west to east through Simmons Hall, the Student Center, Stata and the Media Lab. Mount your bike at the first marker to begin the timer. All four checkpoints require riding; use the map for navigation, not instant travel.', `Best <b>${fmtT(b.bikeCircuit)}</b>`],
         ['05', 'sprint', 'Infinite Sprint', 'Run the whole Infinite Corridor, Lobby 7 to Building 8: 251 meters of terrazzo. Dodge the students.', `Best <b>${fmtT(b.sprint)}</b>`],
         ['06', 'mithenge', 'Watch MIThenge', 'Twice a year the setting sun lines up exactly with the Infinite Corridor. This jumps the clock to November 12 just before sunset and puts you in the hallway.', progress.ach.mithenge ? '<b>Seen it</b>' : 'Not seen yet'],
-        ['07', 'rats', 'Brass Rats', 'Twelve class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all.', `<b>${rats.count}</b> of ${rats.total} found`],
+        ['07', 'rats', 'Brass Rats', 'Class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all. Open the Brass Rats journal for optional clues.', `<b>${rats.count}</b> of ${rats.total} found`],
         ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
       ];
-      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
-      body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = rats.hint(); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
+      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Nearby clue</button><button class="btn small" data-rat-journal="1">Open journal</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
+      body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = nearestRatClue(rats.list, player, inside); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
+      body.querySelectorAll('[data-rat-journal]').forEach(el => { el.onclick = () => openPanel('missions', 'Brass Rats'); });
       body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
         const id = el.dataset.start;
         if (['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id)) return startRun(id);
@@ -2063,6 +2065,21 @@ function renderPanel() {
           closeOverlays();
           openMap();
           if (!$('mapView').hidden) selectDestination(place.x, place.z, place);
+        };
+      });
+    } else if (panelTab === 'Brass Rats') {
+      const rows = ratJournal(rats.list);
+      body.innerHTML = `<p style="margin:0">Collect hidden rings while exploring. Clues are optional; they never teleport you. <span class="mono">${rats.count} / ${rats.total}</span></p>
+        <progress class="tour-progress" aria-label="Brass Rat collection progress" max="${Math.max(1, rats.total)}" value="${rats.count}"></progress>
+        <div class="tour">${rows.map(row => `<article class="tour-stop"><div><b class="${row.found ? 'done' : ''}">${row.found ? '✓ Found' : '○ Hidden'} · Ring ${row.index}</b><small>${esc(row.category)}${row.found ? ' · ' + esc(row.clue) : ''}</small></div>${row.found ? '' : `<button class="btn small" data-rat-clue="${esc(row.id)}" aria-label="Reveal clue for ring ${row.index}">Reveal clue</button>`}</article>`).join('')}</div>`;
+      body.querySelectorAll('[data-rat-clue]').forEach(button => {
+        button.onclick = () => {
+          const row = rows.find(item => item.id === button.dataset.ratClue);
+          if (!row || row.found) return;
+          const hint = button.parentElement.querySelector('small');
+          hint.textContent = row.category + ' · ' + row.clue;
+          button.textContent = 'Clue revealed';
+          button.setAttribute('aria-label', 'Clue revealed for ring ' + row.index);
         };
       });
     } else {
