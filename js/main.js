@@ -7,6 +7,7 @@ import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
 import { bindMapDiscovery } from './map-discovery.js';
+import { createMapTripHistory, bindMapTrips } from './map-trips.js';
 import { tourGuideRows } from './tour-guide.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
@@ -31,6 +32,7 @@ import { buildStreet } from './street.js';
 import { Corridor, CORRIDOR_LEN } from './corridor.js';
 import { lobby7Doorway } from './corridor-lobbies.js';
 import { Sound } from './audio.js';
+import { sampleAmbient } from './ambient-audio.js';
 import { buildSkyline } from './skyline.js';
 import { buildCitgoSign } from './citgo-sign.js';
 import { buildPrudentialEntrance, preparePrudentialEntrance, PRUDENTIAL_ENTRANCE_REF } from './prudential-entrance.js';
@@ -1585,7 +1587,8 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
-let resetMapSearch, resetMapDiscovery, mapPlaces, mapStreetSegments, mapProblem = '';
+let resetMapSearch, resetMapDiscovery, refreshMapTrips, mapPlaces, mapStreetSegments, mapProblem = '';
+const mapTrips = createMapTripHistory();
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
@@ -1610,10 +1613,11 @@ function openMap() {
     mapStreetSegments = streetLabelSegments(world.data.R);
     resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p), mapFocus.returnToMap);
     resetMapDiscovery = bindMapDiscovery($('mapDiscover'), $('mapDiscoverResults'), mapPlaces, p => { resetMapSearch(); selectDestination(p.x,p.z,p); }, mapFocus.returnToMap, () => { resetMapSearch(); drawBigMap(); });
+    refreshMapTrips = bindMapTrips($('mapTrips'),mapTrips,p => { resetMapSearch(); resetMapDiscovery(); selectDestination(p.x,p.z,p); },mapFocus.returnToMap);
     $('mapSearch').addEventListener('focus', () => { resetMapDiscovery(); drawBigMap(); });
     $('mapSearch').addEventListener('input', () => { resetMapDiscovery(); drawBigMap(); });
   }
-  mapProblem = ''; resetMapSearch(); resetMapDiscovery?.();
+  mapProblem = ''; resetMapSearch(); resetMapDiscovery?.(); refreshMapTrips?.();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
   mapFocus.enter();
   trackGame('map_open');
@@ -1773,7 +1777,13 @@ function drawBigMap() {
     }
     mapProblem = ''; Object.assign(waypoint, target); setWaypointMarker();
     const face = waypoint.lookX == null ? undefined : Math.atan2(waypoint.lookX - target.x, waypoint.lookZ - target.z);
+    // Remember only genuine map trips in free outdoor play, without changing
+    // the existing travel rules, run state, or persisted save.
+    const recordTrip = !run && !flight && !photo && !inside;
+    const origin = recordTrip && player.onGround && !player.swimming && !player.climbing &&
+      Math.abs(player.y-world.groundSurfaceAt(player.x,player.z)) < .7 ? {x:player.x,z:player.z} : null;
     teleport(target.x, target.z, face, true);
+    if (recordTrip) mapTrips.record(origin,waypoint);
     if (face !== undefined) { cam.yaw = face + Math.PI; cam.pitch = 0.10; }
     closeOverlays();
     const canEnter = !run && !flight && !photo && !inside && !player.riding && !player.swimming;
@@ -2284,8 +2294,8 @@ function renderScene(dt, view) {
       audioT = 0.25;
       const listener = flight ? camera.position : player;
       let w = 0; if (!inside) for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [0, 0]]) if (world.typeAt(listener.x + dx, listener.z + dz) === 1) w += 0.2;
-      let cd = 999; if (!inside) for (const c of traffic.cars) { const d = Math.hypot(c.x - listener.x, c.z - listener.z, listener.y); if (d < cd) cd = d; }
-      audioEnv = { inside, height: Math.max(0, listener.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, carDist: cd, wind: sky.cloud, swimming: player.swimming, season: world.season };
+      const spatial = sampleAmbient(listener, camera.getWorldDirection(_v3a), traffic.cars, crowd.npcs, inside);
+      audioEnv = { inside, height: Math.max(0, listener.y), nearWater: w, day: sky.elev > 0 ? 1 : 0, ...spatial, wind: sky.cloud, swimming: player.swimming, season: world.season };
     }
     if (audioEnv) sfx.update(dt, audioEnv);
     if (inside && corridor.mithenge > 0.5 && !mithengeSounded) { mithengeSounded = true; sfx.pad(); }
