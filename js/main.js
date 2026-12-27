@@ -1,3 +1,5 @@
+import { bindPanelTabs } from './panel-tabs.js';
+import { bikeDrive, bikeRecovery, bikeWheelSpeed } from './bike-recovery.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
 import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
@@ -395,7 +397,7 @@ function teleport(x, z, heading, atGrade = false, level) {
   }
   player.x = x; player.z = z; player.vx = player.vz = player.vy = 0;
   player.y = y;
-  player.bikeBlocked = false;
+  player.bikeBlocked = false; player.bikeReverse = false;
   if (heading !== undefined) player.heading = heading;
   player.climbing = false; player.swimming = false;
   resetPlayerStride();
@@ -700,12 +702,12 @@ function updatePlayer(dt) {
   if (player.riding) {
     const previous = { x: player.x, z: player.z, heading: player.heading };
     const backwardInput = wx * Math.sin(previous.heading) + wz * Math.cos(previous.heading) < -0.60;
-    const backing = player.bikeBlocked && m > 0.1 && backwardInput;
     const maxS = (inp.run ? 12.5 : 8.5) * (fun.speed ? 1.6 : 1);
-    const target = m * (backing ? 2.8 : maxS);
-    player.speed += (target - player.speed) * Math.min(1, dt * (target > player.speed ? 1.5 : 2.8));
-    if (m > 0.1 && !backing) { const rate = 2.8 * (0.35 + 0.65 * Math.min(1, player.speed / 5)); player.heading = turn(player.heading, Math.atan2(wx, wz), rate * dt + (player.speed < 0.6 ? dt * 3 : 0)); }
-    const step = player.speed * dt * (backing ? -1 : 1);
+    const drive = bikeDrive({speed: player.speed, blocked: player.bikeBlocked, reversing: player.bikeReverse},
+      {magnitude: m, backward: backwardInput, maxSpeed: maxS, dt});
+    player.speed = drive.speed; player.bikeReverse = drive.reversing;
+    if (drive.steering) { const rate = 2.8 * (0.35 + 0.65 * Math.min(1, player.speed / 5)); player.heading = turn(player.heading, Math.atan2(wx, wz), rate * dt + (player.speed < 0.6 ? dt * 3 : 0)); }
+    const step = player.speed * dt * (player.bikeReverse ? -1 : 1);
     const pos = { x: player.x + Math.sin(player.heading) * step, z: player.z + Math.cos(player.heading) * step, heading: player.heading };
     const { wall, vehicle } = collidePlayer(pos, 0.45, previous);
     if (wall) player.speed *= 0.9;
@@ -713,7 +715,10 @@ function updatePlayer(dt) {
     // A brief pause at a bumper must still allow a reverse roll.
     const inFront = player.bikeBlocked && traffic.carAt(pos.x + Math.sin(pos.heading) * 0.15,
       pos.z + Math.cos(pos.heading) * 0.15, 0.45, player.y, 1.75, pos.heading);
-    player.bikeBlocked = backing || !!vehicle || !!inFront;
+    // Walls and curbs can obstruct the bicycle just as vehicle bumpers can.
+    // A sideways scrape alone should not engage reverse recovery.
+    const wallAhead = wall && Math.sin(player.heading) * wall.nx + Math.cos(player.heading) * wall.nz < -0.3;
+    player.bikeBlocked = bikeRecovery(player.bikeBlocked, vehicle || inFront || wallAhead, m, drive.reversing, drive.steering);
     player.x = clamp(pos.x, b.x0 + 3, b.x1 - 3); player.z = clamp(pos.z, b.z0 + 3, b.z1 - 3);
   } else {
     const speedScale = fun.speed ? 1.9 : 1;
@@ -851,7 +856,8 @@ function updatePlayer(dt) {
   // bike: turn rate drives steering and lean; the rider's legs follow the cranks
   if (player.riding) {
     player.turnRate = (player.turnRate || 0) + (turnRate - (player.turnRate || 0)) * Math.min(1, dt * 8);
-    bike.update(dt, { speed: player.speed, turnRate: player.turnRate, riding: true, night: nightLevel });
+    const wheelSpeed = bikeWheelSpeed(player.x - startX, player.z - startZ, player.heading, dt, player.speed);
+    bike.update(dt, { speed: player.speed, wheelSpeed, turnRate: player.turnRate, riding: true, night: nightLevel });
   } else if (bike.root.visible) bike.update(dt, { speed: 0, riding: false, night: nightLevel });
   player.prevHeading = player.heading;
   animatePerson(person, dt, {
@@ -902,11 +908,11 @@ function mount() {
   const spot = freeGroundSpot(bike.x, bike.z, bike.y, 0.45, bike.heading) ?? nearbyBikeSpot(0.45, 1.3, -2, bike.heading);
   if (!spot) { toast('Bike', 'There’s no room to mount here.'); return; }
   stowHarpoon();
-  Object.assign(player, spot, { riding: true, heading: bike.heading, bikeBlocked: false, speed: 0, vx: 0, vy: 0, vz: 0 });
+  Object.assign(player, spot, { riding: true, heading: bike.heading, bikeBlocked: false, bikeReverse: false, speed: 0, vx: 0, vy: 0, vz: 0 });
 }
 function dismount() {
   player.riding = false;
-  player.bikeBlocked = false;
+  player.bikeBlocked = false; player.bikeReverse = false;
   bike.x = player.x; bike.z = player.z; bike.y = player.y; bike.heading = player.heading;
   bike.root.position.set(bike.x, bike.y, bike.z); bike.root.rotation.y = bike.heading;
   const spot = player.swimming ? null : nearbyBikeSpot(0.34, 0.8, 2);
@@ -1821,12 +1827,7 @@ function openPanel(kind, tab) {
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
-  const tabEl = $('panelTabs'); tabEl.innerHTML = ''; tabEl.hidden = !tabs.length;
-  for (const t of tabs) {
-    const b = document.createElement('button'); b.className = 'tab'; b.textContent = t; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(t === panelTab));
-    b.onclick = () => { panelTab = t; for (const x of tabEl.children) x.setAttribute('aria-selected', String(x === b)); renderPanel(); };
-    tabEl.appendChild(b);
-  }
+  bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
   $('panel').hidden = false; renderPanel();
   panelFocus.enter();
 }
