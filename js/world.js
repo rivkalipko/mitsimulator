@@ -1,3 +1,4 @@
+import { hockfieldPavers } from './hockfield-pavers.mjs';
 import { seawallPanels } from './cambridge-seawall.mjs';
 import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
 import { nearestBuildingInCells } from './nearest-building.mjs';
@@ -1291,6 +1292,7 @@ export class World {
     }
     const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, 2.4), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
     const cycles = new Acc(true, GT.asphalt.size), carriageway = new Acc();
+    const hockfield = new Acc(true, GT.hockfieldPavers.size);
     const unpavedPaths = new Acc(true, walks.uvs);
     const RC = {
       motorway: C('#eeeeee'), trunk: C('#eeeeee'), primary: C('#f2f2f2'), secondary: C('#f5f5f5'), tertiary: C('#f7f7f7'),
@@ -1307,7 +1309,7 @@ export class World {
         if (r.k === 'pedestrian') addRibbon(bricks, r.p, r.w, y + 0.007, C('#ffffff'));
         else if (r.k === 'path') addRibbon(unpavedPaths, r.p, r.w, y, C('#d8c8a8'));
         else if (r.k === 'cycleway') addRibbon(cycles, r.p, r.w, y - 0.006, C('#c48a7c'));
-        else addRibbon(walks, r.p, r.w, y, C('#ffffff'));
+        else addRibbon(hockfieldPavers(r) ? hockfield : walks, r.p, r.w, y, C('#ffffff'));
         continue;
       }
       const y = onBridge ? 0.12 : 0.04;
@@ -1329,6 +1331,7 @@ export class World {
     const roadMat = new THREE.MeshStandardMaterial({ map: GT.asphalt.map, normalMap: GT.asphalt.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -4 });
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -8 });
+    const hockfieldMat = new THREE.MeshStandardMaterial({ map: GT.hockfieldPavers.map, normalMap: GT.hockfieldPavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -8 });
     // Preserve crisp lane paint near the camera. For distant slivers,
     // blend toward the road albedo as the pixel footprint exceeds the line.
@@ -1344,15 +1347,15 @@ export class World {
     // and remove lane striping and stray cycleway ends in intersections.
     const walkCuts = [...roadCutters, ...footwayCuts(new Float32Array(carriageway.pos)).map(({ points, bounds }) => ({ points, bounds }))];
     const paintCuts = [...roadCutters, ...triangulateTerrainCuts(junctionFootprints(d.R))];
-    for (const [a, m] of [[roads, roadMat], [cycles, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
+    for (const [a, m] of [[roads, roadMat], [cycles, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [hockfield, hockfieldMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
       const cuts = a === roads ? roadCutters : a === marks || a === cycles ? paintCuts :
-        a === unpavedPaths ? [...walkCuts, ...footwayCuts(new Float32Array(walks.pos))] : walkCuts;
+        a === unpavedPaths ? [...walkCuts, ...footwayCuts(new Float32Array([...walks.pos, ...hockfield.pos]))] : walkCuts;
       const geometry = cutGroundGeometry(a.geometry(), cuts);
       if (a !== marks) this.lawnPlacement.addGround(geometry, true);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     this.roadMat = roadMat;
-    this.wetMaterials = [groundMat, roadMat, walkMat, brickMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetMaterials = [groundMat, roadMat, walkMat, brickMat, hockfieldMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
     this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
