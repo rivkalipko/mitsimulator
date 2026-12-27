@@ -1,4 +1,4 @@
-import { startupRetryURL } from './startup-retry.mjs';
+import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
 import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
@@ -1759,7 +1759,13 @@ function renderPanel() {
         <label class="row"><span>Volume</span><select id="set-volume"><option value="0.25">Quiet</option><option value="0.6">Normal</option><option value="1">Loud</option></select></label>
         <label class="row"><span>Season<small>Changes the trees and grass. Takes effect after a reload.</small></span><select id="set-season"><option value="auto">Match today's date</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="fall">Fall</option><option value="winter">Winter</option></select></label>`;
       $('set-quality').value = settings.quality; $('set-time').value = settings.time; $('set-snow').value = settings.snow; $('set-sens').value = String(settings.sens);
-      $('set-quality').onchange = (e) => { settings.quality = e.target.value; fallbackOriginalQuality = null; settings.qualityChosen = true; saveSettings(); applyQuality(); };
+      $('set-quality').onchange = (e) => {
+        settings.quality = e.target.value;
+        fallbackOriginalQuality = null;
+        const normalURL = clearStartupRetryURL(location.href);
+        if (normalURL) history.replaceState(history.state, '', normalURL);
+        settings.qualityChosen = true; saveSettings(); applyQuality();
+      };
       $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
