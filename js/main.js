@@ -5,6 +5,7 @@ import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
+import { createMapFocus } from './map-focus.js';
 import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
@@ -1551,6 +1552,7 @@ function drawMinimap() {
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
 let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
+const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
   waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref };
@@ -1567,17 +1569,16 @@ function openMap() {
   if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7 or the Building 8 doors.'); return; }
   stowHarpoon();
   document.exitPointerLock?.();
+  mapFocus.remember();
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
   if (!mapPlaces) {
     mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
     mapStreetSegments = streetLabelSegments(world.data.R);
-    resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p));
+    resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p), mapFocus.returnToMap);
   }
   mapProblem = ''; resetMapSearch();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
-  // Keyboard focus goes to the map, not a text field that could open the
-  // virtual keyboard on a touch device.
-  if (!touch.active) $('bigmap').focus({ preventScroll:true });
+  mapFocus.enter();
   trackGame('map_open');
 }
 function resizeBigMap() { const c = $('bigmap'); const dpr = Math.min(2, devicePixelRatio || 1); c.width = innerWidth * dpr | 0; c.height = innerHeight * dpr | 0; }
@@ -1723,7 +1724,7 @@ function drawBigMap() {
   $('mapPlus').onclick = () => zoomAt(center, center, 1.5);
   $('mapMinus').onclick = () => zoomAt(center, center, 1 / 1.5);
   $('mapHome').onclick = () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); };
-  $('mapClose').onclick = () => { closeOverlays(); if (state === 'play') canvas.focus({preventScroll:true}); };
+  $('mapClose').onclick = closeOverlays;
   $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
     if (!waypoint) return;
@@ -1799,6 +1800,7 @@ function closeOverlays() {
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
   panelFocus.restore();
+  mapFocus.restore();
 }
 $('panelClose').onclick = closeOverlays;
 $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel')) closeOverlays(); });
