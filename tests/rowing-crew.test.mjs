@@ -38,3 +38,23 @@ test('boat uses shared moving instances without changing wake or travel speed',(
   assert.match(s,/v: crew \? 4.2 : 1.6 \+ Math.random\(\)/);
   assert.match(s,/this.updateWakes\(dt\)/);
 });
+
+test('both port and starboard blades sweep sternward around separate locks',()=>{
+  for(let i=0;i<CREW_SEATS;i++){
+    const side=oarSide(i), z=seatZ(i);
+    const point = p => {
+      // Same YZX Euler local +X blade center as poseCrew.
+      const yaw=(side<0?Math.PI:0)-side*p.sweep, up=p.elevation;
+      return {x:side*OAR_LOCK_X+OAR_BLADE_X*Math.cos(up)*Math.cos(yaw),
+              y:OAR_LOCK_Y+OAR_BLADE_X*Math.sin(up),
+              z:z-OAR_BLADE_X*Math.cos(up)*Math.sin(yaw)};
+    };
+    const start=point(pose(0)), finish=point(pose(DRIVE_FRACTION*2));
+    assert.ok(start.z>z&&finish.z<z);
+    assert.ok(start.x*side>OAR_LOCK_X&&finish.x*side>OAR_LOCK_X);
+    for(let t=0;t<2;t+=.03){
+      const p=point(pose(t));
+      assert.ok(Math.hypot(p.x,p.y-.4,p.z)<10.2-.3,'blade motion stays within fixed mesh culling bound');
+    }
+  }
+});
