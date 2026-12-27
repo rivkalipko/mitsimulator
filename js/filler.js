@@ -1,13 +1,12 @@
 // Procedural city blocks beyond the mapped area so distant views never show an empty plain.
 import * as THREE from 'three';
-import { Acc, addFlatPoly, pip, hash1 } from './world.js';
+import { Acc, addFlatPoly, pip } from './world.js';
 import { FacadeAcc, T, MAT, G } from './facade.js';
+import { fillerParcels, fillerHash } from './filler-layout.js';
 
 export function buildFiller(scene, world) {
-  const { x0, z0, x1, z1 } = world.bounds;
-  const margin = 1500, block = 70, street = 16;
-  const fac = new FacadeAcc(), roofs = new Acc(true, 8);
-  const H = (n) => { const x = Math.sin(n * 91.7 + 7.1) * 43758.5453; return x - Math.floor(x); };
+  const batches = new Map();
+  const H = fillerHash;
   const BR = ['#8f4a38', '#a3563f', '#7c4a3c', '#9b6450', '#b07258'], BS = ['#7f5d4b', '#8c6a55', '#9a7a62'], PAS = ['#efeae0', '#d6e0e4', '#e8dcc2', '#c8d5c2', '#e5d0cd', '#bfcbd7'];
   const specFor = (style, h, height) => {
     const base = { tint: 0, mcols: 2, mrows: 1, plinth: 0, attic: 0, plainAttic: false, ground: G.SAME, pil: 0.2, top: height, seed: h * 100 };
@@ -19,43 +18,26 @@ export function buildFiller(scene, world) {
     return { ...base, type: T.PUNCHED, mat: MAT.SIDING, bayW: 2.8, floorH: 3.0, winW: 0.38, winH: 0.56, frame: C('#f6f4ee'), wall: pk(PAS, 3), ground: G.HOUSE, mrows: 2 };
   };
   const C = (h) => new THREE.Color(h);
-  const W = world.data.W;
-  const inWater = (x, z) => { for (const w of W) if (pip(x, z, w)) return true; return false; };
+  const parcels = fillerParcels(world.bounds, world.data.W, pip, world.quality === 'low');
   const roofCols = [C('#d9d8d4'), C('#c9c7c0'), C('#bdbab2'), C('#a8a59d')];
-  let n = 0;
-  for (let gx = x0 - margin; gx < x1 + margin; gx += block) {
-    for (let gz = z0 - margin; gz < z1 + margin; gz += block) {
-      const cx = gx + block / 2, cz = gz + block / 2;
-      if (cx > x0 - 30 && cx < x1 + 30 && cz > z0 - 30 && cz < z1 + 30) continue;
-      if (inWater(cx, cz) || inWater(gx + 5, gz + 5) || inWater(gx + block - 5, gz + block - 5) || inWater(gx + 5, gz + block - 5) || inWater(gx + block - 5, gz + 5)) continue;
-      const h0 = hash1(gx * 0.013 + gz * 0.007);
-      const boston = cz > z1 - 50;
-      const east = cx > x1 - 100;
-      const dist = Math.max(x0 - cx, cx - x1, z0 - cz, cz - z1);
-      // split each block into 1-4 lots
-      const lots = h0 < 0.3 ? 1 : h0 < 0.7 ? 2 : 4;
-      const inner = block - street;
-      for (let k = 0; k < lots; k++) {
-        const hw = lots === 4 ? inner / 2 : lots === 2 ? inner / 2 : inner, hd = lots === 4 ? inner / 2 : inner;
-        const ox = gx + street / 2 + (lots >= 2 ? (k % 2) * hw : 0), oz = gz + street / 2 + (lots === 4 ? Math.floor(k / 2) * hd : 0);
-        const hk = hash1(ox * 0.031 + oz * 0.017);
-        if (hk < 0.08) continue; // occasional empty lot
-        const inset = 1.5 + hk * 3;
-        const ring = [ox + inset, oz + inset, ox + hw - inset, oz + inset, ox + hw - inset, oz + hd - inset, ox + inset, oz + hd - inset];
-        let height = boston ? 12 + hk * 18 : east ? 12 + hk * 26 : 8 + hk * 12;
-        if (hk > 0.975) height *= 1.9;
-        if (dist > 900) height *= 0.85;
-        const style = boston ? (hk < 0.5 ? 'brownstone' : 'brick') : east ? ['glass', 'modern', 'brick', 'modern'][Math.floor(hk * 4)] : ['clapboard', 'brick', 'clapboard', 'modern', 'brick'][Math.floor(hk * 5)];
-        // same procedural facades as the mapped city: windows laid out per wall, never wrapping a corner
-        fac.walls(ring, 0, height, specFor(style, hk, height), 1);
-        addFlatPoly(roofs, ring, null, height, roofCols[Math.floor(hk * 4)]);
-        n++;
-      }
-    }
+  const group = new THREE.Group(); group.name = 'Procedural outskirts';
+  for (const {ring,height,style,hk,sector} of parcels) {
+    // Low mode retains one combined batch to avoid additional draw calls on
+    // mobile or weak devices. Medium/high use four directional culling groups.
+    const key = world.quality === 'low' ? 'all' : sector;
+    let batch = batches.get(key);
+    if (!batch) { batch = {fac:new FacadeAcc(), roofs:new Acc(true,8)}; batches.set(key,batch); }
+    batch.fac.walls(ring,0,height,specFor(style,hk,height),1);
+    addFlatPoly(batch.roofs,ring,null,height,roofCols[Math.floor(hk*4)]);
   }
-  const group = new THREE.Group();
-  if (!fac.empty) { const m = new THREE.Mesh(fac.geometry(), world.facadeMat); m.receiveShadow = true; group.add(m); }
-  group.add(new THREE.Mesh(roofs.geometry(), world.roofMat));
+  // Four broad directional sectors rather than tiny chunks: they allow
+  // Three's regular mesh frustum culling to skip the opposite side of town.
+  // No per-building meshes. At worst 8 draws on medium/high, 2 on startup low.
+  // Whether that trades favorably for fewer visible triangles depends on view.
+  for (const [sector,{fac,roofs}] of batches) {
+    if (!fac.empty) { const m = new THREE.Mesh(fac.geometry(),world.facadeMat); m.name = 'Outskirts facades '+sector; m.receiveShadow=true; group.add(m); }
+    if (!roofs.empty) { const m = new THREE.Mesh(roofs.geometry(),world.roofMat); m.name = 'Outskirts roofs '+sector; group.add(m); }
+  }
   scene.add(group);
-  return { group, count: n };
+  return {group,count:parcels.length};
 }
