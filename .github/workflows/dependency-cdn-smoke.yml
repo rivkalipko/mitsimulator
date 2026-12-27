@@ -1,0 +1,19 @@
+name: Simulator CDN failover (experimental)
+on:
+  pull_request:
+    branches: ['dotty/dependency-cdn-retry']
+    paths: ['tests/dependency-cdn-smoke.py', '.github/workflows/dependency-cdn-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python tests/dependency-cdn-smoke.py
