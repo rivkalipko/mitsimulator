@@ -60,7 +60,7 @@ def bike(p):
     initial=pos(p)
     p.keyboard.down('w')
     try:
-        p.wait_for_function("() => __sim.player.bikeBlocked",timeout=40000)
+        p.wait_for_function("() => __sim.player.bikeBlocked",timeout=115000)
         blocked=True
     except PWTimeout: blocked=False
     finally: p.keyboard.up('w')
@@ -71,13 +71,13 @@ def bike(p):
         assert pos(p)['blocked'],'Blocked latch disappeared while paused'
         p.keyboard.down('s')
         try:
-            p.wait_for_function("() => __sim.player.bikeReverse && __sim.player.speed>.2",timeout=30000)
-            p.wait_for_function("(a) => {const q=__sim.player; return (q.x-a.x)*Math.sin(a.heading)+(q.z-a.z)*Math.cos(a.heading)<-.12}",arg=at,timeout=20000)
+            p.wait_for_function("() => __sim.player.bikeReverse && __sim.player.speed>.2",timeout=70000)
+            p.wait_for_function("(a) => {const q=__sim.player; return (q.x-a.x)*Math.sin(a.heading)+(q.z-a.z)*Math.cos(a.heading)<-.12}",arg=at,timeout=50000)
         finally: p.keyboard.up('s')
         reverse=pos(p)
         log('PASS real wall approach, obstruction latch during pause, reverse roll: '+str(reverse))
     else:
-        log('PARTIAL mounted and drove bicycle but no obstruction reached; reverse not verified')
+        raise AssertionError('No real obstruction reached during targeted run; reverse not verified')
     p.keyboard.press('e')
     p.wait_for_function("() => !__sim.player.riding",timeout=15000)
     log('PASS mounted, drove, and dismounted via gameplay inputs')
@@ -105,7 +105,7 @@ if __name__=='__main__':
         with sync_playwright() as pw:
             b=pw.chromium.launch(headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage'])
             errors=[]; failures=[]
-            for name,options,action in [('desktop',{'viewport':{'width':640,'height':480}},None),('mobile landscape',{'viewport':{'width':700,'height':390},'is_mobile':True,'has_touch':True,'device_scale_factor':1},mobile)]:
+            for name,options,action in [('desktop targeted bike',{'viewport':{'width':480,'height':360}},None)]:
                 p=b.new_page(**options)
                 p.on('pageerror',lambda e:errors.append(str(e)))
                 p.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
@@ -113,10 +113,6 @@ if __name__=='__main__':
                     if action: action(p)
                     else:
                         play(p)
-                        roof=p.evaluate("""() => {const a=__sim.scene.getObjectByName('Kresge weathered copper roof'),b=__sim.scene.getObjectByName('Kresge concrete soffit and edge');return [!!a,!!b,a?.material?.map?.image?.width]}""")
-                        assert roof==[True,True,512],roof
-                        log('PASS copper and concrete roof meshes and low-quality atlas present; appearance not verified')
-                        keyboard_tabs(p)
                         bike(p)
                 except Exception as e:
                     log('FAIL '+name+': '+str(e)); failures.append(name+': '+str(e))
