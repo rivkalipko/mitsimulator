@@ -5,6 +5,7 @@ import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
+import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
 import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
@@ -594,29 +595,50 @@ export function buildLandmarks(scene, world) {
     }
     out.courtFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
     out.courtWidth = W;
-    // Killian Court friezes: the great names on the wings facing the court
-    const NAMES = ['ARISTOTLE', 'NEWTON', 'FRANKLIN', 'PASTEUR', 'LAVOISIER', 'FARADAY', 'ARCHIMEDES', 'DA VINCI', 'DARWIN', 'COPERNICUS'];
-    let ni = 0;
-    for (const ref of ['3', '4', '1', '2']) {
-      for (const p of world.byRef.get(ref)?.parts || []) {
-        if (p.base > 0.5 || p.top < 20) continue;
-        const r = p.ring, n = r.length; const s = ringArea(r) > 0 ? 1 : -1;
-        for (let i = 0; i < n; i += 2) {
-          const j = (i + 2) % n; const ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1];
-          const len = Math.hypot(bx - ax, bz - az); if (len < 18) continue;
-          const nx = s * (bz - az) / len, nz = -s * (bx - ax) / len;
-          const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-          const tc = [court.x - mx, court.z - mz]; const tl = Math.hypot(...tc);
-          if (tl > 110 || (nx * tc[0] + nz * tc[1]) / tl < 0.8) continue;
-          const EF = frameAt(mx, mz, nx, nz);
-          const fy = p.wallTop - 4.4 - 1.0;
-          const count = Math.max(1, Math.floor(len / 22));
-          for (let k = 0; k < count; k++) {
-            const t = -len / 2 + (k + 0.5) * len / count;
-            inscription(group, NAMES[ni++ % NAMES.length], EF, t, 0.06, fy, Math.min(14, len / count * 0.8), 0.95);
-          }
+    // Correctly place all ten archival name panels on the actual 24m-high
+    // pavilions, replacing the old cyclic names on arbitrary long edges.
+    const faces = killianPanelFaces(world.byRef, { x:F.ux, z:F.uz });
+    if (faces.length) {
+      const q = world.quality, size = killianAtlasSize(q);
+      const canvas = document.createElement('canvas');
+      canvas.width = size.width; canvas.height = size.height;
+      drawKillianAtlas(canvas.getContext('2d'), q);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+      const textAcc = new Acc(true);
+      const white = C('#ffffff'), tablet = C('#cdc4af'), band = C('#c8bfac');
+      const ink = (face, y, width, height, d, upper) => {
+        const { x,z,nx,nz } = face;
+        const [u0,v0,u1,v1] = killianAtlasUV(face.index, upper);
+        // Positive local right is (nz,-nx), so text is readable from outside.
+        const A = (t,h,u,v) => textAcc.v(x + nx*d + nz*t, y+h, z+nz*d-nx*t, nx,0,nz,white,u,v);
+        const a = [-width/2,-height/2,u0,v0], b = [width/2,-height/2,u1,v0];
+        const c = [width/2,height/2,u1,v1], e = [-width/2,height/2,u0,v1];
+        for (const p of [a,b,c,a,c,e]) A(...p);
+      };
+      for (const face of faces) {
+        const FF = frameAt(face.x,face.z,face.nx,face.nz);
+        const upperY=face.top-2.0, lowerY=face.top-4.75;
+        // Small forward offsets avoid the procedural wall and its near-
+        // coplanar segments. A shallow upper panel masks fictitious attic
+        // glazing; the original building footprint/collision is retained.
+        fbox(stone,FF,0,.035,upperY, face.w,2.72,.07,tablet);
+        fbox(stone,FF,0,.065,lowerY, face.w,1.46,.13,band);
+        for (const [y,w] of [[upperY-1.40,face.w],[upperY+1.40,face.w],[lowerY-.76,face.w],[lowerY+.76,face.w]]) {
+          fbox(stone,FF,0,.09,y,w,.08,.18,STONE_D);
         }
+        // One decorative separator below the smaller names, as in the
+        // period photos; no collision changes for this shallow trim.
+        fbox(stone,FF,0,.14,face.top-3.50,face.w,.18,.28,STONE_L);
+        ink(face,upperY,face.w-.38,2.46,.083,true);
+        ink(face,lowerY,face.w-.34,1.37,.147,false);
       }
+      const m=new THREE.Mesh(textAcc.geometry(),new THREE.MeshStandardMaterial({
+        map:texture, transparent:true, depthWrite:false,roughness:.9,
+        polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+      }));
+      m.name='Killian Court ten historical name panels';
+      m.receiveShadow=true;group.add(m);
     }
   }
 
