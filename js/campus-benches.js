@@ -3,7 +3,7 @@ import { Acc, addBox, pip } from './world.js';
 import { campusBenchSurvey } from './campus-bench-survey.js';
 import { fixtureLanes, footprintOverlaps } from './fixture-clearance.js';
 
-const wood = new THREE.Color('#7d614a');
+const wood = ['#7d614a','#886b51','#715840','#90765e','#81654d'].map(c => new THREE.Color(c));
 const frame = new THREE.Color('#343636');
 const precast = new THREE.Color('#a7a29a');
 const SCULPTURE_SEATS = new Set([1336, 1337, 1338]);
@@ -73,13 +73,39 @@ function modelBench(acc, bench) {
     }
     return;
   }
-  addBox(acc, x, y + 0.45, z, length, 0.06, depth, yaw, wood);
-  if (!backless) addBox(acc, x - nx * (depth / 2 - 0.035), y + 0.75,
-    z - nz * (depth / 2 - 0.035), length, 0.40, 0.07, yaw, wood);
+  // Replace the solid seat slab with individual planks. Keep the placement
+  // survey unchanged; exact bench models are not available for every location.
+  const planks = Math.max(3, Math.min(4, Math.round(depth / 0.14)));
+  const gap = Math.min(0.015, depth / (planks * 5));
+  const plankWidth = (depth - gap * (planks - 1)) / planks;
+  const tint = (i) => wood[(Math.abs(id) + i * 3) % wood.length];
+  const at = (u, v, h, l, hh, d, col) =>
+    addBox(acc, x + tx * u + nx * v, y + h, z + tz * u + nz * v,
+      l, hh, d, yaw, col);
+  for (let i = 0; i < planks; i++) {
+    const v = -depth / 2 + plankWidth / 2 + i * (plankWidth + gap);
+    at(0, v, 0.45, length, 0.06, plankWidth, tint(i));
+  }
+  if (!backless) {
+    const v = -depth / 2 + 0.035;
+    // The seat and back are made from separate boards with a narrow air gap.
+    for (let i = 0; i < 2; i++)
+      at(0, v, 0.645 + i * 0.18, length, 0.155, 0.052, tint(i + planks));
+  }
   const supports = Math.max(2, Math.ceil(length / 1.4));
   for (let i = 0; i < supports; i++) {
     const u = (i / (supports - 1) - 0.5) * (length - Math.min(0.24, length / 3));
-    addBox(acc, x + tx * u, low + legHeight / 2 - 0.01, z + tz * u, 0.063, legHeight + 0.02, depth * 0.87, yaw, frame);
+    const post = Math.min(0.09, depth * 0.17);
+    // Separate legs and a cross member leave space visible underneath the seat.
+    for (const side of [-1, 1]) {
+      const v = side * depth * 0.32;
+      at(u, v, (low - y + 0.40) / 2, post, legHeight - 0.03, post, frame);
+    }
+    at(u, 0, 0.395, post, 0.065, depth * 0.87, frame);
+    if (!backless) {
+      const v = -depth / 2 + Math.max(0.036, post / 2);
+      at(u, v, 0.68, post, 0.48, post, frame);
+    }
   }
 }
 
