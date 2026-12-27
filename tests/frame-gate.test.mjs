@@ -13,9 +13,10 @@ function fakeGL() {
     flush() { this.flushed++; }
   };
 }
-test('title and overlays are capped, customizer remains animated, active play has no cap', () => {
+test('title and title overlays are capped, customizer stays animated, play never capped', () => {
   assert.equal(backgroundFrameInterval('title', false), 1000/15);
-  assert.equal(backgroundFrameInterval('play', true), 100);
+  assert.equal(backgroundFrameInterval('title', true), 100);
+  assert.equal(backgroundFrameInterval('play', true), 0);
   assert.equal(backgroundFrameInterval('customize', true), 50);
   assert.equal(backgroundFrameInterval('play', false), 0);
 });
