@@ -3,6 +3,8 @@ import { wetPaving } from './rain.js';
 // physical questions about the world (ground height, wall collisions, water, names).
 import * as THREE from 'three';
 import { lampPoleBatches, lampPoleSlots } from './lamp-pole-batches.js';
+import { buildHaydenGarden } from './hayden-garden.js';
+import { prepareHaydenGarden } from './hayden-garden-layout.mjs';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
 import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
@@ -509,6 +511,7 @@ export class World {
       if (cut) this.terrainCuts.push({ ...cut, ...footprintBounds(cut.ring) });
     }
     prepareNextCourtyard(data);
+    prepareHaydenGarden(data);
     this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
     if (this.site) this.data.A.push(...this.site.areas);
     if (this.site?.trees) this.data.T.push(...this.site.trees);
@@ -1344,6 +1347,7 @@ export class World {
     buildDuPontCourts(this);
     this.site?.build(this);
     buildNextCourtyard(this);
+    buildHaydenGarden(this);
   }
 
   shadeSwimmer(mesh, isSwimming) {
