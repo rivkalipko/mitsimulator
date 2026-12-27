@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { dinghyProfile, placedRing } from './dock-dinghy.js';
 import { Acc, WATER_Y, addBox, addFlatPoly, addWalls, hash1, pip } from './world.js';
 import { campusBrickMaterial, exposedFaces } from './west-campus-buildings.js';
 import { CAMBRIDGE_WATERFRONT_REFS, buildCambridgeWaterfront, prepareCambridgeWaterfront } from './cambridge-waterfront.js';
@@ -481,13 +482,28 @@ function sailingRoof(m,p){
 
 function dockDinghy(m,f,u,d,i,reverse){
   const hull=C(i%9===0?'#aa855b':'#d4d5c5'), inside=C('#9caa9f');
-  const s=reverse?-1:1, y=dockY+0.33;
-  const points=[[0,1.69],[-0.59,0.69],[-0.70,-0.58],[-0.47,-1.55],[0.47,-1.55],[0.70,-0.58],[0.59,0.69]];
-  const ring=points.flatMap(([t,n])=>xz(f,u+t,d+s*n));
-  addWalls(m.stone,ring,y-0.29,y,hull,1);
-  addFlatPoly(m.trim,ring,null,y,inside);
-  box(m.trim,f,u,y+0.035,d-0.39*s,1.01,0.075,0.15,hull);
-  box(m.trim,f,u,y+0.040,d+0.54*s,0.94,0.085,0.14,hull);
+  const deckTone=C('#e1e0d5'), cockpitTone=C('#aab3a8');
+  const s=reverse?-1:1, y=dockY+0.46, bottomY=dockY+0.025, floorY=dockY+0.20;
+  const shape=dinghyProfile();
+  const local=points=>placedRing(points,u,d,reverse);
+  const edge=local(shape.rim), keel=local(shape.bottom), cockpit=local(shape.cockpit);
+  const ring=points=>points.flatMap(([a,b])=>xz(f,a,b));
+  const v=(p,h)=>xyz(f,p[0],h,p[1]);
+  // A tapered lower hull replaces the former vertical sides and solid cap.
+  // Reverse-facing hulls have reversed winding but retain outward normals.
+  for(let j=0;j<edge.length;j++){
+    const k=(j+1)%edge.length;
+    let q=[v(keel[j],bottomY),v(edge[j],y),v(edge[k],y),v(keel[k],bottomY)];
+    if(s<0)q=q.reverse();
+    m.stone.quad(...q,hull);
+  }
+  addFlatPoly(m.trim,ring(edge),[ring(cockpit)],y,deckTone);
+  addWalls(m.trim,ring(cockpit),floorY,y,inside,-1);
+  addFlatPoly(m.trim,ring(cockpit),null,floorY,cockpitTone);
+  // A small central centerboard trunk and stern thwart read as an open
+  // cockpit while preserving the same batched appearance/draw count.
+  box(m.trim,f,u,floorY+.11,d+.19*s,.15,.22,.66,deckTone);
+  box(m.trim,f,u,y-.045,d-1.03*s,.84,.09,.18,hull);
 }
 
 function sailingDock(world,m){
