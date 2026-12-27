@@ -1,6 +1,5 @@
-// Standalone browser smoke: `python -m pip install playwright==1.51.0`,
-// `python -m playwright install chromium`, `python tests/webgl-smoke.py`.
-import os
+# Standalone browser smoke: `python -m pip install playwright==1.51.0`,
+# `python -m playwright install chromium`, `python tests/webgl-smoke.py`.
 import subprocess
 import sys
 import time
