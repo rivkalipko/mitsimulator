@@ -1,3 +1,4 @@
+import { createPhotoCapture } from './photo-capture.mjs';
 import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
@@ -492,7 +493,7 @@ function endHarpoon(trigger) {
 addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { if (e.code === 'Escape') e.target.blur(); return; }
-  if (e.code === 'Space' && e.target === touchHarpoon) return;
+  if ((e.code === 'Space' && e.target === touchHarpoon) || (['Space', 'Enter'].includes(e.code) && e.target.closest?.('#photoTools'))) return;
   if (state !== 'play' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (overlayOpen()) {
     if (e.code === 'Escape') closeOverlays();
@@ -526,7 +527,7 @@ addEventListener('keydown', (e) => {
     case 'KeyH': settings.help = !settings.help; $('help').hidden = !settings.help; saveSettings(); break;
     case 'KeyP': togglePhoto(); break;
     case 'Backspace': if (run) endRun(false, 'You quit the run.'); break;
-    case 'Escape': openPanel('settings'); break;
+    case 'Escape': photo ? togglePhoto() : openPanel('settings'); break;
   }
 });
 addEventListener('keyup', (e) => {
@@ -1988,6 +1989,10 @@ function renderPanel() {
       fly.className = 'btn small'; fly.textContent = 'Fly camera';
       fly.onclick = () => { closeOverlays(); toggleFlight(); };
       foot.appendChild(fly);
+      const cameraBtn = document.createElement('button');
+      cameraBtn.className = 'btn small'; cameraBtn.textContent = 'Photo mode';
+      cameraBtn.onclick = () => { closeOverlays(); togglePhoto(); };
+      foot.appendChild(cameraBtn);
     }
     const done = document.createElement('button'); done.className = 'btn primary small'; done.textContent = 'Resume'; done.onclick = closeOverlays; foot.appendChild(done);
     if (state === 'play') { const mm = document.createElement('button'); mm.className = 'btn small'; mm.textContent = 'Customize character'; mm.onclick = () => openPanel('customize'); foot.prepend(mm); }
@@ -2100,6 +2105,19 @@ function updateTips() {
 }
 $('tipsClose').onclick = () => { progress.tipsHidden = true; progress.tipsPinned = false; saveProgress(); $('tips').hidden = true; };
 let photo = false, flight = null;
+const photoCapture = createPhotoCapture(canvas, URL, (status, url) => {
+  const capture = $('photoCapture'), save = $('photoSave');
+  capture.disabled = status === 'pending';
+  capture.textContent = status === 'pending' ? 'Capturing…' : 'Capture photo';
+  $('photoStatus').textContent = status === 'ready' ? 'Ready to save' :
+    status === 'error' ? 'Could not capture this frame. Try again.' : '';
+  if (url) save.href = url;
+  else save.removeAttribute('href');
+  save.hidden = !url;
+});
+$('photoCapture').onclick = () => { if (photo && !overlayOpen()) photoCapture.request(); };
+$('photoExit').onclick = () => { if (photo) togglePhoto(); };
+addEventListener('pagehide', () => photoCapture.cancel());
 function toggleFlight() {
   if (!flight) {
     if (photo) togglePhoto();
@@ -2146,10 +2164,13 @@ tb('flyFast', () => {
 });
 function togglePhoto() {
   photo = !photo;
+  releasePlayerInput();
+  photoCapture.cancel();
   if (photo) stowHarpoon();
   $('hud').hidden = photo; $('labels').hidden = photo; $('touch').hidden = photo || !touch.active;
-  if (photo) { cam.distBeforePhoto = cam.dist; toast('Photo mode', 'HUD hidden. Scroll to zoom out, drag to orbit, P to return.', 3); setTimeout(() => { $('toast').classList.remove('show'); }, 2500); }
-  else { cam.dist = cam.distBeforePhoto || cam.dist; resize(); }
+  $('photoTools').hidden = !photo;
+  if (photo) { cam.distBeforePhoto = cam.dist; document.exitPointerLock?.(); $('photoCapture').focus(); }
+  else { cam.dist = cam.distBeforePhoto || cam.dist; resize(); canvas.focus(); }
 }
 // Drop graphics quality once if the first seconds of play run slowly.
 let perf = { t: 0, frames: 0, checked: false };
@@ -2378,6 +2399,7 @@ function renderScene(dt, view) {
     trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
   }
   R3.render(dt);
+  if (photo && !overlayOpen()) photoCapture.afterRender();
 }
 
 function loop(t) {
