@@ -1,6 +1,7 @@
 // Architectural details of the two rooms along the Infinite, in corridor coordinates.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LOBBY_FRIEZE, LOBBY_FRIEZE_Y, LOBBY_FRIEZE_HEIGHT, paintLobbyFrieze } from './lobby-frieze.mjs';
 
 const stone = color => new THREE.MeshStandardMaterial({ color, roughness: .65 });
 const TAU = Math.PI * 2;
@@ -451,9 +452,16 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
     for(const z of [-W/2-.075,W/2+.075])b.box(bronze,21.94,H/2,z,.17,H,.15);
     b.box(bronze,21.90,H+.085,0,.19,.17,W+.3);
     panel(clockPanel(),W+.22,.81,21.85,H+.57,0,-Math.PI/2);
+    // Continuous limestone frieze beneath the flat soffit (15.20m).
+    // On the west it begins above the 14.35m glazed entrance bays.
     for (const s of [-1,1]) {
-      b.box(trim,5,14.99,s*10.75,34,.91,.5);
-      panel(inscription(s>0?'THE ARTS AGRICVLTVRE AND COMMERCE':'AND DEVELOPMENT OF SCIENCE'),25,.74,5,14.99,s*10.47,s>0?Math.PI:0);
+      b.box(trim,5,14.85,s*10.75,34,.91,.5);
+    }
+    for (const x of [-11.86,21.86]) b.box(trim,x,14.85,0,.30,.91,22);
+    for (const f of LOBBY_FRIEZE) {
+      const textureWidth=Math.round(f.width/LOBBY_FRIEZE_HEIGHT*72);
+      const mat=art(textureWidth,72,(g,w,h)=>paintLobbyFrieze(g,w,h,f.text),true);
+      panel(mat,f.width,LOBBY_FRIEZE_HEIGHT,f.x,LOBBY_FRIEZE_Y,f.z,f.rotation);
     }
     dome(b,trim,windowM,stoneWall);
     b.finish();

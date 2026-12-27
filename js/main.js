@@ -16,7 +16,7 @@ import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
 import { bindMapDiscovery } from './map-discovery.js';
 import { createMapTripHistory, bindMapTrips } from './map-trips.js';
-import { tourGuideRows } from './tour-guide.js';
+import { tourGuideRows, nearbyTourStop, groundTourVisit } from './tour-guide.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1486,16 +1486,17 @@ function placeHack(kind) {
 }
 let tourCheckT = 0;
 function checkTour() {
+  const atGrade = !inside && groundTourVisit(player, world.groundSurfaceAt(player.x, player.z));
   for (const s of TOUR) {
     if (progress.tour[s.id]) continue;
     if (inside !== (s.id === 'corridor')) continue;
     let hit = false;
     if (s.id === 'corridor') hit = true;
-    if (s.id === 'killian') hit = Math.hypot(player.x - killian.x, player.z - killian.z) < 45 && player.y < 2;
-    else if (s.id === 'bridge') hit = world.bridge?.onDeck(player.x, player.z) && player.y >= world.bridge.roadHeightAt(player.x, player.z) - STEP && Math.abs(smootsAt(player.x, player.z) - 182.2) < 40;
+    if (s.id === 'killian') hit = atGrade && Math.hypot(player.x - killian.x, player.z - killian.z) < 45;
+    else if (s.id === 'bridge') hit = world.bridge?.onDeck(player.x, player.z) && !player.swimming && Math.abs(player.y - world.bridge.roadHeightAt(player.x, player.z)) <= 2 && Math.abs(smootsAt(player.x, player.z) - 182.2) < 40;
     else if (s.id === 'dome') { const gd = world.greatDome; hit = gd && Math.hypot(player.x - gd.cx, player.z - gd.cz) < gd.R + 1 && player.y > gd.wallTop - 0.5; }
-    else if (s.area) hit = world.areaAt(player.x, player.z) === s.area;
-    else if (s.ref) hit = world.distToRef(s.ref, player.x, player.z) < 12;
+    else if (s.area) hit = atGrade && world.areaAt(player.x, player.z) === s.area;
+    else if (s.ref) hit = atGrade && world.distToRef(s.ref, player.x, player.z) < 12;
     if (hit) {
       progress.tour[s.id] = true; saveProgress();
       const n = TOUR.filter((t) => progress.tour[t.id]).length;
@@ -2069,9 +2070,11 @@ function renderPanel() {
       else addRetryButton(foot, body);
     } else if (panelTab === 'Campus tour') {
       const journal = tourGuideRows(TOUR, progress.tour, campusDirectory(world, landmarks, CUSTOM_AREAS()), inside);
+      const nearby = nearbyTourStop(journal, player);
       body.innerHTML = `<p style="margin:0">Explore in any order. Stops check off as you reach them. <span class="mono">${journal.count} / ${journal.total}</span></p>
         <progress class="tour-progress" aria-label="Campus tour progress" max="${journal.total}" value="${journal.count}"></progress>
         ${inside ? '<p class="muted">Leave the corridor to mark an outdoor destination.</p>' : ''}
+        ${nearby ? `<p class="muted"><b>Nearby unfinished stop:</b> ${esc(nearby.row.name)} · ${Math.round(nearby.distance)} m direct to approach <button class="btn small" data-tour-mark="${esc(nearby.row.id)}" aria-label="${esc(nearby.row.button + ': ' + nearby.row.name)}">${nearby.row.button}</button></p>` : ''}
         <div class="tour">${journal.rows.map(row => `<article class="tour-stop"><div><b class="${row.done ? 'done' : ''}">${row.done ? '✓' : '○'} ${esc(row.name)}</b><small>${row.done ? 'Visited · ' : ''}${esc(row.hint)}</small></div><button class="btn small" data-tour-mark="${esc(row.id)}" aria-label="${esc(row.button + ': ' + row.name)}" ${row.canMark ? '' : 'disabled'}>${row.button}</button></article>`).join('')}</div>`;
       body.querySelectorAll('[data-tour-mark]').forEach(button => {
         button.onclick = () => {
