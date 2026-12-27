@@ -4,6 +4,7 @@ import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
+import { bindMapDiscovery } from './map-discovery.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1577,7 +1578,7 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
-let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
+let resetMapSearch, resetMapDiscovery, mapPlaces, mapStreetSegments, mapProblem = '';
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
@@ -1601,8 +1602,11 @@ function openMap() {
     mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
     mapStreetSegments = streetLabelSegments(world.data.R);
     resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p), mapFocus.returnToMap);
+    resetMapDiscovery = bindMapDiscovery($('mapDiscover'), $('mapDiscoverResults'), mapPlaces, p => { resetMapSearch(); selectDestination(p.x,p.z,p); }, mapFocus.returnToMap, () => { resetMapSearch(); drawBigMap(); });
+    $('mapSearch').addEventListener('focus', () => { resetMapDiscovery(); drawBigMap(); });
+    $('mapSearch').addEventListener('input', () => { resetMapDiscovery(); drawBigMap(); });
   }
-  mapProblem = ''; resetMapSearch();
+  mapProblem = ''; resetMapSearch(); resetMapDiscovery?.();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
   mapFocus.enter();
   trackGame('map_open');
@@ -1704,7 +1708,7 @@ function drawBigMap() {
   const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pointers.size >= 2) return;
-    resetMapSearch();
+    resetMapSearch(); resetMapDiscovery?.();
     const p = point(e);
     tap = pointers.size === 0 ? { id: e.pointerId, ...p } : null;
     pointers.set(e.pointerId, p);
@@ -1826,7 +1830,7 @@ function openPanel(kind, tab) {
   panelFocus.enter();
 }
 function closeOverlays() {
-  resetMapSearch?.();
+  resetMapSearch?.(); resetMapDiscovery?.();
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
   panelFocus.restore();
