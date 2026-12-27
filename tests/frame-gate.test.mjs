@@ -19,7 +19,7 @@ test('title and overlays are capped, customizer remains animated, active play ha
   assert.equal(backgroundFrameInterval('customize', true), 50);
   assert.equal(backgroundFrameInterval('play', false), 0);
 });
-test('one GPU frame in flight; transition to play bypasses only the menu cadence', () => {
+test('one GPU frame in flight; transition to play removes the decorative gate', () => {
   const gl = fakeGL(), gate = new FrameGate(gl);
   assert.equal(gate.ready(0,'title',false),true);
   gate.submitted(0,'title',false);
@@ -27,22 +27,29 @@ test('one GPU frame in flight; transition to play bypasses only the menu cadence
   assert.equal(gate.ready(20,'title',false),false);
   gl.status = gl.TIMEOUT_EXPIRED;
   assert.equal(gate.ready(100,'title',false),false);
-  assert.equal(gate.ready(100,'play',false),false);
-  gl.status = gl.CONDITION_SATISFIED;
-  assert.equal(gate.ready(105,'play',false),true);
+  assert.equal(gate.ready(100,'play',false),true);
   assert.deepEqual(gl.deleted,[1]);
   gate.submitted(105,'play',false);
-  assert.equal(gl.flushed,2);
+  assert.equal(gl.flushed,1);
   assert.equal(gate.ready(106,'play',false),true);
 });
 test('unsupported or failed fences must not freeze a healthy context', () => {
   const gl = fakeGL(), gate = new FrameGate(gl);
-  gate.submitted(0,'play',false);
+  gate.submitted(0,'title',false);
   gl.status = gl.WAIT_FAILED;
-  assert.equal(gate.ready(1,'play',false),true);
+  assert.equal(gate.ready(100,'title',false),true);
   gl.fenceSync = undefined;
-  gate.submitted(1,'play',false);
-  assert.equal(gate.ready(2,'play',false),true);
+  gate.submitted(100,'title',false);
+  assert.equal(gate.ready(200,'title',false),true);
   gl.lost = true;
   assert.equal(gate.ready(3,'play',false),false);
+});
+
+test('reset releases a pending fence and permits an immediate new scene frame', () => {
+  const gl = fakeGL(), gate = new FrameGate(gl);
+  gate.submitted(50,'title',false);
+  gate.reset();
+  assert.deepEqual(gl.deleted,[1]);
+  assert.equal(gate.pending,null);
+  assert.equal(gate.ready(51,'title',false),true);
 });
