@@ -1,3 +1,4 @@
+import { bexleyLandform } from './bexley-landform.mjs';
 import { hockfieldPavers } from './hockfield-pavers.mjs';
 import { seawallPanels } from './cambridge-seawall.mjs';
 import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
@@ -1255,6 +1256,12 @@ export class World {
     if (this.season === 'winter') grassC.multiplyScalar(1.27);
     this.grassTint = grassC;
     d.G.forEach((g) => { if (!kresgeOvalMatches(g)) addFlatPoly(lawn, g, null, LAWN_LEVEL, grassC, true, (x, z) => macro(x, z, grassC, 0.32)); });
+    // A low lawn plinth at Bexley, merged into the existing lawn batch so
+    // rendered triangles and LawnPlacement support are exactly the same.
+    for (const triangle of bexleyLandform(d)) {
+      const [a,b,c]=triangle.map(([x,y,z])=>[x,LAWN_LEVEL+.003+y,z]);
+      lawn.tri(...a,...b,...c,macro(a[0],a[2],grassC,.32));
+    }
     for (const s of d.S) addFlatPoly(lawn, s, null, 0.025, C('#e2d3ad'));
     const lawnMat = new THREE.MeshStandardMaterial({ map: GT.grass.map, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetUnits: -2 });
     const lawnGeometry = groundMesh(lawn);

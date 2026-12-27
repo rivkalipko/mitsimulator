@@ -1,5 +1,6 @@
 // Architectural details of the two rooms along the Infinite, in corridor coordinates.
 import * as THREE from 'three';
+import { DOME_RINGS, domeRing, domeCoffers } from './lobby-dome-relief.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LOBBY_FRIEZE, LOBBY_FRIEZE_Y, LOBBY_FRIEZE_HEIGHT, paintLobbyFrieze } from './lobby-frieze.mjs';
 
@@ -271,73 +272,62 @@ function openWestDoors(b, bronze, wood) {
   }
 }
 
-// Eight sloping sectors bend upward toward a small glazed opening.
-function domeTexture() {
-  return art(512,384,(g,w,h) => {
-    g.fillStyle='#ddc9a6';g.fillRect(0,0,w,h);
-    const octagon=(cx,cy,rx,ry,color) => {
-      g.fillStyle=color;g.beginPath();
-      for(let i=0;i<8;i++){const a=(i+.5)*TAU/8;const x=cx+rx*Math.cos(a),y=cy+ry*Math.sin(a);if(i===0)g.moveTo(x,y);else g.lineTo(x,y);}
-      g.closePath();g.fill();
-    };
-    for(let row=0;row<3;row++) {
-      const n=row+2;
-      for(let k=0;k<n;k++) {
-        const x=(k+.5)*w/n,y=(row+.5)*h/3,rx=w/n*.48,ry=h/6*.94;
-        octagon(x,y,rx,ry,'#eddbbb');octagon(x,y-2,rx*.91,ry*.88,'#bba789');
-        octagon(x,y+1,rx*.83,ry*.77,'#e4d2b2');octagon(x,y-2,rx*.64,ry*.58,'#c8b497');
-        octagon(x,y+1,rx*.58,ry*.50,'#d9c7a7');
-      }
-    }
-  });
-}
+// Recessed modeled plaster replaces the flat painted coffer illusion.
 function dome(b, rim, glazing, frieze) {
-  const material=domeTexture();
-  material.emissive.set(0xefdcb7); material.emissiveMap=material.map; material.emissiveIntensity=.41;
-  const ring=(rx,rz,y)=>Array.from({length:8},(_,k)=>{
-    const a=(k+.5)*TAU/8;return new THREE.Vector3(5+rx*Math.cos(a),y,rz*Math.sin(a));
-  });
-  const bottom=ring(16,10.65,15.76), middle=ring(10.6,7.05,18.8), top=ring(2.22,1.55,20.77);
-  function surface(vertices, uv, mat) {
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices.flatMap(p=>p.toArray()),3));
-    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-    geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();b.part(mat,geo,0,0,0);
-  }
+  const [bottom,,top]=DOME_RINGS.map(r=>domeRing(r).map(p=>new THREE.Vector3(...p)));
   const edges = bottom.map(v=>new THREE.Vector3(5+(v.x-5)*1.12,15.20,v.z*1.115));
-  material.side=THREE.DoubleSide;rim.side=THREE.DoubleSide;frieze.side=THREE.DoubleSide;
+  rim.side=THREE.DoubleSide;frieze.side=THREE.DoubleSide;
+  const relief=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83,emissive:0xc5aa83,emissiveIntensity:.23});
+  const palette=['#deceb5','#f0e0c6','#bcaa90','#d8c4a6','#cbbb9e'].map(hex=>new THREE.Color(hex));
+  const positions=[],colors=[];
+  for(const panel of domeCoffers()) for(const face of panel.faces) {
+    for(const point of face.points){positions.push(...point);colors.push(...palette[face.tone].toArray());}
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.computeVertexNormals();
+  const cofferMesh=new THREE.Mesh(geometry,relief);
+  cofferMesh.name='Lobby 7 recessed plaster coffers';
+  cofferMesh.receiveShadow=true;b.scene.add(cofferMesh);
   for(let k=0;k<8;k++) {
     const j=(k+1)%8;
-    for(const [a,c,y1,y2] of [[bottom,middle,0,.38],[middle,top,.38,1]]) {
-      // Subdivide in both directions so neither half of a trapezoid shears the coffers.
-      const grid=new THREE.PlaneGeometry(1,1,8,8),uv=grid.attributes.uv,pos=grid.attributes.position;
-      const inner=new THREE.Vector3(),outer=new THREE.Vector3();
-      for(let i=0;i<uv.count;i++) {
-        const u=uv.getX(i),v=uv.getY(i);
-        outer.lerpVectors(a[k],a[j],u);inner.lerpVectors(c[k],c[j],u);outer.lerp(inner,v);
-        pos.setXYZ(i,outer.x,outer.y,outer.z);uv.setXY(i,u,y1+(y2-y1)*v);
-      }
-      grid.computeVertexNormals();b.part(material,grid,0,0,0);
-    }
-    surface([edges[k],edges[j],bottom[j],bottom[k]],[0,0,1,0,1,1,0,1],rim);
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute([edges[k],edges[j],bottom[j],bottom[k]].flatMap(p=>p.toArray()),3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,1,0,1],2));
+    geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();b.part(rim,geo,0,0,0);
   }
   // A flat soffit fills the irregular corners outside the octagonal opening.
   const shape=new THREE.Shape(); shape.moveTo(-12,-11);shape.lineTo(22,-11);shape.lineTo(22,11);shape.lineTo(-12,11);shape.closePath();
   const hole=new THREE.Path(); edges.forEach((v,i)=>i?hole.lineTo(v.x,v.z):hole.moveTo(v.x,v.z));hole.closePath();shape.holes.push(hole);
   const soffit=new THREE.ShapeGeometry(shape);soffit.rotateX(Math.PI/2);b.part(frieze,soffit,0,15.20,0);
   const sky=new THREE.CircleGeometry(1,8,Math.PI/8);sky.scale(2.22,1.55,1);b.part(glazing,sky,5,20.77,0,0,Math.PI/2);
-  const tracery=art(256,256,(g,w,h)=>{
-    g.translate(w/2,h/2);g.lineWidth=4;g.strokeStyle='#7d998a';
-    for(let i=0;i<12;i++) {
-      const angle=TAU*i/12;
-      g.beginPath();g.moveTo(23*Math.sin(angle),23*Math.cos(angle));
-      g.lineTo(119*Math.sin(angle),119*Math.cos(angle));g.stroke();
-    }
-    for(const [r,color] of [[112,'#a2b6a2'],[91,'#7d9b96'],[65,'#a8b29e'],[23,'#a2956d']]) {
-      g.strokeStyle=color;g.lineWidth=5;g.beginPath();g.arc(0,0,r,0,TAU);g.stroke();
+  // Translucent glass blocks and octagonal edge trim, not surveyed glazing dimensions.
+  // The actual glass-block skylight and restored ring lights are documented
+  // in MIT News (2001): https://news.mit.edu/2001/lobby7-0321
+  const blocks=art(512,384,(g,w,h)=>{
+    g.fillStyle='rgba(100,130,132,.78)';
+    for(let x=0;x<w;x+=w/12)g.fillRect(x,0,2,h);
+    for(let y=0;y<h;y+=h/8)g.fillRect(0,y,w,2);
+    for(let i=0;i<12;i++)for(let j=0;j<8;j++){
+      const x=i*w/12,y=j*h/8;
+      g.fillStyle='rgba(255,250,220,.55)';g.fillRect(x+4,y+4,w/12-8,2);
+      g.fillStyle='rgba(105,135,136,.40)';g.fillRect(x+4,y+h/8-5,w/12-8,2);
     }
   },true);
-  b.part(tracery,new THREE.PlaneGeometry(4.12,2.91),5,20.735,0,0,Math.PI/2);
+  blocks.side=THREE.DoubleSide;
+  const glassGrid=new THREE.CircleGeometry(1,8,Math.PI/8);glassGrid.scale(2.22,1.55,1);
+  b.part(blocks,glassGrid,5,20.745,0,0,Math.PI/2);
+  const glow=new THREE.MeshBasicMaterial({color:'#fff0c8',side:THREE.DoubleSide});
+  const border=stone('#c7b99d');border.side=THREE.DoubleSide;
+  for(const [scale,y,width,mat] of [[1.035,20.70,.07,border],[1.10,20.62,.044,glow],[1.19,20.56,.045,glow]]) {
+    // Follow the existing sloped roof so the ring is visible from below.
+    const loop=top.map(p=>[5+(p.x-5)*scale,y,p.z*scale]);
+    for(let i=0;i<8;i++){
+      const a=loop[i],d=loop[(i+1)%8],dx=d[0]-a[0],dz=d[2]-a[2];
+      b.part(mat,new THREE.BoxGeometry(Math.hypot(dx,dz)+.04,.04,width),(a[0]+d[0])/2,y,(a[2]+d[2])/2,Math.atan2(-dz,dx));
+    }
+  }
 }
 
 export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,lightM,W,H}) {
