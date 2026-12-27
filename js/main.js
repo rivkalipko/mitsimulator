@@ -1174,6 +1174,7 @@ function updateLabels() {
 // ------------------------------------------------------------------ activities
 const ACTS = {};
 let run = null, hackProp = null, lastEndedRun = null;
+const recentRunResults = Object.create(null);
 const HACKS = ['cruiser', 'firetruck', 'cone'];
 const HACK_NAMES = { cruiser: 'a police cruiser', firetruck: 'a fire truck', cone: 'a giant traffic cone' };
 const FOOD_REFS = ['10', '32', 'W20', '26', '76', 'E14', '4', '50', 'W16', '14', '66', 'E52', '2', '6', '8', '54', 'W79', 'W7', 'E25', '16', '56', '68', '36', '34', 'E62', 'E51', 'W1', 'W4', '1', '3', '5', '7', '13', '24', '46', 'E15', 'E17', 'E19', 'E23', 'W11', 'W31', 'W35'];
@@ -1286,6 +1287,12 @@ function foodSpot(g) {
   }
   return null;
 }
+// Round once to tenths before splitting minutes/seconds so 59.96 is 1:00.0.
+function formatRunTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths % 600 / 10)).padStart(2, '0')}.${tenths % 10}`;
+}
 function updateRun(dt) {
   if (!run) return;
   if (run.countdown > 0) {
@@ -1298,7 +1305,7 @@ function updateRun(dt) {
     return;
   }
   run.t += dt;
-  const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  const fmt = formatRunTime;
   if (run.kind === 'smoot') {
     const s = smootsAt(player.x, player.z); const done = clamp(364.4 - s, 0, 364.4);
     $('tTime').textContent = fmt(run.t);
@@ -1355,7 +1362,12 @@ function updateRun(dt) {
 function endRun(success, msg) {
   if (!run) return;
   trackGame('level_end', { level_name: run.kind, success, run_seconds: Math.round(run.t) });
-  if (msg && ['smoot', 'dome', 'sprint', 'food'].includes(run.kind)) lastEndedRun = run.kind;
+  if (msg && ['smoot', 'dome', 'sprint', 'food'].includes(run.kind)) {
+    lastEndedRun = run.kind;
+    // Keep a read-only summary for this visit, independent of saved scores.
+    recentRunResults[run.kind] = {success, t: run.t, msg, got: run.got,
+      best: progress.best[run.kind]};
+  }
   if (run.marker) scene.remove(run.marker);
   run = null; $('tracker').hidden = true;
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = true;
@@ -1373,6 +1385,19 @@ function addRetryButton(foot, body) {
   retry.textContent = `Retry ${ACTS[id].name}`;
   retry.onclick = () => { if (!run) normal.click(); };
   foot.appendChild(retry);
+}
+function describeRunResult(result) {
+  if (!result) return '';
+  const elapsed = formatRunTime(result.t);
+  let line = `${result.success ? 'Completed' : 'Not completed'} · ${elapsed}`;
+  if (Number.isFinite(result.got)) line += ` · ${result.got} of 5 drops`;
+  if (result.success && Number.isFinite(result.best) && result.best > 0) {
+    const diff = result.t - result.best;
+    // Avoid implying a 0.0-second difference means a new raw-time record.
+    if (diff < .05) line += ' · Matches personal best at displayed precision';
+    else line += ` · +${formatRunTime(diff)} vs personal best`;
+  }
+  return line;
 }
 function placeHack(kind) {
   const gd = world.greatDome; if (!gd) return;
@@ -1814,7 +1839,7 @@ function swatchRow(key, options) {
 function chipRow(key, options, labels) {
   return `<div class="chips">${options.map((c, i) => `<button class="chip" data-k="${key}" data-v="${c}" aria-pressed="${look[key] === c}">${labels ? labels[i] : c || 'Blank'}</button>`).join('')}</div>`;
 }
-const fmtT = (s) => s ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}` : '—';
+const fmtT = s => s ? formatRunTime(s) : '—';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const body = $('panelBody'), foot = $('panelFoot'); foot.innerHTML = '';
@@ -1867,7 +1892,7 @@ function renderPanel() {
         <div class="row"><span>Reset progress<small>Clears best times, the tour, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
       $('resetBtn').onclick = (e) => {
         const b = e.currentTarget;
-        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
+        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; lastEndedRun = null; for (const id of Object.keys(recentRunResults)) delete recentRunResults[id]; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
         else { b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; }
       };
     }
@@ -1908,7 +1933,7 @@ function renderPanel() {
         ['07', 'rats', 'Brass Rats', 'Twelve class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all.', `<b>${rats.count}</b> of ${rats.total} found`],
         ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
       ];
-      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div></div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
+      body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Give me a hint</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
       body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = rats.hint(); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
       body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
         const id = el.dataset.start;
