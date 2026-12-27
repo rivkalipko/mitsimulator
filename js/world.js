@@ -1,3 +1,4 @@
+import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
 import { nearestBuildingInCells } from './nearest-building.mjs';
 import { wetPaving } from './rain.js';
 import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs';
@@ -1256,6 +1257,8 @@ export class World {
     this.lawnPlacement.addGround(lawnGeometry);
     const lm = new THREE.Mesh(lawnGeometry, lawnMat); lm.receiveShadow = true; this.group.add(lm);
     this.lawnMat = lawnMat;
+    this.groundSnow = { value: 0 };
+    applySnowCover(lawnMat, this.groundSnow);
     buildKresgeOval(this, lawnMat, (x, z) => macro(x, z, grassC, 0.32));
     const turf = new Acc(true, GT.turf.size), track = new Acc(true, GT.grass.size);
     for (const p of d.P) {
@@ -1726,6 +1729,7 @@ export class World {
 
   update(dt, t, sky) {
     this.site?.updateNight?.(sky?.nightK ?? 0);
+    if (this.groundSnow && sky) this.groundSnow.value = snowCoverAfter(this.groundSnow.value, sky.snowing, dt);
     const wet = sky?.raining ? 1 : 0;
     if (wet !== this.wetAmount && this.wetMaterials) {
       this.wetAmount = wet;
