@@ -3,7 +3,7 @@ import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
-import { landingDescription } from './map-entry-guidance.js';
+import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1765,7 +1765,8 @@ function drawBigMap() {
     teleport(target.x, target.z, face, true);
     if (face !== undefined) { cam.yaw = face + Math.PI; cam.pitch = 0.10; }
     closeOverlays();
-    arrivalToast(waypoint.name || 'Waypoint', landingDescription(waypoint,waypoint.entry,waypoint.ref));
+    const canEnter = !run && !flight && !photo && !inside && !player.riding && !player.swimming;
+    arrivalToast(waypoint.name || 'Waypoint', waypointArrivalDescription(player,waypoint,canEnter ? findInteraction() : null,canEnter));
   };
 }
 let wpMarker = null;
