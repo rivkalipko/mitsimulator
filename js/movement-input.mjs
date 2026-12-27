@@ -32,3 +32,31 @@ export function keyboardLookAxes(keys, flying, invertY, blocked) {
 export function lookVerticalDelta(delta, invertY) {
   return invertY ? -delta : delta;
 }
+
+// Pointer holds are owned by exactly one pointer. A native keyboard or
+// assistive-technology click (detail 0) is independent from pointer press.
+// Physical clicks are already handled on pointerdown, never a second time.
+export function bindTouchButton(el, { enabled, down, up, activate = down }) {
+  let owner = null;
+  function release(e) {
+    if (owner === null || e && e.pointerId !== owner) return;
+    owner = null;
+    up?.();
+  }
+  el.addEventListener('pointerdown', e => {
+    if (owner !== null || e.button !== 0 || !enabled()) return;
+    e.preventDefault();
+    if (up) {
+      owner = e.pointerId;
+      try { el.setPointerCapture?.(owner); } catch { /* optional capture */ }
+    }
+    down();
+  });
+  for (const type of ['pointerup','pointercancel','pointerleave','lostpointercapture'])
+    el.addEventListener(type, release);
+  el.addEventListener('click', e => {
+    if (e.detail !== 0 || owner !== null || !enabled()) return;
+    activate();
+  });
+  return () => release();
+}
