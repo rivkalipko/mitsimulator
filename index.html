@@ -100,6 +100,13 @@ kbd { font-family: var(--mono); font-size: 11px; line-height: 1; padding: 3px 5p
 .badge.street { background: #3b3f47; }
 .loc-name { font-family: var(--display); font-weight: 700; font-size: 21px; line-height: 1.05; text-transform: uppercase; letter-spacing: 0.02em; overflow-wrap: anywhere; }
 .loc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.waypoint-guide { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 8px; align-items: center; color: var(--fg); min-width: 0; border-top: 1px solid var(--line); padding-top: 6px; }
+.wp-arrow { display: inline-block; font: 700 22px/1 var(--sans); color: #94bfff; text-align:center; }
+.wp-arrow[hidden] { visibility:hidden; display:inline-block !important; }
+.wp-name, .wp-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.wp-name { font-weight: 700; }
+.wp-detail { font: 500 11px var(--mono); color: #a8c9ff; }
+#flightWaypointGuide { position: absolute; top: 100%; margin-top: 6px; max-width: min(260px,70vw); padding: 7px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 3px 12px #16213055; }
 .plate.flash .loc-name { animation: flash 1.2s ease-out; }
 @keyframes flash { from { color: var(--signal); } to { color: var(--fg); } }
 
@@ -336,6 +343,7 @@ input[type="text"] { width: 100%; }
   <div class="plate" id="plate">
     <div class="plate-row"><span id="clock" class="mono">--:--</span><span id="weather" class="muted"></span></div>
     <div class="loc"><span id="locBadge" class="badge place">K</span><div style="min-width:0"><div id="locName" class="loc-name">Killian Court</div><div id="locSub" class="loc-sub">Main Group</div></div></div>
+    <div class="waypoint-guide" id="waypointGuide" hidden><span class="wp-arrow" aria-hidden="true">↑</span><span><span class="wp-name"></span><span class="wp-detail"></span></span></div>
   </div>
   <div class="top-right">
     <button class="icon-btn" id="btnMissions" aria-label="Activities"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 21V4h11l-2 4 2 4H5"/></svg><span class="lbl">Activities</span><kbd>J</kbd></button>
@@ -411,6 +419,7 @@ input[type="text"] { width: 100%; }
 <div id="flight" hidden>
   <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast<br>IJKL look · X level · H hide</span></div>
   <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
+  <div class="waypoint-guide" id="flightWaypointGuide" hidden><span class="wp-arrow" aria-hidden="true">↑</span><span><span class="wp-name"></span><span class="wp-detail"></span></span></div>
 </div>
 <div id="touch" hidden>
   <div class="tbtns flight-buttons">
