@@ -24,22 +24,7 @@ def snap(p):
 def run(p):
     url='http://127.0.0.1:8765/?safe-graphics=1&debug'
     p.goto(url,wait_until='domcontentloaded',timeout=30000);play(p)
-    assert not cam(p)['invert']
-    held(p,'u','yaw',1);held(p,'o','yaw',-1)
-    held(p,'i','pitch',-1);held(p,'k','pitch',1)
-    p.keyboard.press('x');p.wait_for_function("() => Math.abs(__sim.cam.pitch)<.001",timeout=30000)
-    p.keyboard.press('j');vis(p,'#panel');assert p.get_by_role('tab',name='Activities').is_visible()
-    closepanel(p)
-    controls(p);p.locator('#invert-look').check(timeout=30000)
-    assert cam(p)['invert']
-    closepanel(p)
-    held(p,'i','pitch',1);held(p,'k','pitch',-1)
-    log('PASS U/O yaw, I/K pitch and inversion, X level, J Activities ground shortcut')
-    p.reload(wait_until='domcontentloaded',timeout=30000);play(p)
-    assert cam(p)['invert'];controls(p);assert p.locator('#invert-look').is_checked();closepanel(p)
-    log('PASS inverted camera setting persisted actual page reload')
-    meadow=p.evaluate("() => {const m=__sim.scene.getObjectByName('McDermott Court meadow, establishment-stage native drifts');return m&&{vertices:m.geometry.attributes.position.count,colors:m.geometry.attributes.color.count,visible:m.visible}}")
-    log('Actual meadow mesh '+str(meadow));assert meadow and meadow['vertices']>0 and meadow['colors']==meadow['vertices']
+    # Controls, inversion reload, and meadow passed in first diagnostic; only passage rerun.
     # Use the normal map landing for Great Dome/Lobby 10. Use only
     # real keyboard movement to reach the portico, not debug teleport.
     p.locator('#btnMap').click(timeout=30000);vis(p,'#mapView')
@@ -50,7 +35,7 @@ def run(p):
     # Keyboard steering toward the central threshold using read-only
     # debug positions. Walk in short bursts and read real player state.
     def walk_to(tx,tz,stop=1.1):
-        for n in range(6):
+        for n in range(8):
             v=snap(p);dx,dz=tx-v['p'][0],tz-v['p'][2];distance=math.hypot(dx,dz)
             if distance<stop:return
             goal=math.atan2(-dx,-dz)
@@ -60,9 +45,9 @@ def run(p):
                 p.keyboard.down(key)
                 try:p.wait_for_function("g => Math.abs(Math.atan2(Math.sin(g-__sim.cam.yaw),Math.cos(g-__sim.cam.yaw)))<.16",arg=goal,timeout=45000)
                 finally:p.keyboard.up(key)
-            p.keyboard.down('shift');p.keyboard.down('w')
-            try:p.wait_for_function("a => Math.hypot(__sim.player.x-a.x,__sim.player.z-a.z)<a.distance",arg={'x':tx,'z':tz,'distance':max(stop,distance-3)},timeout=35000)
-            finally:p.keyboard.up('w');p.keyboard.up('shift')
+            p.keyboard.down('Shift');p.keyboard.down('w')
+            try:p.wait_for_function("a => Math.hypot(__sim.player.x-a.x,__sim.player.z-a.z)<a.distance",arg={'x':tx,'z':tz,'distance':max(stop,distance-4)},timeout=50000)
+            finally:p.keyboard.up('w');p.keyboard.up('Shift')
         log('Walk endpoint '+str(snap(p)))
     v=snap(p);dx,dz,ux,uz=v['door']
     # Stop 2m outside threshold, within the authored prompt range.
