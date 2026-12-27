@@ -16,6 +16,7 @@ import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
+import { resolvePrecipitation } from './rain.js';
 import { Sky, cambridgeNow, seasonFor, weatherFor, tempAt, sunPosition } from './sky.js';
 import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
@@ -78,7 +79,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('mitsim:' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
-const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', rain: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
 // A failed initial high-quality frame can evict the GPU context. The
 // one-retry URL flag is page-scoped, never a persisted preference.
 const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
@@ -147,6 +148,7 @@ function applyQuality() {
   const q = settings.quality;
   R3.setup(scene, camera, q);
   if (inside && corridor) R3.setScene(corridor.scene);
+  sky?.setRainQuality(q);
   sky?.setShadows(q === 'high' ? 4096 : q === 'medium' ? 2048 : 0, q === 'high' ? 180 : 100);
   world?.setWaterQuality(q);
   if (grass) grass.mesh.visible = q === 'high';
@@ -1528,7 +1530,7 @@ function fmtClock(min) {
   const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`;
 }
 let weatherOverride = null;
-function weatherKind() { if (weatherOverride) return weatherOverride; return settings.snow === 'on' ? 'Light snow' : settings.snow === 'off' && weather.kind === 'Light snow' ? 'Overcast' : weather.kind; }
+function weatherKind() { if (weatherOverride) return weatherOverride; return resolvePrecipitation(weather.kind, settings.snow, settings.rain); }
 function updateClock() {
   $('clock').textContent = fmtClock(gameMinutes);
   $('weather').textContent = `${weatherKind()} · ${tempAt(weather, gameMinutes)}°F`;
@@ -1882,6 +1884,7 @@ function renderPanel() {
         <label class="row"><span>Time of day<small>Cambridge time follows the real clock in Massachusetts.</small></span><select id="set-time"><option value="live">Cambridge time (live)</option><option value="cycle">Fast day cycle</option><option value="morning">Morning</option><option value="noon">Midday</option><option value="golden">Golden hour</option><option value="night">Night</option></select></label>
         <label class="row"><span>Night brightness<small>Adjusts outdoor light after sunset.</small></span><select id="set-night"><option value="0.65">Dim</option><option value="1">Standard</option><option value="1.65">Bright</option></select></label>
         <label class="row"><span>Snow<small>Weather is simulated from Boston averages for today's date.</small></span><select id="set-snow"><option value="auto">Match the weather</option><option value="on">Always snow</option><option value="off">Never snow</option></select></label>
+        <label class="row"><span>Rain<small>Simulated precipitation, not live conditions. Always snow takes priority.</small></span><select id="set-rain"><option value="auto">Match the weather</option><option value="on">Always rain</option><option value="off">Never rain</option></select></label>
         <label class="row"><span>Mouse sensitivity</span><select id="set-sens"><option value="0.5">Low</option><option value="1">Normal</option><option value="1.6">High</option><option value="2.4">Very high</option></select></label>
         <label class="row"><span>Minimap points north</span><input type="checkbox" class="switch" id="set-north" ${settings.northUp ? 'checked' : ''}></label>
         <label class="row"><span>Show controls in the corner</span><input type="checkbox" class="switch" id="set-help" ${settings.help ? 'checked' : ''}></label>
@@ -1901,6 +1904,8 @@ function renderPanel() {
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
       $('set-snow').onchange = (e) => { settings.snow = e.target.value; saveSettings(); updateClock(); };
+      $('set-rain').value = settings.rain || 'auto';
+      $('set-rain').onchange = (e) => { settings.rain = e.target.value; saveSettings(); updateClock(); };
       $('set-sens').onchange = (e) => { settings.sens = +e.target.value; saveSettings(); };
       $('set-north').onchange = (e) => { settings.northUp = e.target.checked; saveSettings(); };
       $('set-help').onchange = (e) => { settings.help = e.target.checked; $('help').hidden = !settings.help; saveSettings(); };
@@ -2232,6 +2237,7 @@ function renderScene(dt, view) {
   else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
+  if (inside || world.bcsAtrium?.contains(camera.position)) sky.rain.visible = false;
   if (world.bcsAtrium?.contains(camera.position)) {
     sky.snow.visible = false;
     // The room uses baked light. Match the character to the warm lobby
