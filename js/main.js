@@ -82,6 +82,20 @@ try {
   throw e;
 }
 const renderer = R3.r;
+// A phone/browser can evict a WebGL context when it's backgrounded or under
+// memory pressure. World assets and post-processing targets are not reliably
+// reusable after that, so stop rendering and offer a clean restart.
+let graphicsLost = false;
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  graphicsLost = true;
+  state = 'graphics-lost';
+  canvas.inert = true;
+  if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+  $('title').hidden = true;
+  $('loading').hidden = false;
+  window.showSimulatorLoadError('The graphics context was lost. Reload the page to restart the simulator.');
+});
 const scene = new THREE.Scene();
 const updateSwimSurface = swimmerRipples(scene, WATER_Y);
 const harpoon = new Harpoon(scene);
@@ -323,6 +337,7 @@ async function boot(hot) {
     }
   } while (width !== canvas.width || height !== canvas.height);
 
+  if (graphicsLost) return;
   state = 'title';
   if (h?.playing) startPlay(); else $('title').hidden = false;
   canvas.inert = false;
@@ -2146,6 +2161,7 @@ function renderScene(dt, view) {
 }
 
 function loop(t) {
+  if (graphicsLost) return;
   requestAnimationFrame(loop);
   const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
   const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
