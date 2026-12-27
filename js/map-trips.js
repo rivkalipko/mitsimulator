@@ -13,8 +13,12 @@ export function createMapTripHistory(limit=5) {
       if (!valid(destination)) return;
       previous=valid(origin) && !close(origin,destination)
         ? {x:origin.x,z:origin.z,name:'Previous outdoor stop',preserveLanding:true} : null;
-      const next=copy(destination);
-      recent=[next,...recent.filter(p=>!close(p,next))].slice(0,limit);
+      // The previous stop is a transient return shortcut, not a named trip.
+      // Returning through it must not create another identically labeled row
+      // or replace a known destination (and lose its entrance metadata).
+      const fromReturn = destination.name === 'Previous outdoor stop';
+      const next = fromReturn ? recent.find(p=>close(p,destination)) : copy(destination);
+      if (next) recent=[next,...recent.filter(p=>!close(p,next))].slice(0,limit);
     },
     options() {
       return [...(previous ? [{label:'Previous outdoor stop',place:copy(previous)}] : []),

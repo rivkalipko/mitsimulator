@@ -48,3 +48,30 @@ test('native select starts hidden, refreshes and picks waypoint without travel',
   assert.equal(select.value,'');
   assert.equal(focused,1);
 });
+
+test('using previous outdoor stop never adds a duplicate generic history row',()=>{
+  const history=createMapTripHistory();
+  history.record({x:0,z:0},{x:100,z:0,name:'Lobby 7',entry:{x:100,z:0},ref:'7'});
+  history.record({x:100,z:0},history.options()[0].place);
+  const options=history.options();
+  assert.deepEqual(options.map(p=>p.label),['Previous outdoor stop','Lobby 7']);
+  assert.equal(options[0].place.x,100);
+  assert.equal(options[1].place.ref,'7');
+  assert.deepEqual(options[1].place.entry,{x:100,z:0});
+  history.record({x:0,z:0},options[0].place);
+  assert.deepEqual(history.options().map(p=>p.label),['Previous outdoor stop','Lobby 7']);
+  assert.equal(history.options()[0].place.x,0);
+  assert.equal(history.options()[1].place.ref,'7');
+});
+test('returning to an earlier named destination preserves metadata and recent ordering',()=>{
+  const history=createMapTripHistory(2);
+  const a={x:0,z:0,name:'A',ref:'7',entry:{x:1,z:0}};
+  history.record({x:-100,z:0},a);
+  history.record({x:0,z:0},{x:100,z:0,name:'B'});
+  const returnPoint=history.options()[0].place;
+  history.record({x:100,z:0},returnPoint);
+  const options=history.options();
+  assert.deepEqual(options.map(p=>p.label),['Previous outdoor stop','A','B']);
+  assert.equal(options[1].place.ref,'7');
+  assert.deepEqual(options[1].place.entry,{x:1,z:0});
+});
