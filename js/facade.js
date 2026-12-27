@@ -2,6 +2,7 @@
 // bay width, floor height, window proportions, colors, zoning), so each building looks distinct
 // without any shared texture tiles. Rendered by one MeshStandardMaterial with an injected shader.
 import * as THREE from 'three';
+import { skylineLateMix, skylineLateUniform } from './skyline-night.mjs';
 
 // window types
 export const T = { PUNCHED: 0, RIBBON: 1, CURTAIN: 2, GIANT: 3, GRID: 4, DEEP: 6, GARAGE: 7, PIERS: 8, PLAIN: 9, ARCHED: 10, IRREG: 11, PAVILION: 12 };
@@ -395,6 +396,7 @@ const roomUse = { value: new THREE.Vector3(0.55, 0.72, 0.92) };
 // Approximate schedules for labs, residences and shops. Use an evening that
 // runs past 24:00 so the lighting stays continuous when the clock rolls over.
 export function setWindowTime(minutes) {
+  skylineLateUniform.value = skylineLateMix(minutes);
   const hour = (minutes / 60 + 12) % 24 + 12;
   const fade = (start, end) => THREE.MathUtils.smoothstep(hour, start, end);
   roomUse.value.set(
