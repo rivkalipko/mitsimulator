@@ -1,3 +1,4 @@
+import { releaseMovementInput, releaseMovementPointer } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
@@ -532,13 +533,15 @@ addEventListener('keyup', (e) => {
   keys.delete(e.code);
   if (e.code === 'KeyR') endHarpoon('key');
 });
+// Reset held controls, not the player's momentum or explicitly toggled Run mode.
+function releasePlayerInput() {
+  releaseMovementInput(touch, keys, pressed, $('tRun').classList.contains('on'));
+  $('stick').style.display = 'none';
+  drag = null;
+  if (flight) flight.up = flight.down = false;
+}
 addEventListener('blur', () => {
-  keys.clear(); stowHarpoon();
-  if (flight) {
-    flight.up = flight.down = false;
-    touch.x = touch.y = 0; touch.stickId = touch.lookId = null;
-    $('stick').style.display = 'none';
-  }
+  releasePlayerInput(); stowHarpoon();
 });
 
 function readInput() {
@@ -570,7 +573,7 @@ const lookBy = (dx, dy) => {
   cam.lastLook = time;
 };
 canvas.addEventListener('pointerdown', (e) => {
-  if (state !== 'play') return;
+  if (state !== 'play' || overlayOpen()) return;
   canvas.focus();
   if (e.pointerType === 'touch') {
     showTouch();
@@ -589,7 +592,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (state !== 'play') return;
+  if (state !== 'play' || overlayOpen()) return;
   if (e.pointerType === 'touch') {
     if (e.pointerId === touch.stickId) {
       let dx = e.clientX - touch.ox, dy = e.clientY - touch.oy; const d = Math.hypot(dx, dy); const R = 50;
@@ -603,11 +606,14 @@ canvas.addEventListener('pointermove', (e) => {
   else if (drag) { lookBy(e.clientX - drag.x, e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY; }
 });
 const endPointer = (e) => {
-  if (e.pointerId === touch.stickId) { touch.stickId = null; touch.x = touch.y = 0; $('stick').style.display = 'none'; if (!$('tRun').classList.contains('on')) touch.run = false; }
-  if (e.pointerId === touch.lookId) touch.lookId = null;
-  if (e.pointerType !== 'touch') drag = null;
+  if (releaseMovementPointer(touch, e.pointerId, $('tRun').classList.contains('on'))) $('stick').style.display = 'none';
+  if (drag?.pointerId === e.pointerId) drag = null;
 };
 canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('lostpointercapture', e => {
+  endPointer(e);
+  endHarpoon(e.pointerId);
+});
 addEventListener('pointerup', (e) => endHarpoon(e.pointerId));
 addEventListener('pointercancel', (e) => endHarpoon(e.pointerId));
 document.addEventListener('pointerlockchange', () => {
@@ -625,9 +631,9 @@ function showTouch() {
   updateHarpoonControls();
 }
 if (matchMedia('(pointer: coarse)').matches) touch.active = true;
-const tb = (id, down, up) => { const el = $(id); el.addEventListener('pointerdown', (e) => { e.preventDefault(); down(); }); if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up); } };
+const tb = (id, down, up) => { const el = $(id); el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!overlayOpen()) down(); }); if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up); el.addEventListener('lostpointercapture', up); } };
 tb('tJump', () => { touch.jump = true; touch.jumpPressed = true; }, () => { touch.jump = false; });
-tb('tRun', () => { touch.run = !touch.run; $('tRun').classList.toggle('on', touch.run); });
+tb('tRun', () => { touch.run = !$('tRun').classList.contains('on'); $('tRun').classList.toggle('on', touch.run); });
 tb('tAct', () => interact());
 tb('tBike', () => callBike());
 const touchHarpoon = $('tHarpoon');
@@ -1670,7 +1676,7 @@ function openMap() {
     $('mapSearch').addEventListener('input', () => { resetMapDiscovery(); drawBigMap(); });
   }
   mapProblem = ''; resetMapSearch(); resetMapDiscovery?.(); refreshMapTrips?.();
-  $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
+  $('mapView').hidden = false; releasePlayerInput(); resizeBigMap(); drawBigMap();
   mapFocus.enter();
   trackGame('map_open');
 }
@@ -1885,7 +1891,7 @@ function openPanel(kind, tab) {
   stowHarpoon();
   document.exitPointerLock?.();
   panelFocus.remember();
-  panelKind = kind; keys.clear();
+  panelKind = kind; releasePlayerInput();
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
@@ -2276,6 +2282,7 @@ let audioT = 0, audioEnv = null, mithengeSounded = false;
 let renderedAt, renderedMode, sceneElapsed = 0;
 let last, hudT = 0, waypointGuideT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { releasePlayerInput(); stowHarpoon(); }
   last = undefined;
   renderedAt = undefined; renderedMode = undefined; sceneElapsed = 0;
   fpsAcc = 0; fpsN = 0;
