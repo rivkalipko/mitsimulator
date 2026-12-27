@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { hash1, offsetRing, WATER_Y } from './world.js';
+import { rebuildMovingCells, movingCandidates, sweepMoving } from './moving-vehicle-index.mjs';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
 import { makeTrafficLighting } from './traffic-lighting.js';
 import { forwardGap, safeTravel, entryClear } from './traffic-queue.mjs';
@@ -192,6 +193,7 @@ export class Traffic {
     this.wsum = this.weights.reduce((a, b) => a + b, 0);
     this.cars = [];
     this.parkedCells = new Map();
+    this.movingCells = new Map();
     const perKind = { sedan: Math.floor(count * 0.55), suv: Math.floor(count * 0.28), van: Math.floor(count * 0.12), bus: Math.max(2, Math.floor(count * 0.05)) };
     for (const k of kinds) {
       const m = carKind(k); const n = perKind[k];
@@ -218,6 +220,7 @@ export class Traffic {
     this.focus = { x: 0, z: 0 };
     this.lanes = this.roads.map(() => [new Set(), new Set()]);
     for (const c of this.cars) { this.spawn(c, true); this.pos(c, c); }
+    rebuildMovingCells(this.movingCells, this.cars);
   }
   addParked(positions, name) {
     const group = new THREE.Group(); group.name = `Parked cars: ${name}`;
@@ -436,6 +439,7 @@ export class Traffic {
       if (nextLane !== lane) { lane.delete(c); nextLane.add(c); }
       c.x = P.x; c.z = P.z; c.y = P.y; c.hx = P.hx; c.hz = P.hz;
     }
+    rebuildMovingCells(this.movingCells, this.cars);
     // write instance matrices
     let wi = 0;
     for (const c of this.cars) {
@@ -496,7 +500,10 @@ export class Traffic {
   carAt(x, z, r = 0.5, y = 0, height = 1.75, heading) {
     const point = { x, z };
     const actor = actorFootprint(r, heading);
-    for (const car of this.cars) if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
+    for (const i of movingCandidates(this.movingCells, point, point, actor.reach)) {
+      const car = this.cars[i];
+      if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
+    }
     for (const car of this.parkedNear(point, point, actor.reach)) if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
     return null;
   }
@@ -522,7 +529,18 @@ export class Traffic {
     let hit = null;
     for (let pass = 0; pass < 3; pass++) {
       let moved = false;
-      for (const car of [...this.cars, ...this.parkedNear(prev, pos, actor.reach)]) {
+      // The original pass snapshots parked candidates before moving contacts.
+      const parked = [...this.parkedNear(prev, pos, actor.reach)];
+      const movingHit = sweepMoving(this.movingCells, this.cars, pos, prev, actor.reach, car => {
+        const contact = vehicleContact(car.kind, car, pos, prev, y, actor, height);
+        if (contact) {
+          pos.x += contact.nx * contact.correction;
+          pos.z += contact.nz * contact.correction;
+        }
+        return contact;
+      });
+      if (movingHit) { hit = movingHit; moved = true; }
+      for (const car of parked) {
         const contact = vehicleContact(car.kind, car, pos, prev, y, actor, height);
         if (!contact) continue;
         pos.x += contact.nx * contact.correction;
