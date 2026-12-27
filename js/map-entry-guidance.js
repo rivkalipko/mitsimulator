@@ -16,9 +16,20 @@ export function atModeledEntry(point, entry) {
     (entry.maxY == null || point.y<entry.maxY) &&
     (entry.level == null || Math.abs(point.y-entry.level)<entry.tolerance));
 }
-export function landingDescription(point, entry, ref) {
-  if (atModeledEntry(point,entry)) return entry.title+' · Use Action / E to '+entry.action;
+export function landingDescription(point, entry, ref, canEnter = false) {
+  if (atModeledEntry(point,entry)) return canEnter ? entry.title+' · Use Action / E to '+entry.action : entry.title+' · Modeled entrance; check the Action prompt.';
   if (entry) return 'Outdoor stop near '+entry.title+'; walk closer to use the entrance.';
   if (ref) return 'Outdoor viewing point near Building '+ref+'; interior access not implied.';
   return 'Outdoor waypoint.';
+}
+
+// Arrival may be relocated by teleport's final parked-car/traffic guard.
+// Keep the selected target and describe the actual ground position instead.
+export function waypointArrivalDescription(player, waypoint, interaction, compatible) {
+  const expectedPrompt = waypoint.ref === '7' ? 'Enter Lobby 7 and the Infinite Corridor' :
+    waypoint.ref === '46' ? 'Enter the Building 46 atrium' : null;
+  const canEnter = compatible && interaction?.key === 'E' && expectedPrompt && interaction.text === expectedPrompt;
+  const moved = Math.hypot(player.x-waypoint.x,player.z-waypoint.z) > .5;
+  if (moved && !atModeledEntry(player,waypoint.entry)) return 'Arrived nearby; follow your waypoint to the selected spot.';
+  return landingDescription(player,waypoint.entry,waypoint.ref,canEnter);
 }
