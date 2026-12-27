@@ -2,7 +2,7 @@ import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
-import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVerticalDelta } from './movement-input.mjs';
+import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVerticalDelta, bindTouchButton } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
@@ -436,6 +436,8 @@ function startMinutes() {
 
 // ------------------------------------------------------------------ input
 const keys = new Set(), pressed = new Set();
+const touchButtonReleases = [];
+let flightPulse = { up:0, down:0 };
 const touch = { active: false, x: 0, y: 0, run: false, jump: false, jumpPressed: false, stickId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
 const overlayOpen = () => !$('panel').hidden || !$('mapView').hidden;
 let harpoonTrigger = null;
@@ -499,7 +501,7 @@ function endHarpoon(trigger) {
 addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { if (e.code === 'Escape') e.target.blur(); return; }
-  if ((e.code === 'Space' && e.target === touchHarpoon) || (['Space', 'Enter'].includes(e.code) && e.target.closest?.('#photoTools'))) return;
+  if (['Space', 'Enter'].includes(e.code) && e.target.closest?.('#touch button, #photoTools button, #photoTools a')) return;
   if (state !== 'play' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (overlayOpen()) {
     if (e.code === 'Escape') closeOverlays();
@@ -543,6 +545,8 @@ addEventListener('keyup', (e) => {
 });
 // Reset held controls, not the player's momentum or explicitly toggled Run mode.
 function releasePlayerInput() {
+  for (const release of touchButtonReleases) release();
+  flightPulse.up = flightPulse.down = 0;
   releaseMovementInput(touch, keys, pressed, $('tRun').classList.contains('on'));
   $('stick').style.display = 'none';
   drag = null;
@@ -643,9 +647,14 @@ function showTouch() {
   updateHarpoonControls();
 }
 if (matchMedia('(pointer: coarse)').matches) touch.active = true;
-const tb = (id, down, up) => { const el = $(id); el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!overlayOpen()) down(); }); if (up) { el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up); el.addEventListener('lostpointercapture', up); } };
-tb('tJump', () => { touch.jump = true; touch.jumpPressed = true; }, () => { touch.jump = false; });
-tb('tRun', () => { touch.run = !$('tRun').classList.contains('on'); $('tRun').classList.toggle('on', touch.run); });
+const tb = (id, down, up, activate) => {
+  const el = $(id);
+  const enabled = () => state === 'play' && !overlayOpen() && !photo &&
+    (id.startsWith('fly') ? !!flight : !flight);
+  touchButtonReleases.push(bindTouchButton(el, {enabled, down, up, activate}));
+};
+tb('tJump', () => { touch.jump = true; touch.jumpPressed = true; }, () => { touch.jump = false; }, () => { touch.jumpPressed = true; });
+tb('tRun', () => { touch.run = !$('tRun').classList.contains('on'); $('tRun').classList.toggle('on', touch.run); $('tRun').setAttribute('aria-pressed', String(touch.run)); });
 tb('tAct', () => interact());
 tb('tBike', () => callBike());
 const touchHarpoon = $('tHarpoon');
@@ -2205,10 +2214,13 @@ function toggleFlight() {
     resize();
   }
   keys.clear(); pressed.clear();
+  for (const release of touchButtonReleases) release();
+  flightPulse.up = flightPulse.down = 0;
   touch.jump = touch.jumpPressed = touch.run = false;
   touch.stickId = touch.lookId = null;
   $('stick').style.display = 'none';
   $('tRun').classList.remove('on');
+  $('tRun').setAttribute('aria-pressed', 'false');
   $('flight').hidden = !flight;
   $('touch').classList.toggle('flying', !!flight);
   $('touch').hidden = !touch.active;
@@ -2217,7 +2229,7 @@ function toggleFlight() {
 }
 $('exitFlight').onclick = toggleFlight;
 for (const [id, direction] of [['flyUp', 'up'], ['flyDown', 'down']]) {
-  tb(id, () => { if (flight) flight[direction] = true; }, () => { if (flight) flight[direction] = false; });
+  tb(id, () => { if (flight) flight[direction] = true; }, () => { if (flight) flight[direction] = false; }, () => { flightPulse[direction] = .24; });
 }
 tb('flyFast', () => {
   if (!flight) return;
@@ -2304,7 +2316,11 @@ function updateCamera(dt, view) {
   if (flight) {
     const turn = keyboardLookAxes(keys, true, settings.invertLookY, overlayOpen());
     flight.look(turn.x, turn.y, dt);
-    flight.update(camera, world, readInput(), keys.has('KeyQ'), dt);
+    const input = readInput();
+    if (!overlayOpen() && flightPulse.up > 0) input.jumpHeld = true;
+    flight.update(camera, world, input, keys.has('KeyQ') || (!overlayOpen() && flightPulse.down > 0), dt);
+    flightPulse.up = Math.max(0, flightPulse.up - dt);
+    flightPulse.down = Math.max(0, flightPulse.down - dt);
     const height = Math.round(camera.position.y) + ' m';
     if ($('flightHeight').textContent !== height) $('flightHeight').textContent = height;
     return;
