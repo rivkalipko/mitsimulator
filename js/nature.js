@@ -1,3 +1,4 @@
+import { applySnowCover } from './snow-cover.mjs';
 // Trees (instanced leaf-card crowns with wind) and a field of grass tufts that follows the player.
 import * as THREE from 'three';
 import { hash1 } from './world.js';
@@ -472,6 +473,7 @@ export class GrassField {
     const base = new THREE.Color('#819352').multiply(world.grassTint);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     windify(mat, windAmount, 'grass');
+    if (world.groundSnow) applySnowCover(mat, world.groundSnow);
     this.mesh = new THREE.InstancedMesh(g, mat, count);
     this.mesh.name = 'Grass tufts';
     this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.count = 0; this.mesh.layers.set(1);
