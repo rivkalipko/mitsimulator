@@ -1,5 +1,6 @@
 // Procedural textures: building facades (albedo, relief normals, roughness/metalness, night lights),
 // ground surfaces, foliage and small decals. Everything is drawn on canvases at load time.
+import { HOCKFIELD_TILE_METRES, HOCKFIELD_COLORS } from './hockfield-pavers.mjs';
 import * as THREE from 'three';
 
 let seed = 1337;
@@ -559,6 +560,24 @@ export function makeGround(quality) {
     speckle(g, S, S, 15000, ['#5c4136', '#c08a75'], [1, 2], 0.25);
     blotches(g, S, S, 30, 'rgba(40,30,25,1)', [20, 90], 0.1);
     res.pavers = { map: tex(c), normalMap: tex(heightToNormal(hc, S / 2, 2.5), { srgb: false }), size: 3 };
+  }
+  // Hockfield Court: gray concrete unit pavers, in a 6x12 inch running
+  // bond. Use a modest tile; the normal and albedo seams align exactly.
+  {
+    seed = 247; const s = S / 2, [c,g] = cv(s), [hc,h] = cv(s);
+    const bw=s/10, bh=s/20, gap=s*.0027;
+    g.fillStyle='#777770'; g.fillRect(0,0,s,s); h.fillStyle='#505050'; h.fillRect(0,0,s,s);
+    for(let row=0;row<20;row++) for(let col=0;col<10;col++){
+      const x=(col-(row%2)*.5)*bw,y=row*bh;
+      const color=jitter(HOCKFIELD_COLORS[(rnd()*HOCKFIELD_COLORS.length)|0],.075);
+      // Repeat wrapped half pavers with the very same color and normal.
+      for(const xx of [x,x+s]){
+        g.fillStyle=color; g.fillRect(xx+gap,y+gap,bw-2*gap,bh-2*gap);
+        h.fillStyle='#999999'; h.fillRect(xx+gap,y+gap,bw-2*gap,bh-2*gap);
+      }
+    }
+    speckle(g,s,s,5000,['#77746b','#bbb9af'],[1,1.6],.15);
+    res.hockfieldPavers={map:tex(c),normalMap:tex(heightToNormal(hc,s/2,2.5),{srgb:false}),size:HOCKFIELD_TILE_METRES};
   }
   // flat roofing membrane with gravel, 8 m tile
   {
