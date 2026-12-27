@@ -61,11 +61,12 @@ export function mapLanding(world, traffic, x, z, place) {
       if (bridge?.onDeck(px, pz)) {
         if (Math.abs(bridge.offsetAt(px, pz)) < BRIDGE_CURB.distance + .65) continue;
       } else if (lanes.near(px, pz, .42, false)) continue;
-      if (Math.abs(world.groundAt(px, pz, y) - y) > .15) continue;
+      const landedY = world.groundAt(px, pz, y);
+      if (Math.abs(landedY - y) > .15) continue;
       // Stand far enough back to see the building. Prefer an unobstructed
       // camera arm and a paved walkway over an equally close patch of turf.
       let cost = r;
-      const atEntry = atModeledEntry({x:px,z:pz,y}, place?.entry);
+      const atEntry = atModeledEntry({x:px,z:pz,y:landedY}, place?.entry);
       // Revalidating an already selected point should not relocate it
       // unless the original point has become blocked.
       const preserve = r === 0 && place?.preserveLanding && (!place.entry || atEntry);
@@ -83,7 +84,7 @@ export function mapLanding(world, traffic, x, z, place) {
       if (place?.entry && !atEntry) cost += 12;
       if (cost >= score || !connected(px, pz, y)) continue;
       score = cost;
-      best = { x: px, z: pz, y };
+      best = { x: px, z: pz, y: landedY };
       if ((!building && !place?.entry) || preserve || r === 0 && cost === 0) return best;
     }
   }
