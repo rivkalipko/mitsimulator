@@ -29,3 +29,13 @@ test('shared snow uniform retains material hooks and stable coordinates', () => 
   assert.match(shader.fragmentShader, /if \(uGroundSnow > 0\.001\)/);
   assert.match(shader.fragmentShader, /mix\(diffuseColor\.rgb/);
 });
+
+// GLSL reserves the tessellation qualifier `patch`, including WebGL 2.
+test('snow GLSL avoids reserved tessellation qualifier', () => {
+  const material = { onBeforeCompile() {}, customProgramCacheKey() { return 'base'; } };
+  applySnowCover(material, { value: 0 });
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>' };
+  material.onBeforeCompile(shader, null);
+  assert.doesNotMatch(shader.fragmentShader, /\\bpatch\\b/);
+  assert.match(shader.fragmentShader, /float driftThreshold/);
+});

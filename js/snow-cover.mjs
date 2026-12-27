@@ -27,10 +27,10 @@ export function applySnowCover(material, cover) {
         if (uGroundSnow > 0.001) {
           // Broad, world-stable drifts rather than camera-relative noise.
           vec2 p = vGroundSnowXZ;
-          float patch = .48 + .23*sin(p.x*.59 + sin(p.y*.39))
+          float driftThreshold = .48 + .23*sin(p.x*.59 + sin(p.y*.39))
                        + .18*sin(p.y*.93 + p.x*.21)
                        + .08*sin(p.x*2.3 - p.y*1.7);
-          float layer = smoothstep(patch - .13, patch + .11, uGroundSnow);
+          float layer = smoothstep(driftThreshold - .13, driftThreshold + .11, uGroundSnow);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.83,.88,.92), layer*.90);
         }
       `);
