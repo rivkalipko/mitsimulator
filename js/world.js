@@ -1,4 +1,5 @@
 import { wetPaving } from './rain.js';
+import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs';
 // World: turns campus.json (projected OpenStreetMap data) into meshes, and answers
 // physical questions about the world (ground height, wall collisions, water, names).
 import * as THREE from 'three';
@@ -11,6 +12,7 @@ import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './riv
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { mccormickFins } from './mccormick-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { domeTier } from './rotunda.js';
@@ -52,6 +54,7 @@ const BUILDING_10_SETBACK = [
   17.745, -35.202, 10.975, -32.223, -4.534, -25.761,
 ];
 const SHORE_REACH = 18;
+const LOW_RIVER_DAY = new THREE.Color(0x405b63);
 const WATER_NIGHT_COLOR = new THREE.Color('#192f41');
 const RIVERBED_DAY = new THREE.Color('#244954');
 const RIVERBED_NIGHT = new THREE.Color('#070f14');
@@ -283,6 +286,13 @@ const RIVER_SHADING = /* glsl */`
   float edge = (1.0 - smoothstep(1.5, 6.5, shore)) * smoothstep(0.72, 1.0, crest) * breaks;
   vec3 crestColor = mix(vec3(0.23, 0.31, 0.29), vec3(0.021, 0.032, 0.038), riverNight);
   outgoingLight = mix(outgoingLight, crestColor, edge * chopFade * mix(0.18, 0.37, riverWind));
+  // Localized impact crests fade before becoming subpixel. No added draw
+  // or texture sampling; clear/distant fragments skip the ring math.
+  if (riverRain > .002 && footprint < .23 && distance < 75.0) {
+    float ring = riverRainRing(river, time * 1.8, footprint);
+    float ringFade = (1.0 - smoothstep(.08, .23, footprint)) * (1.0 - smoothstep(28.0, 75.0, distance));
+    outgoingLight = mix(outgoingLight, crestColor, ring * ringFade * riverRain * .28);
+  }
   float transmission = riverTransmission(distance, worldToEye.y) * (1.0 - reflectance);
   float surfaceAlpha = 1.0 - transmission;
   // Transmission replaces just the body color; keep the reflected skyline,
@@ -1035,6 +1045,12 @@ export class World {
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
+      // Shallow limestone fins on the McCormick towers, above the shared podium.
+      // Reuse the tile trim batch; this adds no material or draw calls and no ground obstacle.
+      if (b.ref === 'W4' && !src.streetFacade) {
+        for (const fin of mccormickFins(b.ring, b.base, b.wallTop, s.bayW))
+          addBox(t.trim, fin.x, fin.y, fin.z, fin.width, fin.height, fin.depth, fin.yaw, s.wall);
+      }
       if (boston && s.ground === FG.HOUSE && b.base < 0.5 && b.wallTop > 7 && b.wallTop < 26) this.addBows(t, b, s, i, bays);
       for (const h of b.holes) t.fac.walls(h, b.base, b.wallTop, s, -1);
       const holes = src.o || null;
@@ -1408,6 +1424,7 @@ export class World {
       material.uniforms.shoreTransform = { value: shore.transform };
       material.uniforms.riverWind = { value: 0.35 };
       material.uniforms.riverNight = { value: 0 };
+      material.uniforms.riverRain = { value: 0 };
       material.uniforms.riverMirrorVisible = { value: 0 };
       material.uniforms.riverSkyColor = { value: new THREE.Color('#7e8f9a') };
       const inView = riverReflectionView(this.data.W, WATER_Y, pip);
@@ -1424,6 +1441,8 @@ export class World {
           uniform vec4 shoreTransform;
           uniform float riverWind;
           uniform float riverNight;
+          uniform float riverRain;
+          ${RAIN_RINGS}
           uniform float riverMirrorVisible;
           uniform vec3 riverSkyColor;
           ${RIVER_MIRROR}
@@ -1723,9 +1742,11 @@ export class World {
       }
     }
     if (this.riverbedMaterial && sky) this.riverbedMaterial.color.copy(RIVERBED_DAY).lerp(RIVERBED_NIGHT, sky.nightK);
+    this.riverRain = riverRainAmount(this.riverRain ?? 0, !!sky?.raining, dt);
     if (this.water?.visible) {
       const u = this.water.material.uniforms;
       u.time.value += dt * 0.55;
+      u.riverRain.value = this.riverRain;
       if (sky) {
         u.sunDirection.value.copy(sky.lightDir || sky.u.sunDir.value).normalize();
         u.sunColor.value.copy(sky.sun.color).multiplyScalar(Math.min(1, sky.sun.intensity / 2.5));
@@ -1734,7 +1755,12 @@ export class World {
         u.riverSkyColor.value.copy(sky.u.fogColor.value).multiplyScalar(.85);
         u.riverWind.value = 0.22 + 0.68 * sky.cloud;
       }
-    } else if (this.simpleWater?.visible) { this.waterNormal.offset.x = t * 0.004; this.waterNormal.offset.y = t * 0.0025; }
+    } else if (this.simpleWater?.visible) {
+      this.waterNormal.offset.x = t * 0.004; this.waterNormal.offset.y = t * 0.0025;
+      const material = this.simpleWater.material;
+      material.roughness = lowRiverRoughness(this.riverRain);
+      if (sky) material.color.copy(LOW_RIVER_DAY).lerp(WATER_NIGHT_COLOR, sky.nightK);
+    }
   }
   // Back Bay swell fronts: round bows and angled bays climbing the street faces of the rowhouses
   addBows(t, b, s, i, out) {

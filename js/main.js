@@ -18,6 +18,7 @@ import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
 import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
+import { createDialoguePicker } from './dialogue.mjs';
 import { nearbyShore, isShoreLand } from './shore-guide.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
@@ -967,6 +968,7 @@ function updateTim(dt) {
 
 // ------------------------------------------------------------------ interactions
 let interactTarget = null;
+const pickDialogue = createDialoguePicker(LINES);
 function setInside(v) {
   if (v) stowHarpoon();
   inside = v;
@@ -1063,7 +1065,7 @@ function findInteraction() {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
-    if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = LINES[Math.floor(Math.random() * LINES.length)]; } };
+    if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = pickDialogue(near, { inside: true, activity: !!run }); } };
     return null;
   }
   if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
@@ -1090,9 +1092,7 @@ function findInteraction() {
 function interact() { if (state !== 'play' || overlayOpen()) return; const t = findInteraction(); if (t && t.act) t.act(); }
 function talkTo(n) {
   n.talkT = 5.5;
-  let line = LINES[Math.floor(Math.random() * LINES.length)];
-  if (!run && Math.random() < 0.18) line = 'Free food just got posted. Want to race me? Open Activities with J.';
-  n.bubble = line;
+  n.bubble = pickDialogue(n, { activity: !!run, weather: weatherKind(), jog: !!n.jog, seated: !!n.sit });
 }
 function talkTim() {
   timState.talkT = 4.5; timState.bubble = TIM_LINES[Math.floor(Math.random() * TIM_LINES.length)];
