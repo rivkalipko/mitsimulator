@@ -1,0 +1,34 @@
+// Render less often behind menus, and keep at most one submitted frame in flight.
+export const backgroundFrameInterval = (view, overlay) =>
+  view === 'customize' ? 1000 / 20 : overlay ? 100 : view === 'title' ? 1000 / 15 : 0;
+
+export class FrameGate {
+  constructor(gl) {
+    this.gl = gl;
+    this.pending = null;
+    this.last = -Infinity;
+    this.mode = '';
+  }
+  ready(t, view, overlay) {
+    const gl = this.gl;
+    if (gl.isContextLost()) return false;
+    const mode = view + ':' + Boolean(overlay);
+    if (mode === this.mode && t - this.last < backgroundFrameInterval(view, overlay)) return false;
+    if (this.pending) {
+      const status = gl.clientWaitSync(this.pending, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED) return false;
+      // A failed/unsupported fence must not prevent a functioning GPU from rendering.
+      gl.deleteSync(this.pending);
+      this.pending = null;
+    }
+    return true;
+  }
+  submitted(t, view, overlay) {
+    this.last = t;
+    this.mode = view + ':' + Boolean(overlay);
+    const gl = this.gl;
+    if (gl.isContextLost() || !gl.fenceSync) return;
+    this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (this.pending) gl.flush();
+  }
+}
