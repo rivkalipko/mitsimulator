@@ -1,4 +1,4 @@
-// Render less often behind menus, and keep at most one submitted frame in flight.
+// Render less often behind menus, and keep at most one decorative frame in flight.
 export const backgroundFrameInterval = (view, overlay) =>
   view === 'customize' ? 1000 / 20 : overlay ? 100 : view === 'title' ? 1000 / 15 : 0;
 
@@ -9,9 +9,17 @@ export class FrameGate {
     this.last = -Infinity;
     this.mode = '';
   }
+  reset() {
+    if (this.pending) this.gl.deleteSync(this.pending);
+    this.pending = null;
+    this.last = -Infinity;
+    this.mode = '';
+  }
   ready(t, view, overlay) {
     const gl = this.gl;
     if (gl.isContextLost()) return false;
+    // Active gameplay follows its original uncapped render cadence.
+    if (!backgroundFrameInterval(view, overlay)) { this.reset(); return true; }
     const mode = view + ':' + Boolean(overlay);
     if (mode === this.mode && t - this.last < backgroundFrameInterval(view, overlay)) return false;
     if (this.pending) {
@@ -27,7 +35,7 @@ export class FrameGate {
     this.last = t;
     this.mode = view + ':' + Boolean(overlay);
     const gl = this.gl;
-    if (gl.isContextLost() || !gl.fenceSync) return;
+    if (!backgroundFrameInterval(view, overlay) || gl.isContextLost() || !gl.fenceSync) return;
     this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (this.pending) gl.flush();
   }
