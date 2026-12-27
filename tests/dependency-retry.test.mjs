@@ -5,11 +5,12 @@ import { runInNewContext } from 'node:vm';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const map = html.match(/<script id="simulatorImportMap" type="application\/json">([\s\S]*?)<\/script>/)[1];
+const manifest = html.match(/<script id="simulatorLocalRelease" type="application\/json">([^<]+)<\/script>/)[1];
 const boot = html.match(/<script id="simulatorDependencyBoot">([\s\S]*?)<\/script>/)[1];
 
 function setup(href) {
   const el = {
-    simulatorImportMap: {textContent: map}, loadText: {textContent: ''},
+    simulatorImportMap: {textContent: map}, simulatorLocalRelease: {textContent: manifest}, loadText: {textContent: ''},
     loadRetry: {hidden: true}
   };
   const installed = [], replaces = [], errors = [];
@@ -25,6 +26,8 @@ test('module boot installs exactly one pinned provider map before main', () => {
   const primary = setup('https://rivka.me/mitsimulator/');
   const secondary = setup('https://rivka.me/mitsimulator/?alternate-cdn=1');
   const original = JSON.parse(map).imports;
+  const {version, modules} = JSON.parse(manifest);
+  for (const path of modules) original['./'+path] = './'+path+'?v='+version;
   for (const state of [primary, secondary]) {
     assert.equal(state.installed.length, 1);
     assert.equal(state.installed[0].type, 'importmap');
