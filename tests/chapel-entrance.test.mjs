@@ -20,7 +20,13 @@ const three = new SyntheticModule(['Color','SRGBColorSpace'], function() {
   this.setExport('Color',Color); this.setExport('SRGBColorSpace','srgb');
 });
 const module = new SourceTextModule(readFileSync(new URL('../js/specs.js', import.meta.url),'utf8'));
-await module.link(specifier => specifier === 'three' ? three : facade);
+const ashdown = new SourceTextModule(readFileSync(new URL('../js/ashdown-facade.mjs', import.meta.url),'utf8'));
+await module.link(specifier => {
+  if (specifier === 'three') return three;
+  if (specifier === './ashdown-facade.mjs') return ashdown;
+  if (specifier === './facade.js') return facade;
+  throw new Error('Unexpected spec module: '+specifier);
+});
 await module.evaluate();
 const { specFor } = module.namespace;
 const data = JSON.parse(readFileSync(new URL('../campus.json',import.meta.url),'utf8'));
