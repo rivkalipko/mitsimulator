@@ -1,6 +1,7 @@
 // Sky (Preetham scattering + procedural clouds + stars + moon), sun/moon light with stable
 // shadows, fog, environment lighting, snow, and a simulated Cambridge clock + weather.
 import * as THREE from 'three';
+import { dailyWeatherKind, makeRainField, rainCount, stepRain } from './rain.js';
 
 const D2R = Math.PI / 180;
 const LAT = 42.36, LON = -71.09;
@@ -30,8 +31,7 @@ export function weatherFor(now) {
   const offset = (rnd() - 0.5) * 12;
   const r = rnd();
   const cold = hi + offset < 40;
-  let kind = r < 0.36 ? 'Clear' : r < 0.66 ? 'Partly cloudy' : r < 0.86 ? 'Overcast' : cold ? 'Light snow' : 'Partly cloudy';
-  if ((now.m >= 12 || now.m <= 2) && r > 0.75) kind = 'Light snow';
+  const kind = dailyWeatherKind(now.m, r, cold);
   return { kind, lo: lo + offset, hi: hi + offset };
 }
 export function tempAt(w, minutes) {
@@ -81,7 +81,7 @@ export function moonPosition(minutes, now) {
   ).normalize();
 }
 
-const CLOUD = { Clear: 0.16, 'Partly cloudy': 0.42, Overcast: 0.86, 'Light snow': 0.92 };
+const CLOUD = { Clear: 0.16, 'Partly cloudy': 0.42, Overcast: 0.86, 'Light snow': 0.92, 'Light rain': 0.94 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const SKY_VERT = /* glsl */`
@@ -253,6 +253,16 @@ export class Sky {
     const flake = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.65)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
     this.snow = new THREE.Points(sgeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, map: flake, transparent: true, opacity: 0.95, depthWrite: false }));
     this.snow.frustumCulled = false; this.snow.visible = false; this.snowReady = false; scene.add(this.snow);
+    // Rain uses a fixed buffer and quality-dependent visible count. No texture,
+    // material changes or particle work in dry weather.
+    const rainField = makeRainField(rainCount('high'));
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainField.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    this.rainSpeeds = rainField.speeds;
+    this.rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xb3c4d4, transparent: true, opacity: 0.40, depthWrite: false }));
+    this.rain.frustumCulled = false; this.rain.visible = false; this.rainReady = false;
+    this.setRainQuality('high'); scene.add(this.rain);
+    this.raining = false;
     // lighting balance: more direct sun and less flat ambient fill than before, for depth and readable shadows
     this.tune = { sun: 1.08, amb: 0.87, exp: 1.0, env: 0.81 };
     this.cloud = 0; this.elev = 30; this.nightK = 0; this.cloudTime = Math.random() * 500;
@@ -260,6 +270,11 @@ export class Sky {
     this.envScene = new THREE.Scene(); this.envDome = new THREE.Mesh(this.dome.geometry, mat); this.envScene.add(this.envDome);
     this.lastEnv = { elev: 999, cloud: -1 }; this.envRT = null;
     this._c = [0, 0, 0];
+  }
+
+  setRainQuality(quality) {
+    this.rainN = rainCount(quality);
+    this.rain.geometry.setDrawRange(0, this.rainN * 2);
   }
 
   setShadows(size, half = 110) {
@@ -305,8 +320,9 @@ export class Sky {
     const fogC = dayFog.lerp(new THREE.Color('#a39098'), twilight).lerp(nightFog, night);
     u.fogColor.value.copy(fogC);
     this.scene.fog.color.copy(fogC);
-    const snowing = snowMode === 'on' || (snowMode === 'auto' && weatherKind === 'Light snow');
-    this.scene.fog.density = snowing ? 0.0038 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
+    const snowing = weatherKind === 'Light snow';
+    this.raining = weatherKind === 'Light rain';
+    this.scene.fog.density = snowing ? 0.0038 : this.raining ? 0.0012 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
     // lights
     const day = smooth(-2.5, 6, elev);
     const zen = preetham(new THREE.Vector3(0, 1, 0), dir, P, [0, 0, 0]);
@@ -335,6 +351,8 @@ export class Sky {
     // snow
     this.snow.visible = snowing;
     if (snowing) this.updateSnow(camera, dt); else this.snowReady = false;
+    this.rain.visible = this.raining;
+    if (this.raining) this.updateRain(camera, dt, night); else this.rainReady = false;
     // reflections / ambient light from the sky, refreshed when it changes noticeably
     if (Math.abs(elev - this.lastEnv.elev) > 1.2 || Math.abs(cloud - this.lastEnv.cloud) > 0.05) {
       this.lastEnv = { elev, cloud };
@@ -374,6 +392,17 @@ export class Sky {
     sun.target.position.copy(center);
     sun.target.updateMatrixWorld();
     sun.shadow.needsUpdate = true;
+  }
+
+  updateRain(camera, dt, night) {
+    const p = this.rain.position, c = camera.position;
+    const x = c.x, y = c.y - 8, z = c.z;
+    const dx = this.rainReady ? p.x - x : 0, dy = this.rainReady ? p.y - y : 0, dz = this.rainReady ? p.z - z : 0;
+    p.set(x, y, z); this.rainReady = true;
+    const attr = this.rain.geometry.attributes.position;
+    stepRain(attr.array, this.rainSpeeds, this.rainN, dt, dx, dy, dz);
+    attr.needsUpdate = true;
+    this.rain.material.opacity = 0.40 - 0.20 * night;
   }
 
   updateSnow(camera, dt) {

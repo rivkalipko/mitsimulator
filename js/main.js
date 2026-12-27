@@ -1,3 +1,5 @@
+import { chooseFoodDrop } from './food-drops.js';
+import { walkingHeight } from './footpaths.js';
 import { bindPanelTabs } from './panel-tabs.js';
 import { bikeDrive, bikeRecovery, bikeWheelSpeed } from './bike-recovery.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
@@ -16,6 +18,7 @@ import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
+import { resolvePrecipitation } from './rain.js';
 import { Sky, cambridgeNow, seasonFor, weatherFor, tempAt, sunPosition } from './sky.js';
 import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
@@ -78,7 +81,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('mitsim:' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
-const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', rain: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
 // A failed initial high-quality frame can evict the GPU context. The
 // one-retry URL flag is page-scoped, never a persisted preference.
 const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
@@ -147,6 +150,7 @@ function applyQuality() {
   const q = settings.quality;
   R3.setup(scene, camera, q);
   if (inside && corridor) R3.setScene(corridor.scene);
+  sky?.setRainQuality(q);
   sky?.setShadows(q === 'high' ? 4096 : q === 'medium' ? 2048 : 0, q === 'high' ? 180 : 100);
   world?.setWaterQuality(q);
   if (grass) grass.mesh.visible = q === 'high';
@@ -1241,6 +1245,7 @@ function showRunTracker() {
 }
 
 function startRun(id) {
+  if (id === 'food' && (inside || flight || player.swimming)) { toast('Free Food Run', 'Head outdoors onto campus before starting.'); return; }
   if (id === 'mithenge') { watchMIThenge(); return; }
   if (run) endRun(false);
   closeOverlays();
@@ -1260,28 +1265,27 @@ function startRun(id) {
     const kind = HACKS[progress.hacks.length % HACKS.length];
     run = { kind: 'dome', name: 'Hack the Dome', t: 0, countdown: 3, hack: kind, target: { x: gd.cx, z: gd.cz, y: gd.top + 2, label: 'Great Dome' } };
   } else if (id === 'food') {
-    run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null };
-    nextFood();
+    run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null, visited: new Set() };
+    if (!nextFood()) return;
   }
   showRunTracker();
 }
 function nextFood() {
-  const refs = ACTS.foodRefs; let pick = null, spot = null;
-  for (let tries = 0; tries < 60 && !spot; tries++) {
-    const ref = refs[Math.floor(Math.random() * refs.length)]; const g = world.byRef.get(ref);
-    const d = Math.hypot(g.cx - player.x, g.cz - player.z);
-    if (d < (run.got ? 110 : 60) || d > 330) continue;
-    spot = foodSpot(g); pick = g;
+  const drop = chooseFoodDrop(ACTS.foodRefs, run.visited, player, ref => world.byRef.get(ref), foodSpot);
+  if (!drop) {
+    endRun(false, 'No nearby outdoor food drop is available. Try again from central campus.');
+    return false;
   }
-  if (!spot) { const g = world.byRef.get(refs[0]); pick = g; spot = foodSpot(g) || { x: g.cx, z: g.cz + 20 }; }
-  const d = Math.hypot(spot.x - player.x, spot.z - player.z);
+  const {ref, building: pick, spot, distance: d} = drop;
+  run.visited.add(ref);
   const food = FOODS[Math.floor(Math.random() * FOODS.length)];
   run.left = Math.round(16 + d / 4.4); run.food = food;
-  run.target = { x: spot.x, z: spot.z, y: 3.2, label: `Free ${food} · Bldg ${pick.ref}` };
+  run.target = { x: spot.x, z: spot.z, y: spot.y + 3.2, groundY: spot.y, label: `Free ${food} · Bldg ${pick.ref}` };
   run.where = pick.label ? `Building ${pick.ref} (${pick.label})` : `Building ${pick.ref}`;
   if (run.marker) { scene.remove(run.marker); }
-  run.marker = makeMarker(0xffc93c, pizzaBox()); run.marker.position.set(spot.x, 0, spot.z);
+  run.marker = makeMarker(0xffc93c, pizzaBox()); run.marker.position.set(spot.x, spot.y, spot.z);
   toast('Free food list', `Free ${food} outside ${run.where}. ${run.left} seconds before it is gone.`);
+  return true;
 }
 function foodSpot(g) {
   const parts = [...g.parts].filter((p) => p.base < 1).sort((a, b) => b.area - a.area);
@@ -1294,7 +1298,12 @@ function foodSpot(g) {
       const dx = r[j] - r[i], dz = r[j + 1] - r[i + 1]; const len = Math.hypot(dx, dz); if (len < 5) continue;
       const nx = sg * dz / len, nz = -sg * dx / len;
       const x = (r[i] + r[j]) / 2 + nx * 3.2, z = (r[i + 1] + r[j + 1]) / 2 + nz * 3.2;
-      if (!world.solidAt(x, 1, z) && world.isLand(x, z) && world.groundAt(x, z, 1) < 0.6 && !world.collide({ x, z }, 0, 1.2)) return { x, z };
+      const y = walkingHeight(world, x, z, null, 1.2);
+      if (y == null || !world.isLand(x,z) || traffic.carAt(x,z,1.2,y)) continue;
+      // Require clear ground farther out from the building facade.
+      // This avoids courtyards/edges immediately blocked by another wall.
+      if (walkingHeight(world, x+nx*2, z+nz*2, y, .55) == null) continue;
+      return { x, z, y };
     }
   }
   return null;
@@ -1359,7 +1368,7 @@ function updateRun(dt) {
     $('tProg').textContent = `${run.got} of 5 grabbed · ${Math.round(Math.hypot(run.target.x - player.x, run.target.z - player.z))} m away`;
     $('tBar').style.width = (run.got / 5 * 100) + '%';
     if (run.marker?.userData.icon) run.marker.userData.icon.rotation.y += dt * 1.5;
-    if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - 0) < 3) {
+    if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - run.target.groundY) < 2 && !inside && !player.swimming) {
       run.got++;
       if (run.got >= 5) {
         const best = progress.best.food; const nb = !best || run.t < best; if (nb) progress.best.food = run.t; saveProgress(); unlock('food');
@@ -1528,7 +1537,7 @@ function fmtClock(min) {
   const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`;
 }
 let weatherOverride = null;
-function weatherKind() { if (weatherOverride) return weatherOverride; return settings.snow === 'on' ? 'Light snow' : settings.snow === 'off' && weather.kind === 'Light snow' ? 'Overcast' : weather.kind; }
+function weatherKind() { if (weatherOverride) return weatherOverride; return resolvePrecipitation(weather.kind, settings.snow, settings.rain); }
 function updateClock() {
   $('clock').textContent = fmtClock(gameMinutes);
   $('weather').textContent = `${weatherKind()} · ${tempAt(weather, gameMinutes)}°F`;
@@ -1882,6 +1891,7 @@ function renderPanel() {
         <label class="row"><span>Time of day<small>Cambridge time follows the real clock in Massachusetts.</small></span><select id="set-time"><option value="live">Cambridge time (live)</option><option value="cycle">Fast day cycle</option><option value="morning">Morning</option><option value="noon">Midday</option><option value="golden">Golden hour</option><option value="night">Night</option></select></label>
         <label class="row"><span>Night brightness<small>Adjusts outdoor light after sunset.</small></span><select id="set-night"><option value="0.65">Dim</option><option value="1">Standard</option><option value="1.65">Bright</option></select></label>
         <label class="row"><span>Snow<small>Weather is simulated from Boston averages for today's date.</small></span><select id="set-snow"><option value="auto">Match the weather</option><option value="on">Always snow</option><option value="off">Never snow</option></select></label>
+        <label class="row"><span>Rain<small>Simulated precipitation, not live conditions. Always snow takes priority.</small></span><select id="set-rain"><option value="auto">Match the weather</option><option value="on">Always rain</option><option value="off">Never rain</option></select></label>
         <label class="row"><span>Mouse sensitivity</span><select id="set-sens"><option value="0.5">Low</option><option value="1">Normal</option><option value="1.6">High</option><option value="2.4">Very high</option></select></label>
         <label class="row"><span>Minimap points north</span><input type="checkbox" class="switch" id="set-north" ${settings.northUp ? 'checked' : ''}></label>
         <label class="row"><span>Show controls in the corner</span><input type="checkbox" class="switch" id="set-help" ${settings.help ? 'checked' : ''}></label>
@@ -1901,6 +1911,8 @@ function renderPanel() {
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
       $('set-snow').onchange = (e) => { settings.snow = e.target.value; saveSettings(); updateClock(); };
+      $('set-rain').value = settings.rain || 'auto';
+      $('set-rain').onchange = (e) => { settings.rain = e.target.value; saveSettings(); updateClock(); };
       $('set-sens').onchange = (e) => { settings.sens = +e.target.value; saveSettings(); };
       $('set-north').onchange = (e) => { settings.northUp = e.target.checked; saveSettings(); };
       $('set-help').onchange = (e) => { settings.help = e.target.checked; $('help').hidden = !settings.help; saveSettings(); };
@@ -2232,6 +2244,7 @@ function renderScene(dt, view) {
   else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
   const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
+  if (inside || world.bcsAtrium?.contains(camera.position)) sky.rain.visible = false;
   if (world.bcsAtrium?.contains(camera.position)) {
     sky.snow.visible = false;
     // The room uses baked light. Match the character to the warm lobby
