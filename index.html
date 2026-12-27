@@ -242,7 +242,7 @@ input[type="text"] { width: 100%; }
   z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
 #flight button { pointer-events: auto; }
 #flightHeight { font: 500 13px var(--mono); min-width: 7ch; color: var(--signal); }
-#flightKeys { pointer-events: none; }
+#flightKeys { pointer-events: none; line-height: 1.45; }
 #touch.flying :is(.tbtns:not(.flight-buttons), .harpoon-touch), #touch:not(.flying) .flight-buttons { display: none; }
 #touch .flight-buttons { right: var(--gxr); bottom: max(18px, env(safe-area-inset-bottom, 0px)); grid-template-columns: 58px; }
 @media (max-width: 760px), (pointer: coarse) { #flightKeys { display: none; } }
@@ -402,7 +402,7 @@ input[type="text"] { width: 100%; }
 </div>
 
 <div id="flight" hidden>
-  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast · H hide</span></div>
+  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast<br>IJKL look · X level · H hide</span></div>
   <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
 </div>
 <div id="touch" hidden>
@@ -432,6 +432,6 @@ input[type="text"] { width: 100%; }
     retry.hidden = false;
   };
 </script>
-<script type="module" src="js/main.js?v=flight-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
+<script type="module" src="js/main.js?v=flight-key-look-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
 </body>
 </html>
