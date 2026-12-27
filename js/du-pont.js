@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { fieldPaint } from './field-paint.js';
-import { Acc, addFlatPoly, addRibbon } from './world.js';
+import { Acc, addBox, addFlatPoly, addRibbon } from './world.js';
+import { tennisNetLayout, tennisNetSegments } from './tennis-net-layout.mjs';
 
 // The two acrylic banks and intervening concrete entry are clear in the 2025 MassGIS aerial.
 function project(points) {
@@ -45,7 +46,8 @@ function addCourtPaint(acc, p, color) {
 }
 
 export function buildDuPontCourts(world) {
-  const surface = new Acc(), squares = new Acc(), lines = new Acc();
+  const surface = new Acc(), squares = new Acc(), lines = new Acc(), fixtures = new Acc(), netVertices = [];
+  const postColor = new THREE.Color('#474f50'), tape = new THREE.Color('#eeeae0');
   const green = new THREE.Color('#687c66'), blue = new THREE.Color('#55798d');
   for (const apron of APRONS) addFlatPoly(surface, apron, null, 0.073, green);
   addFlatPoly(surface, ENTRY, null, 0.074, new THREE.Color('#b0aea2'));
@@ -54,6 +56,22 @@ export function buildDuPontCourts(world) {
   for (const { p } of courts) {
     addFlatPoly(squares, p, null, 0.075, blue);
     addCourtPaint(lines, p, white);
+    const net = tennisNetLayout(p);
+    if (!net) continue;
+    const y = .077, yaw = Math.atan2(-net.uz, net.ux);
+    for (const sign of [-1,1]) {
+      const [x,z]=net.at(sign*net.half);
+      addBox(fixtures,x,y+1.07/2,z,.10,1.07,.10,yaw,postColor);
+    }
+    // Twelve shallow sections approximate the smooth white top tape.
+    for(let i=0;i<12;i++){
+      const u=-net.half+2*net.half*i/12,v=-net.half+2*net.half*(i+1)/12;
+      const [x,z]=net.at(u),[xx,zz]=net.at(v);
+      fixtures.quad([x,y+net.height(u)-.035,z],[xx,y+net.height(v)-.035,zz],
+        [xx,y+net.height(v)+.035,zz],[x,y+net.height(u)+.035,z],tape);
+    }
+    const segments=tennisNetSegments(net,world.quality);
+    for(let i=0;i<segments.length;i+=2){const [x,z]=net.at(segments[i]);netVertices.push(x,y+segments[i+1],z);}
   }
   const group = new THREE.Group();
   group.name = 'du Pont court paving and lines';
@@ -71,5 +89,14 @@ export function buildDuPontCourts(world) {
     group.add(mesh);
   }
   fieldPaint(group, lines, 'Doubles and service court markings', world.quality);
+  if (!fixtures.empty) {
+    const mesh=new THREE.Mesh(fixtures.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.7,side:THREE.DoubleSide}));
+    mesh.name='du Pont tennis net posts and white tape';group.add(mesh);
+  }
+  if(netVertices.length){
+    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(netVertices,3));
+    const mesh=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:'#343938',transparent:true,opacity:.72,depthWrite:false}));
+    mesh.name='du Pont tennis net mesh';group.add(mesh);
+  }
   world.group.add(group);
 }
