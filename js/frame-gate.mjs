@@ -1,6 +1,6 @@
 // Render less often behind menus, and keep at most one decorative frame in flight.
 export const backgroundFrameInterval = (view, overlay) =>
-  view === 'customize' ? 1000 / 20 : overlay ? 100 : view === 'title' ? 1000 / 15 : 0;
+  view === 'title' ? (overlay ? 100 : 1000 / 15) : view === 'customize' ? 1000 / 20 : 0;
 
 export class FrameGate {
   constructor(gl) {
