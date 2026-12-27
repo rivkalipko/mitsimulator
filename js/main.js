@@ -1,7 +1,10 @@
+import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
 import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
+import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
+import { bindMapKeyboard } from './map-keyboard.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -10,6 +13,7 @@ import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
 import { buildPerson, disposePerson, animatePerson, buildBeaver, buildBike, Cyclists, Crowd, Geese, LINES, TIM_LINES, turn, LOOK_OPTIONS, buildHackProp } from './actors.js';
 import { Flight } from './flight.js';
+import { createPanelFocus } from './panel-focus.js';
 import { Renderer } from './render.js';
 import { Trees, GrassField, windTime } from './nature.js';
 import { buildLandmarks, LANDMARK_REFS } from './landmarks.js';
@@ -66,10 +70,15 @@ const store = {
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
 const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+// A failed initial high-quality frame can evict the GPU context. The
+// one-retry URL flag is page-scoped, never a persisted preference.
+const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
+let fallbackOriginalQuality = safeGraphics ? settings.quality : null;
+if (safeGraphics) settings.quality = 'low';
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
 const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
-const saveSettings = () => store.set('settings', settings);
+const saveSettings = () => store.set('settings', fallbackOriginalQuality === null ? settings : { ...settings, quality: fallbackOriginalQuality });
 const saveProgress = () => store.set('progress', progress);
 
 // ------------------------------------------------------------------ renderer
@@ -82,6 +91,24 @@ try {
   throw e;
 }
 const renderer = R3.r;
+// A phone/browser can evict a WebGL context when it's backgrounded or under
+// memory pressure. World assets and post-processing targets are not reliably
+// reusable after that, so stop rendering and offer a clean restart.
+let graphicsLost = false;
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  // Initial graphics loss must reject normal boot so the startup fallback
+  // can decide whether to retry. Never switch boot state prematurely.
+  if (state === 'loading') return;
+  graphicsLost = true;
+  state = 'graphics-lost';
+  sfx.setEnabled(false);
+  canvas.inert = true;
+  if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+  $('title').hidden = true;
+  $('loading').hidden = false;
+  window.showSimulatorLoadError('The graphics context was lost. Reload the page to restart the simulator.');
+});
 const scene = new THREE.Scene();
 const updateSwimSurface = swimmerRipples(scene, WATER_Y);
 const harpoon = new Harpoon(scene);
@@ -323,6 +350,7 @@ async function boot(hot) {
     }
   } while (width !== canvas.width || height !== canvas.height);
 
+  if (graphicsLost) return;
   state = 'title';
   if (h?.playing) startPlay(); else $('title').hidden = false;
   canvas.inert = false;
@@ -463,6 +491,7 @@ addEventListener('keydown', (e) => {
   if (flight) {
     if (['KeyC', 'Escape', 'KeyP'].includes(e.code)) toggleFlight();
     else if (e.code === 'KeyH' && !touch.active) $('flight').hidden = !$('flight').hidden;
+    else if (e.code === 'KeyX') flight.level();
     return;
   }
   switch (e.code) {
@@ -1143,7 +1172,7 @@ function updateLabels() {
 
 // ------------------------------------------------------------------ activities
 const ACTS = {};
-let run = null, hackProp = null;
+let run = null, hackProp = null, lastEndedRun = null;
 const HACKS = ['cruiser', 'firetruck', 'cone'];
 const HACK_NAMES = { cruiser: 'a police cruiser', firetruck: 'a fire truck', cone: 'a giant traffic cone' };
 const FOOD_REFS = ['10', '32', 'W20', '26', '76', 'E14', '4', '50', 'W16', '14', '66', 'E52', '2', '6', '8', '54', 'W79', 'W7', 'E25', '16', '56', '68', '36', '34', 'E62', 'E51', 'W1', 'W4', '1', '3', '5', '7', '13', '24', '46', 'E15', 'E17', 'E19', 'E23', 'W11', 'W31', 'W35'];
@@ -1325,10 +1354,24 @@ function updateRun(dt) {
 function endRun(success, msg) {
   if (!run) return;
   trackGame('level_end', { level_name: run.kind, success, run_seconds: Math.round(run.t) });
+  if (msg && ['smoot', 'dome', 'sprint', 'food'].includes(run.kind)) lastEndedRun = run.kind;
   if (run.marker) scene.remove(run.marker);
   run = null; $('tracker').hidden = true;
   for (const a of Object.values(ACTS)) if (a.marker) a.marker.visible = true;
   if (msg) toast(success ? 'Run complete' : 'Run over', msg, 5);
+}
+// Reuse the regular activity button rather than inventing another start path.
+// Bridge and dome attempts still require going to their starting markers.
+function addRetryButton(foot, body) {
+  const id = lastEndedRun;
+  if (run || !id || !ACTS[id]) return;
+  const normal = body.querySelector(`[data-start="${id}"]`);
+  if (!normal) return;
+  const retry = document.createElement('button');
+  retry.className = 'btn small';
+  retry.textContent = `Retry ${ACTS[id].name}`;
+  retry.onclick = () => { if (!run) normal.click(); };
+  foot.appendChild(retry);
 }
 function placeHack(kind) {
   const gd = world.greatDome; if (!gd) return;
@@ -1506,7 +1549,7 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
-let resetMapSearch, mapPlaces, mapProblem = '';
+let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
   waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref };
@@ -1526,10 +1569,14 @@ function openMap() {
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
   if (!mapPlaces) {
     mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
+    mapStreetSegments = streetLabelSegments(world.data.R);
     resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p));
   }
   mapProblem = ''; resetMapSearch();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
+  // Keyboard focus goes to the map, not a text field that could open the
+  // virtual keyboard on a touch device.
+  if (!touch.active) $('bigmap').focus({ preventScroll:true });
   trackGame('map_open');
 }
 function resizeBigMap() { const c = $('bigmap'); const dpr = Math.min(2, devicePixelRatio || 1); c.width = innerWidth * dpr | 0; c.height = innerHeight * dpr | 0; }
@@ -1557,13 +1604,14 @@ function drawBigMap() {
   }
   function label(text, x, y, size, kind) {
     const h = (size + 6) * dpr;
-    g.font = `${kind === 'area' ? 600 : 700} ${size*dpr}px "IBM Plex Sans", sans-serif`;
+    g.font = `${kind === 'area' || kind === 'street' ? 600 : 700} ${size*dpr}px "IBM Plex Sans", sans-serif`;
     const w = g.measureText(text).width + 10*dpr;
     const left = x - w/2, top = y - h/2;
     if (left < 0 || top < 0 || left+w > W || top+h > H ||
       used.some(r => left < r.right && left+w > r.left && top < r.bottom && top+h > r.top)) return;
     used.push({ left: left-2*dpr, top: top-2*dpr, right: left+w+2*dpr, bottom: top+h+2*dpr });
     labels.push({ kind, x, y, w, h, text, font:g.font });
+    return true;
   }
   const pins = markerList();
   for (const m of pins) {
@@ -1585,11 +1633,16 @@ function drawBigMap() {
     const [x,y] = toS(p.lookX ?? p.x,p.lookZ ?? p.z);
     if (x > 0 && y > 0 && x < W && y < H) label(p.name,x,y+(p.ref ? 22*dpr : 0),12,'area');
   }
+  // Buildings, places and activity markers take priority over street names.
+  // Keep the player symbol clear too.
+  const [playerMapX,playerMapY] = toS(player.x,player.z);
+  used.push({ left:playerMapX-13*dpr, right:playerMapX+13*dpr, top:playerMapY-13*dpr, bottom:playerMapY+13*dpr });
+  placeStreetLabels(mapStreetSegments, toS, W, H, bigmap.zoom, dpr, label);
   for (const {kind,x,y,w,h,text,font} of labels) {
     g.font = font;
-    if (kind === 'area') {
+    if (kind === 'area' || kind === 'street') {
       g.strokeStyle = '#f7f6edda'; g.lineWidth = 3*dpr; g.lineJoin = 'round';
-      g.strokeText(text,x,y); g.fillStyle = '#33483e';
+      g.strokeText(text,x,y); g.fillStyle = kind === 'street' ? '#565b5d' : '#33483e';
     } else {
       g.fillStyle = kind === 'number' ? '#fffdfaee' : kind === 'pin' ? '#165baf' : '#822037';
       g.beginPath(); g.roundRect(x-w/2,y-h/2,w,h,4*dpr); g.fill();
@@ -1660,10 +1713,16 @@ function drawBigMap() {
     zoomAt(p, p, e.deltaY > 0 ? 0.87 : 1.15);
   }, { passive: false });
   const center = { x: 0, y: 0 };
+  bindMapKeyboard(c, {
+    pan: (x,z) => zoomAt(center, { x:-x, y:-z }, 1),
+    zoom: factor => zoomAt(center, center, factor),
+    home: () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); },
+    mark: () => selectDestination(bigmap.cx, bigmap.cz),
+  });
   $('mapPlus').onclick = () => zoomAt(center, center, 1.5);
   $('mapMinus').onclick = () => zoomAt(center, center, 1 / 1.5);
   $('mapHome').onclick = () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); };
-  $('mapClose').onclick = closeOverlays;
+  $('mapClose').onclick = () => { closeOverlays(); if (state === 'play') canvas.focus({preventScroll:true}); };
   $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
     if (!waypoint) return;
@@ -1693,9 +1752,14 @@ function setWaypointMarker() {
 
 // ------------------------------------------------------------------ panels
 let panelKind = null, panelTab = null;
+const panelFocus = createPanelFocus($('panel'), {
+  close: () => closeOverlays(),
+  fallback: () => state === 'title' ? $('btnCustomize') : canvas,
+});
 function openPanel(kind, tab) {
   stowHarpoon();
   document.exitPointerLock?.();
+  panelFocus.remember();
   panelKind = kind; keys.clear();
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
@@ -1707,11 +1771,13 @@ function openPanel(kind, tab) {
     tabEl.appendChild(b);
   }
   $('panel').hidden = false; renderPanel();
+  panelFocus.enter();
 }
 function closeOverlays() {
   resetMapSearch?.();
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
+  panelFocus.restore();
 }
 $('panelClose').onclick = closeOverlays;
 $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel')) closeOverlays(); });
@@ -1719,7 +1785,7 @@ $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel'))
 const KEYMAP = [
   ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
   ['Equip or stow harpoon', 'G'], ['Fire and hold the tether', 'Hold R or left mouse'], ['Reel in faster while swinging', 'Hold Shift'],
-  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
+  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Look while flying', 'I J K L / X level'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
 ];
 function swatchRow(key, options) {
   return `<div class="swatches">${options.map((c) => `<button class="sw" style="background:${c}" data-k="${key}" data-v="${c}" aria-label="${key} ${c}" aria-pressed="${look[key] === c}"></button>`).join('')}</div>`;
@@ -1734,7 +1800,9 @@ function renderPanel() {
   if (panelKind === 'settings') {
     if (panelTab === 'Controls') {
       body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
-        <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>`;
+        <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>
+        <div class="row"><span>Tutorial checklist<small>See the getting-started tips again, without resetting your progress.</small></span><button class="btn small" id="showTips">Show tutorial</button></div>`;
+      $('showTips').onclick = () => { closeOverlays(); showTutorial(); canvas.focus(); };
     } else if (panelTab === 'Fun mode') {
       const F = [['doubleJump', 'Double jump', 'Jump again in mid-air.'], ['glider', 'Glider', 'Hold Space while falling to glide down.'], ['fastClimb', 'Fast climbing', 'Scale the Green Building in seconds.'], ['moon', 'Moon gravity', 'Jumps go much higher. Landings are gentle.'], ['speed', 'Super speed', 'Run and ride about twice as fast.']];
       body.innerHTML = F.map(([k, t, d]) => `<label class="row"><span>${t}<small>${d}</small></span><input type="checkbox" class="switch" id="fun-${k}" data-fun="${k}" ${settings.fun[k] ? 'checked' : ''}></label>`).join('');
@@ -1753,7 +1821,13 @@ function renderPanel() {
         <label class="row"><span>Volume</span><select id="set-volume"><option value="0.25">Quiet</option><option value="0.6">Normal</option><option value="1">Loud</option></select></label>
         <label class="row"><span>Season<small>Changes the trees and grass. Takes effect after a reload.</small></span><select id="set-season"><option value="auto">Match today's date</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="fall">Fall</option><option value="winter">Winter</option></select></label>`;
       $('set-quality').value = settings.quality; $('set-time').value = settings.time; $('set-snow').value = settings.snow; $('set-sens').value = String(settings.sens);
-      $('set-quality').onchange = (e) => { settings.quality = e.target.value; settings.qualityChosen = true; saveSettings(); applyQuality(); };
+      $('set-quality').onchange = (e) => {
+        settings.quality = e.target.value;
+        fallbackOriginalQuality = null;
+        const normalURL = clearStartupRetryURL(location.href);
+        if (normalURL) history.replaceState(history.state, '', normalURL);
+        settings.qualityChosen = true; saveSettings(); applyQuality();
+      };
       $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
@@ -1825,6 +1899,7 @@ function renderPanel() {
       }; });
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
+      else addRetryButton(foot, body);
     } else if (panelTab === 'Campus tour') {
       const n = TOUR.filter((t) => progress.tour[t.id]).length;
       body.innerHTML = `<p style="margin:0">Visit landmarks to check them off. <span class="mono">${n} / ${TOUR.length}</span></p><div class="tour">${TOUR.map((t) => `<span class="${progress.tour[t.id] ? 'done' : ''}">${progress.tour[t.id] ? '✓' : '○'} ${t.name}</span>`).join('')}</div>`;
@@ -1856,20 +1931,27 @@ const TIPS = [
   ['activity', 'Start an activity: press J', 'Open Activities with the flag button'],
   ['rat', 'Find a Brass Rat hidden on campus'],
 ];
+function showTutorial() {
+  progress.tipsHidden = false;
+  progress.tipsPinned = true;
+  saveProgress();
+  $('tipsList').replaceChildren();
+  updateTips();
+}
 function updateTips() {
   progress.tips = progress.tips || {};
   const t = progress.tips; let changed = false;
   const mark = (k, v) => { if (v && !t[k]) { t[k] = true; changed = true; } };
   mark('look', cam.lastLook > 0); mark('climb', player.climbing); mark('bike', player.riding); mark('corridor', inside); mark('activity', !!run); mark('rat', rats && rats.count > 0);
   const all = TIPS.every(([k]) => t[k]);
-  const show = state === 'play' && !photo && !progress.tipsHidden && !all;
+  const show = state === 'play' && !photo && !progress.tipsHidden && (!all || progress.tipsPinned);
   $('tips').hidden = !show;
   if (changed) saveProgress();
   if (show && (changed || !$('tipsList').childElementCount)) {
     $('tipsList').innerHTML = TIPS.map(([k, s, touchText]) => `<div class="tip ${t[k] ? 'done' : ''}"><i>${t[k] ? '✓' : ''}</i><span>${touch.active && touchText ? touchText : s}</span></div>`).join('');
   }
 }
-$('tipsClose').onclick = () => { progress.tipsHidden = true; saveProgress(); $('tips').hidden = true; };
+$('tipsClose').onclick = () => { progress.tipsHidden = true; progress.tipsPinned = false; saveProgress(); $('tips').hidden = true; };
 let photo = false, flight = null;
 function toggleFlight() {
   if (!flight) {
@@ -1989,6 +2071,8 @@ function cameraPointBlocked(space, distance) {
 }
 function updateCamera(dt, view) {
   if (flight) {
+    flight.look(Number(keys.has('KeyL')) - Number(keys.has('KeyJ')),
+      Number(keys.has('KeyK')) - Number(keys.has('KeyI')), dt);
     flight.update(camera, world, readInput(), keys.has('KeyQ'), dt);
     const height = Math.round(camera.position.y) + ' m';
     if ($('flightHeight').textContent !== height) $('flightHeight').textContent = height;
@@ -2146,6 +2230,7 @@ function renderScene(dt, view) {
 }
 
 function loop(t) {
+  if (graphicsLost) return;
   requestAnimationFrame(loop);
   const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
   const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
@@ -2226,6 +2311,12 @@ const hot = window.claude?.hot;
 function startBoot(data) {
   boot(data).catch(error => {
     console.error('Could not start MIT Simulator', error);
+    const retry = startupRetryURL(location.href, settings.quality, R3.r.getContext().isContextLost(), error);
+    if (retry) {
+      $('loadText').textContent = 'Retrying with lower graphics settings…';
+      location.replace(retry);
+      return;
+    }
     window.showSimulatorLoadError('Could not finish loading the simulator. Reload to try again.');
   });
 }

@@ -204,6 +204,12 @@ input[type="text"] { width: 100%; }
 /* map */
 #mapView { place-items: stretch; padding: 0; background: #cfc9bd; }
 #bigmap { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#bigmap:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+.map-key-crosshair { position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; border: 1px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #30343a; transform: translate(-50%,-50%); pointer-events: none; display: none; }
+#bigmap:focus-visible + .map-key-crosshair { display: block; }
+.map-key-crosshair::before, .map-key-crosshair::after { content: ''; position: absolute; background: #30343a; box-shadow: 0 0 0 1px #fff; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+.map-key-crosshair::before { width: 10px; height: 1px; }
+.map-key-crosshair::after { width: 1px; height: 10px; }
 .map-ui { position: absolute; top: max(14px, env(safe-area-inset-top, 0px)); left: var(--gx); right: var(--gxr); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; pointer-events: none; }
 .map-ui > * { pointer-events: auto; }
 .map-title, .map-actions, .map-tools, #mapResults, #mapClose { color: var(--fg); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 3px 16px #16213033; }
@@ -242,7 +248,7 @@ input[type="text"] { width: 100%; }
   z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
 #flight button { pointer-events: auto; }
 #flightHeight { font: 500 13px var(--mono); min-width: 7ch; color: var(--signal); }
-#flightKeys { pointer-events: none; }
+#flightKeys { pointer-events: none; line-height: 1.45; }
 #touch.flying :is(.tbtns:not(.flight-buttons), .harpoon-touch), #touch:not(.flying) .flight-buttons { display: none; }
 #touch .flight-buttons { right: var(--gxr); bottom: max(18px, env(safe-area-inset-bottom, 0px)); grid-template-columns: 58px; }
 @media (max-width: 760px), (pointer: coarse) { #flightKeys { display: none; } }
@@ -367,13 +373,14 @@ input[type="text"] { width: 100%; }
 <div id="labels"></div>
 
 <div id="mapView" class="overlay" hidden>
-  <canvas id="bigmap"></canvas>
+  <canvas id="bigmap" tabindex="0" role="application" aria-label="Campus map. Arrow keys pan; plus and minus zoom; Home centers; Enter marks the map center."></canvas>
+  <div class="map-key-crosshair" aria-hidden="true"></div>
   <div class="map-ui">
     <div class="map-title">
       <b>Campus map</b>
       <input type="search" id="mapSearch" placeholder="Find a building or place" aria-label="Find a building or place" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mapResults">
       <div id="mapResults" role="listbox" aria-label="Campus places" hidden></div>
-      <span class="map-mouse">Drag to pan · scroll to zoom · click to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
+      <span class="map-mouse">Drag to pan · scroll to zoom · click to mark<br>Keyboard: arrows · +/− · Enter to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
     </div>
     <button class="btn small" id="mapClose">Close <kbd>M</kbd></button>
   </div>
@@ -402,7 +409,7 @@ input[type="text"] { width: 100%; }
 </div>
 
 <div id="flight" hidden>
-  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast · H hide</span></div>
+  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast<br>IJKL look · X level · H hide</span></div>
   <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
 </div>
 <div id="touch" hidden>
@@ -432,6 +439,6 @@ input[type="text"] { width: 100%; }
     retry.hidden = false;
   };
 </script>
-<script type="module" src="js/main.js?v=flight-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
+<script type="module" src="js/main.js?v=flight-key-look-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
 </body>
 </html>
