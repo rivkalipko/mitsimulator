@@ -888,10 +888,10 @@ export function buildBike(color = '#a31f34') {
   const bike = {
     root, wheels: [rearWheel, frontWheel], steer, crank: 0, crankGroup: crank, pedals, stand, lamp, x: 0, z: 0, y: 0, heading: 0, roll: 0, steerA: 0, spin: 0,
     // speed (m/s); turnRate (rad/s, + = turning left); riding
-    update(dt, { speed = 0, turnRate = 0, riding = false, night = 0 } = {}) {
-      this.spin += speed * dt / BK.R;
+    update(dt, { speed = 0, wheelSpeed = speed, turnRate = 0, riding = false, night = 0 } = {}) {
+      this.spin += wheelSpeed * dt / BK.R;
       for (const w of this.wheels) w.rotation.x = this.spin;
-      if (riding) this.crank -= speed * dt / (BK.R * 2.3);
+      if (riding) this.crank -= Math.max(0, wheelSpeed) * dt / (BK.R * 2.3);
       this.crankGroup.rotation.x = -this.crank; for (const p of this.pedals) p.rotation.x = this.crank;
       const k = Math.min(1, dt * 6);
       const st = riding ? Math.max(-0.55, Math.min(0.55, turnRate * (0.18 + 0.5 / (1 + speed)))) : 0.25;
