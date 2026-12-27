@@ -1253,6 +1253,7 @@ export class World {
       if ((sp === 'athletics' || sp.includes('american_football')) && p.p[0] < -390 && p.p[0] > -570) continue;
       if (sp.includes('running') || sp === 'athletics' || sf === 'tartan') addFlatPoly(track, p.p, null, 0.03, C('#b25a44'));
       else if (sp.includes('tennis') || sp.includes('basketball')) addFlatPoly(track, p.p, null, 0.03, C(sp.includes('tennis') ? '#4b7a8e' : '#b88f62'));
+      else if (sp === 'volleyball' && sf === 'sand') addFlatPoly(track, p.p, null, 0.03, C('#c9b48e'), true, (x,z) => macro(x,z,C('#c9b48e'),0.12));
       else {
         const first = turf.pos.length;
         const tint = sf === 'artificial_turf' ? '#c4e6ff' : sf === 'grass' && sp !== 'baseball' ? seasonGrass : '#ffe8f2';
