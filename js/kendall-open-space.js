@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildKendallCafe } from './kendall-cafe.js';
 import { Acc, addFlatPoly, addWalls, hash1 } from './world.js';
 
 // Hargreaves Jones' plaza photographs show contrasting long paver bands and
@@ -97,5 +98,6 @@ export function buildKendallOpenSpace(world, group) {
     mesh.castShadow = acc === boards;
     root.add(mesh);
   }
+  buildKendallCafe(world, root);
   group.add(root);
 }
