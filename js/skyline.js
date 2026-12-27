@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Acc, addWalls, addFlatPoly, addBox, hash1 } from './world.js';
 import { textTexture } from './textures.js';
+import { skylineSuites, skylineLateUniform } from './skyline-night.mjs';
 
 const LAT0 = 42.35962, LON0 = -71.09218, KX = Math.cos(LAT0 * Math.PI / 180) * 111320, KZ = 110540;
 const P = (lat, lon) => [(lon - LON0) * KX, -(lat - LAT0) * KZ];
@@ -37,34 +38,32 @@ const TOWERS = [
 // is only a few dozen pixels wide. Give the skyline one mipmapped light map
 // spanning 64 floors. Adjacent offices share a switch and a lamp temperature.
 function towerWindows() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 512;
-  const g = canvas.getContext('2d');
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, 512, 512);
+  const makeCanvas = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, 512, 512);
+    return [canvas, g];
+  };
+  const [evening, g] = makeCanvas(), [late, l] = makeCanvas();
   const tones = ['#ffcc93', '#ead6bd', '#ffdfae', '#d4e1ff', '#cedbde'];
-  for (let floor = 0; floor < 64; floor++) {
-    const occupancy = 0.08 + 0.46 * hash1(floor + 0.7);
-    for (let bay = 0; bay < 64;) {
-      const key = floor * 64 + bay, suite = 1 + Math.floor(hash1(key + 0.1) * 3);
-      if (hash1(key + 0.2) < occupancy) {
-        g.fillStyle = tones[Math.floor(hash1(key + 0.3) * tones.length)];
-        const level = 0.36 + 0.62 * hash1(key + 0.4);
-        for (let i = 0; i < suite && bay + i < 64; i++) {
-          g.globalAlpha = level * (0.64 + 0.36 * hash1(key + i + 0.5));
-          g.fillRect((bay + i) * 8 + 1, floor * 8 + 2, 6, 4);
-        }
+  for (const suite of skylineSuites(hash1)) {
+    for (const ctx of suite.late ? [g,l] : [g]) {
+      ctx.fillStyle = tones[suite.tone];
+      for (const pane of suite.panes) {
+        ctx.globalAlpha = pane.alpha;
+        ctx.fillRect(pane.bay * 8 + 1, suite.floor * 8 + 2, 6, 4);
       }
-      bay += suite;
     }
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  // Each tower tile has four floors and four office bays. Curtain walls
-  // use eight narrower panes, paired here into four occupied bays.
-  texture.repeat.set(4 / 64, 4 / 64);
-  return texture;
+  function texture(canvas) {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.repeat.set(4 / 64, 4 / 64);
+    return t;
+  }
+  return [texture(evening), texture(late)];
 }
 
 export function buildSkyline(scene, world) {
@@ -130,10 +129,24 @@ export function buildSkyline(scene, world) {
     const pc = cap.attributes.position.array; for (let i = 0; i < pc.length; i += 9) trim.tri(pc[i], pc[i + 1], pc[i + 2], pc[i + 3], pc[i + 4], pc[i + 5], pc[i + 6], pc[i + 7], pc[i + 8], C('#6f6a60'));
   }
   const group = new THREE.Group();
-  const windows = towerWindows();
+  const [windows, lateWindows] = towerWindows();
   for (const [style, acc] of Object.entries(accs)) {
     const mat = mats[style].clone();
     mat.emissiveMap = windows;
+    mat.customProgramCacheKey = () => 'skyline-evening-v1';
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uLateSkyline = { value: lateWindows };
+      sh.uniforms.uLateSkylineMix = skylineLateUniform;
+      sh.fragmentShader = 'uniform sampler2D uLateSkyline; uniform float uLateSkylineMix;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `
+        #ifdef USE_EMISSIVEMAP
+          vec3 evening = texture2D(emissiveMap, vEmissiveMapUv).rgb;
+          if (uLateSkylineMix > 0.0) {
+            evening = mix(evening, texture2D(uLateSkyline, vEmissiveMapUv).rgb, uLateSkylineMix);
+          }
+          totalEmissiveRadiance *= evening;
+        #endif
+      `);
+    };
     const tower = new THREE.Mesh(acc.geometry(), mat);
     tower.onBeforeRender = () => { mat.emissiveIntensity = mats[style].emissiveIntensity * 0.55; };
     group.add(tower);
