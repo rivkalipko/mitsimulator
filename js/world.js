@@ -5,6 +5,7 @@ import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs
 import * as THREE from 'three';
 import { lampPoleBatches, lampPoleSlots } from './lamp-pole-batches.js';
 import { buildHaydenGarden } from './hayden-garden.js';
+import { buildPresidentsGarden } from './presidents-garden.js';
 import { prepareHaydenGarden } from './hayden-garden-layout.mjs';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
@@ -1364,6 +1365,7 @@ export class World {
     this.site?.build(this);
     buildNextCourtyard(this);
     buildHaydenGarden(this);
+    buildPresidentsGarden(this);
   }
 
   shadeSwimmer(mesh, isSwimming) {
