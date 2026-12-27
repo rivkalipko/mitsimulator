@@ -224,6 +224,10 @@ input[type="text"] { width: 100%; }
 .map-title > b { display: block; font: 700 20px var(--display); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
 .map-title > b::before { content: ''; display: inline-block; background: var(--cardinal-hi); width: 4px; height: 15px; margin-right: 8px; }
 #mapSearch { border: 1px solid var(--line); background: #ffffff0e; color: var(--fg); border-radius: 8px; font: 15px var(--sans); box-sizing: border-box; padding: 9px 10px; width: 100%; }
+#mapDiscover { width:100%; box-sizing:border-box; margin-top:6px; padding:7px 9px; border:1px solid var(--line); border-radius:8px; color:var(--fg); background:#303640; font:14px var(--sans); }
+#mapDiscoverResults { margin-top:6px; padding:4px; max-height:min(30dvh,220px); overflow-y:auto; border:1px solid var(--line); border-radius:8px; background:var(--panel-solid); }
+#mapDiscoverResults button { width:100%; text-align:left; padding:7px 8px; border:0; border-radius:6px; background:none; color:var(--fg); font:14px var(--sans); }
+#mapDiscoverResults button:hover, #mapDiscoverResults button:focus-visible { background:#ffffff19; }
 #mapSearch::placeholder { color: #c0c2c9; }
 .map-title span { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
 .map-title .map-touch { display: none; }
@@ -388,6 +392,8 @@ input[type="text"] { width: 100%; }
       <b id="mapTitle">Campus map</b>
       <input type="search" id="mapSearch" placeholder="Find a building or place" aria-label="Find a building or place" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mapResults">
       <div id="mapResults" role="listbox" aria-label="Campus places" hidden></div>
+      <select id="mapDiscover" aria-label="Explore destinations by category" aria-controls="mapDiscoverResults"><option value="">Explore by category…</option></select>
+      <div id="mapDiscoverResults" role="group" aria-label="Suggested destinations" hidden></div>
       <span class="map-mouse">Drag to pan · scroll to zoom · click to mark<br>Keyboard: arrows · +/− · Enter to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
     </div>
     <button class="btn small" id="mapClose">Close <kbd>M</kbd></button>
