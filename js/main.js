@@ -6,6 +6,7 @@ import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVer
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
+import { previewWalkingRoute } from './walking-route.mjs';
 import { bindPanelTabs } from './panel-tabs.js';
 import { bikeDrive, bikeRecovery, bikeWheelSpeed } from './bike-recovery.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
@@ -1692,8 +1693,21 @@ function drawMinimap() {
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
 let resetMapSearch, resetMapDiscovery, refreshMapTrips, mapPlaces, mapStreetSegments, mapProblem = '';
 const mapTrips = createMapTripHistory();
+let mapRoute = null, routeRequested = false;
+function clearRoutePreview() { mapRoute = null; routeRequested = false; }
+function routeConnector(from, to) {
+  let y = Number.isFinite(from.y) ? from.y : world.groundSurfaceAt(from.x,from.z);
+  const n = Math.max(1,Math.ceil(Math.hypot(to.x-from.x,to.z-from.z)/.45));
+  for(let i=0;i<=n;i++) {
+    const x=from.x+(to.x-from.x)*i/n,z=from.z+(to.z-from.z)*i/n;
+    y=walkingHeight(world,x,z,y,.45);
+    if(y===null || traffic.carAt(x,z,.45,y))return false;
+  }
+  return true;
+}
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
+  clearRoutePreview();
   const target = mapLanding(world, traffic, x, z, place);
   waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref, entry: place?.entry };
   mapProblem = target ? '' : 'No walkable ground nearby. Pick a spot on land.';
@@ -1720,6 +1734,7 @@ function openMap() {
     $('mapSearch').addEventListener('focus', () => { resetMapDiscovery(); drawBigMap(); });
     $('mapSearch').addEventListener('input', () => { resetMapDiscovery(); drawBigMap(); });
   }
+  clearRoutePreview();
   mapProblem = ''; resetMapSearch(); resetMapDiscovery?.(); refreshMapTrips?.();
   $('mapView').hidden = false; releasePlayerInput(); resizeBigMap(); drawBigMap();
   mapFocus.enter();
@@ -1740,9 +1755,20 @@ function drawBigMap() {
   // and place names only when their actual text rectangles fit.
   const travelLocked = timedTravelLocked(run);
   $('mapTravel').disabled = !waypoint || travelLocked;
+  $('mapRoute').disabled = !waypoint || travelLocked || !!flight || player.swimming || player.climbing;
+  $('mapRoute').textContent = routeRequested ? 'Hide walking preview' : 'Preview walk';
+  $('mapRoute').setAttribute('aria-pressed',String(routeRequested));
   $('mapActions').hidden = !waypoint && !mapProblem && !travelLocked;
   $('mapStatus').textContent = run?.kind === 'bikeCircuit' ? `Bicycle circuit: ${run.next} of ${run.route.length} checkpoints. Gold = next, green = completed, blue-gray = upcoming. Numbers show order, not a route. Instant travel disabled.` : travelLocked ? (mapProblem ? mapProblem + ' ' : '') + 'Instant travel disabled during timed activities. You can still mark a waypoint.' + (waypoint ? ' · ' + (waypoint.name || 'Waypoint') : '') : mapProblem || (waypoint ?
     `${waypoint.name || 'Waypoint'} · ${Math.round(Math.hypot(waypoint.x-player.x,waypoint.z-player.z))} m direct · ${landingDescription(waypoint,waypoint.entry,waypoint.ref)}` : '');
+  if(routeRequested && !travelLocked) {
+    $('mapStatus').textContent += mapRoute ? ' · Approx. '+Math.round(mapRoute.distance)+' m via simulated mapped paths; stairs/traffic may vary.' : ' · No connected mapped walk found. The direct waypoint remains available.';
+    if(mapRoute) {
+      g.save();g.lineJoin='round';g.lineCap='round';g.beginPath();
+      mapRoute.points.forEach((p,i)=>{const [x,y]=toS(p.x,p.z);if(i)g.lineTo(x,y);else g.moveTo(x,y);});
+      g.strokeStyle='#fff';g.lineWidth=7*dpr;g.stroke();g.strokeStyle='#207b66';g.lineWidth=3.5*dpr;g.stroke();g.restore();
+    }
+  }
   const used = [], labels = [];
   for (const el of document.querySelectorAll('#mapView .map-title, #mapClose, .map-tools, #mapActions, .map-credit')) {
     if (el.hidden) continue;
@@ -1884,7 +1910,21 @@ function drawBigMap() {
   $('mapMinus').onclick = () => zoomAt(center, center, 1 / 1.5);
   $('mapHome').onclick = () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); };
   $('mapClose').onclick = closeOverlays;
-  $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
+  $('mapRoute').onclick = () => {
+    if (!waypoint || timedTravelLocked(run) || flight || player.swimming || player.climbing) return;
+    if (routeRequested) clearRoutePreview();
+    else {
+      routeRequested = true; mapRoute = previewWalkingRoute(world.walkPaths,player,waypoint,routeConnector);
+      if(mapRoute) {
+        const xs=mapRoute.points.map(p=>p.x),zs=mapRoute.points.map(p=>p.z);
+        const x0=Math.min(...xs),x1=Math.max(...xs),z0=Math.min(...zs),z1=Math.max(...zs);
+        bigmap.cx=(x0+x1)/2;bigmap.cz=(z0+z1)/2;
+        bigmap.zoom=clamp(Math.min(innerWidth*.62/Math.max(30,x1-x0),innerHeight*.48/Math.max(30,z1-z0)),.15,3);
+      }
+    }
+    drawBigMap();
+  };
+  $('mapClear').onclick = () => { clearRoutePreview(); waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
     if (!waypoint || timedTravelLocked(run)) return;
     // A car may have reached the destination since the player marked it.
