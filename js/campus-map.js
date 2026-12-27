@@ -90,12 +90,53 @@ const names = {
   '14': 'Hayden Library', '62': 'East Campus', '64': 'East Campus', E28: 'MIT Museum',
   E62: 'Sloan School of Management', W35: 'Z Center · Zesiger Sports & Fitness Center',
 };
+// Common names are tied to MIT building references, not guessed coordinates.
+// Sources: https://whereis.mit.edu/ and the MIT Facilities campus basemap.
+// Preserve surveyed labels when present; aliases are searchable but aren't
+// all drawn on the map, avoiding duplicate text at neighborhood scale.
+const aliases = {
+  '32': ['Stata Center', 'Ray and Maria Stata Center', 'CSAIL', 'LIDS'],
+  '54': ['Green Building'], '50': ['Walker Memorial', 'Morss Hall'],
+  '7': ['Rogers Building', '77 Massachusetts Avenue'], '10': ['Great Dome', 'Barker Library'],
+  'E14': ['Media Lab'], 'E15': ['Wiesner Building', 'Media Lab', 'List Visual Arts Center', 'MIT Game Lab', 'Bartos Theater'],
+  'W15': ['MIT Chapel'], 'W16': ['Kresge Auditorium', 'Kresge Little Theater'],
+  'W18': ['Linde Music Building'], 'W20': ['Stratton Student Center', 'Student Center', 'Stud', 'Lobdell'],
+  'W31': ['du Pont Gymnasium'], 'W32': ['du Pont Athletic Center'], 'W33': ['Rockwell Cage'],
+  'W34': ['Johnson Athletic Center'], 'W35': ['Z Center', 'Zesiger Sports and Fitness Center'],
+  'W46': ['New Vassar'], 'W51': ['Burton-Conner House', 'Burton Conner'],
+  'W4': ['McCormick Hall'], 'W70': ['New House'], 'W71': ['Next House'],
+  'W79': ['Simmons Hall'], 'W84': ['Tang Residence Hall'],
+};
 const fold = str => str.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// MIT room numbers (32-141, 32-G470, E14-374L) should locate their
+// buildings. Do not invent interior rooms or alter the landing point.
+export function searchCampusPlaces(places, text, limit = 12) {
+  const raw = text.trim().replace(/^building\s+/i,'');
+  const room = raw.match(/^([a-z]*\d+[a-z]*)\s*-\s*[a-z]*\d+[a-z]*$/i);
+  const building = room && places.find(p => fold(p.ref) === fold(room[1]));
+  if (building) return [building];
+  const q = fold(raw);
+  if (!q) return [];
+  function rank(p) {
+    const ref = fold(p.ref), name = fold(p.name);
+    const other = (aliases[p.ref.toUpperCase()] || []).map(fold);
+    if (ref === q) return 0;
+    if (name === q || other.includes(q)) return 1;
+    if (ref.startsWith(q)) return 2;
+    if ([name, ...other].some(v => v.startsWith(q))) return 3;
+    if ([ref, name, ...other].some(v => v.includes(q))) return 4;
+    return 5;
+  }
+  return places.map(p => ({ p, rank: rank(p) })).filter(r => r.rank < 5)
+    .sort((a,b) => a.rank-b.rank || Number(!a.p.ref)-Number(!b.p.ref) || a.p.name.length-b.p.name.length)
+    .slice(0,limit).map(r => r.p);
+}
 
 export function campusDirectory(world, landmarks, areas) {
   const places = [];
   for (const g of world.byRef.values()) {
-    const label = names[g.ref] || g.label || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
+    const label = names[g.ref] || g.label || aliases[g.ref.toUpperCase()]?.[0] || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
     let x = g.cx, z = g.cz;
     // Use the pedestrian approach for buildings with modeled entrances.
     if (g.ref === '7' && landmarks.lobby7) {
@@ -132,13 +173,9 @@ export function mapSearch(input, list, places, pick) {
     input.setAttribute('aria-activedescendant', 'place-' + active);
   }
   function update() {
-    const q = fold(input.value.replace(/^building\s+/i,''));
     list.replaceChildren(); input.removeAttribute('aria-activedescendant');
-    if (!q) { close(); return; }
-    const rank = p => fold(p.ref) === q ? 0 : fold(p.name) === q ? 1 :
-      fold(p.ref).startsWith(q) ? 2 : fold(p.name).startsWith(q) ? 3 :
-      fold(p.name).includes(q) || fold(p.ref).includes(q) ? 4 : 5;
-    const results = places.filter(p => rank(p) < 5).sort((a,b) => rank(a)-rank(b) || Number(!a.ref)-Number(!b.ref) || a.name.length-b.name.length).slice(0,12);
+    if (!fold(input.value)) { close(); return; }
+    const results = searchCampusPlaces(places, input.value);
     list.hidden = false; input.setAttribute('aria-expanded','true'); active = 0;
     if (!results.length) { list.textContent = 'No matching places'; return; }
     for (const p of results) {
