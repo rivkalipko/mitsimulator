@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { hash1, offsetRing, WATER_Y } from './world.js';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
 import { makeTrafficLighting } from './traffic-lighting.js';
+import { forwardGap, safeTravel, entryClear } from './traffic-queue.mjs';
 import { CREW_LENGTH, CREW_SEATS, seatZ, oarSide, shellHalfWidth, crewPose, OAR_LOCK_X, OAR_LOCK_Y, OAR_BLADE_X } from './rowing-crew.mjs';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -391,16 +392,12 @@ export class Traffic {
       const ahead = px * c.hx + pz * c.hz, side = Math.abs(px * c.hz - pz * c.hx);
       if (ahead > 0 && ahead < 9 + c.len / 2 + actor.reach && side < 1.45 + actor.reach && Math.abs(player.y - c.y) < 2) target = 0;
       const lane = this.lanes[c.road][c.dir === 1 ? 1 : 0];
-      c.gap = Infinity;
-      for (const o of lane) {
-        const d = (o.t - c.t) * c.dir;
-        if (d > 0) c.gap = Math.min(c.gap, d - (c.len + o.len) / 2);
-      }
+      c.gap = forwardGap(c, lane);
       // Ease into the following interval instead of slamming on the brakes
       // when the car ahead crosses a fixed threshold.
       target = Math.min(target, Math.max(0, (c.gap - 2) * 1.2));
       c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 4 : 0.8));
-      if (dt > 0 && c.v * dt > stopGap) c.v = stopGap / dt;
+      if (dt > 0) c.v = Math.min(c.v, stopGap / dt, safeTravel(c.v * dt, c.gap) / dt);
       const prevRoad = c.road, prevDir = c.dir, prevT = c.t;
       let continuous = true;
       c.t += c.v * dt * c.dir;
@@ -410,8 +407,14 @@ export class Traffic {
         // continue onto a connected road, else respawn near the player
         const ex = c.t > r.len ? r.p[r.p.length - 2] : r.p[0], ez = c.t > r.len ? r.p[r.p.length - 1] : r.p[1];
         const opts = (this.ends.get(this.key(ex, ez)) || []).filter(([i]) => i !== c.road && this.roads[i].driveable);
-        if (opts.length) { const [i, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
-        else this.spawn(c, false, player);
+        const clear = opts.filter(([i, end]) => entryClear(c, this.lanes[i][end === 0 ? 1 : 0], this.roads[i].len, end));
+        if (clear.length) { const [i, end] = clear[Math.floor(Math.random() * clear.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
+        else if (opts.length) {
+          // A connected road exists but every outgoing lane has a queue.
+          // Hold on our own approach instead of jumping into a car or respawning.
+          c.t = THREE.MathUtils.clamp(c.t, 0, r.len);
+          c.v = 0;
+        } else this.spawn(c, false, player);
       }
       if (px * px + pz * pz > 700 ** 2) { continuous = false; this.spawn(c, false, player); }
       this.pos(c, P);
