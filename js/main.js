@@ -88,6 +88,9 @@ const renderer = R3.r;
 let graphicsLost = false;
 canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
+  // Initial graphics loss must reject normal boot so the startup fallback
+  // can decide whether to retry. Never switch boot state prematurely.
+  if (state === 'loading') return;
   graphicsLost = true;
   state = 'graphics-lost';
   sfx.setEnabled(false);
