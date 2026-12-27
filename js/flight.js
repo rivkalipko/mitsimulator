@@ -12,6 +12,14 @@ export class Flight {
     this.up = this.down = this.fast = false;
   }
 
+  look(horizontal, vertical, dt) {
+    // Keyboard look is independent of the movement vector and frame rate.
+    this.yaw -= horizontal * 1.45 * dt;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + vertical * 1.15 * dt, -1.55, 1.55);
+  }
+
+  level() { this.pitch = 0; }
+
   update(camera, world, input, descending, dt) {
     const { velocity, position, target, yaw, pitch } = this;
     const s = Math.sin(yaw), c = Math.cos(yaw);
