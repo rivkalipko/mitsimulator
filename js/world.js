@@ -1480,7 +1480,7 @@ export class World {
     const onEntrance = (x, z) => {
       return near(x - 23.15, z - 14.05, 0.406, 0.914, 52.65, 7.4) || // Killian Court
         near(x + 256.85, z + 156.25, -0.56, -0.83, 4.25, 5) || // N9 loading door
-        near(x + 93.75, z - 53.7, -0.913, 0.408, 27.1, 8) || // Lobby 7
+        near(x + 93.75, z - 53.7, -0.913, 0.408, 31.0, 8) || // Lobby 7 stairs and address cheek walls
         near(x - 329.5, z - 54.25, 0.408, 0.913, 23, 7.3); // Walker Memorial
     };
     const lampCells = new Set();
