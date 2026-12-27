@@ -531,6 +531,121 @@ export class Traffic {
   }
 }
 
+// ------------------------------------------------------------------ boat wakes
+// Fixed history per hull; roughly 8 seconds of trail. Samples and rendered
+// geometry are all in world coordinates so turns leave a natural curved wake.
+export const WAKE_INTERVAL = .20, WAKE_LIFE = 7.5, WAKE_CAPACITY = 40;
+export function wakeSamples(history, sample, dt) {
+  const old = history.last;
+  history.last = sample;
+  for (const mark of history.samples) mark.age += dt;
+  while (history.samples.length && history.samples[0].age >= WAKE_LIFE) history.samples.shift();
+  if (!old || dt <= 0) return;
+  const moved = Math.hypot(sample.x - old.x, sample.z - old.z);
+  if (moved > 20 || dt > 1.25) {
+    // A suspended tab or explicit teleport must not draw a wake across the river.
+    history.samples.length = 0; history.elapsed = 0;
+    return;
+  }
+  const speed = Number.isFinite(sample.speed) ? Math.max(0, sample.speed) : moved / dt;
+  if (moved < .0001 || speed < .05) { history.elapsed = 0; return; }
+  const elapsed = history.elapsed + dt;
+  for (let t = WAKE_INTERVAL - history.elapsed; t <= dt + 1e-8; t += WAKE_INTERVAL) {
+    const f = Math.min(1, Math.max(0, t / dt));
+    const angle = old.h + Math.atan2(Math.sin(sample.h - old.h), Math.cos(sample.h - old.h)) * f;
+    history.samples.push({
+      x: old.x + (sample.x - old.x) * f,
+      z: old.z + (sample.z - old.z) * f,
+      h: angle, age: Math.max(0, dt - t), speed,
+    });
+    if (history.samples.length > WAKE_CAPACITY) history.samples.shift();
+  }
+  history.elapsed = elapsed - Math.floor((elapsed + 1e-8) / WAKE_INTERVAL) * WAKE_INTERVAL;
+  history.elapsed = Math.max(0, history.elapsed);
+}
+
+function createBoatWakes(scene, boats) {
+  // 2 sides * 2 triangles per sample pair. One draw call even with fourteen
+  // boats, and the buffer never grows. No canvas assets or per-boat materials.
+  const maxVertices = Math.max(1, boats.length) * (WAKE_CAPACITY - 1) * 12;
+  const positions = new Float32Array(maxVertices * 3);
+  const opacity = new Float32Array(maxVertices);
+  const geo = new THREE.BufferGeometry();
+  const pos = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  const alpha = new THREE.BufferAttribute(opacity, 1).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', pos); geo.setAttribute('wakeAlpha', alpha);
+  geo.setDrawRange(0, 0);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { wakeColor: { value: new THREE.Color('#c5d8d1') } },
+    vertexShader: /* glsl */`
+      attribute float wakeAlpha;
+      varying float vWakeAlpha;
+      varying float vDepth;
+      void main() {
+        vWakeAlpha = wakeAlpha;
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        vDepth = -view.z;
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 wakeColor;
+      varying float vWakeAlpha;
+      varying float vDepth;
+      void main() {
+        float farFade = 1.0 - smoothstep(130.0, 300.0, vDepth);
+        gl_FragColor = vec4(wakeColor, vWakeAlpha * farFade);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'Sailing and rowing wakes'; mesh.renderOrder = 1;
+  mesh.frustumCulled = false; mesh.visible = false;
+  scene.add(mesh);
+  const history = boats.map(b => ({ samples: [], last: null, elapsed: 0, x: b.x, z: b.z }));
+  let written = 0;
+  function vertex(x, z, a) {
+    if (written >= maxVertices) return;
+    const start = written * 3;
+    positions[start] = x; positions[start + 1] = WATER_Y + .017; positions[start + 2] = z;
+    opacity[written++] = a;
+  }
+  function wavePoint(s, b, side, edge) {
+    const width = (b.crew ? .12 : .38) + s.age * (b.crew ? .55 : .36);
+    const thickness = .025 + .025 * s.age;
+    const lateral = side * (width + edge * thickness);
+    // The diverging bands spread laterally; old samples stay at their
+    // original stern positions, never dragged with the boat.
+    return {
+      x: s.x + Math.cos(s.h) * lateral,
+      z: s.z - Math.sin(s.h) * lateral,
+      a: (b.crew ? .25 : .34) * Math.min(1, s.speed / (b.crew ? 3.8 : 1.8))
+        * Math.pow(Math.max(0, 1 - s.age / WAKE_LIFE), 1.7),
+    };
+  }
+  return dt => {
+    written = 0;
+    for (let i = 0; i < boats.length; i++) {
+      const b = boats[i], h = history[i], stern = b.crew ? 8.55 : 2.12;
+      const speed = dt > 0 ? Math.hypot(b.x - h.x, b.z - h.z) / dt : 0;
+      h.x = b.x; h.z = b.z;
+      wakeSamples(h, { x: b.x - Math.sin(b.h) * stern, z: b.z - Math.cos(b.h) * stern, h: b.h, speed }, dt);
+      for (let j = 1; j < h.samples.length; j++) {
+        const a = h.samples[j - 1], c = h.samples[j];
+        for (const side of [-1, 1]) {
+          const al = wavePoint(a,b,side,-1), ar = wavePoint(a,b,side,1);
+          const cl = wavePoint(c,b,side,-1), cr = wavePoint(c,b,side,1);
+          vertex(al.x, al.z, al.a); vertex(ar.x, ar.z, ar.a); vertex(cl.x, cl.z, cl.a);
+          vertex(ar.x, ar.z, ar.a); vertex(cr.x, cr.z, cr.a); vertex(cl.x, cl.z, cl.a);
+        }
+      }
+    }
+    geo.setDrawRange(0, written);
+    mesh.visible = written > 0;
+    if (written) { pos.needsUpdate = true; alpha.needsUpdate = true; }
+  };
+}
+
 // ------------------------------------------------------------------ boats
 export class Boats {
   constructor(scene, world) {
@@ -567,6 +682,7 @@ export class Boats {
       scene.add(g);
       this.boats.push({ g, x, z, h: Math.random() * Math.PI * 2, v: crew ? 4.2 : 1.6 + Math.random(), crew, turn: (Math.random() - 0.5) * 0.08, ph: Math.random() * 10 });
     });
+    this.updateWakes = createBoatWakes(scene, this.boats);
   }
   update(dt, t) {
     for (const b of this.boats) {
@@ -580,5 +696,6 @@ export class Boats {
       b.g.rotation.set(Math.sin(t * 0.9 + b.ph) * 0.03, b.h, b.crew ? 0 : -0.16 + Math.sin(t * 0.7 + b.ph) * 0.04);
       if (b.g.userData.oars) b.g.userData.oars.rotation.y = Math.sin(t * 3.2 + b.ph) * 0.25;
     }
+    this.updateWakes(dt);
   }
 }
