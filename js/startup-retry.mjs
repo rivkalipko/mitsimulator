@@ -6,3 +6,10 @@ export function startupRetryURL(href, quality, contextLost, error) {
   retry.searchParams.set('safe-graphics', '1');
   return retry.href;
 }
+
+export function clearStartupRetryURL(href) {
+  const url = new URL(href);
+  if (!url.searchParams.has('safe-graphics')) return null;
+  url.searchParams.delete('safe-graphics');
+  return url.href;
+}
