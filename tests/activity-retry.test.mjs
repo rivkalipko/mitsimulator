@@ -11,7 +11,7 @@ const body={querySelector(s){return {click(){calls.push(s)}}}};
 const tracker={};
 const ACTS={smoot:{name:'Smoot the Bridge'},dome:{name:'Hack the Dome'},food:{name:'Free Food Run'},sprint:{name:'Infinite Sprint'}};
 const api=new Function('trackGame','scene','$','ACTS','toast','document','progress',
-  'let run=null,lastEndedRun=null;\n'+source.slice(start,end)+'\nreturn {endRun,addRetryButton,setRun(v){run=v},last(){return lastEndedRun}};')(
+  'let run=null,lastEndedRun=null; const recentRunResults={};\n'+source.slice(start,end)+'\nreturn {endRun,addRetryButton,setRun(v){run=v},last(){return lastEndedRun},results(){return recentRunResults}};')(
   ()=>{}, {remove(){}},()=>tracker,ACTS,()=>{}, {createElement(){return {}}},progress);
 api.addRetryButton(foot,body);
 assert.equal(foot.children.length,0,'No retry before an activity');
@@ -20,6 +20,7 @@ api.addRetryButton(foot,body);
 assert.equal(foot.children.length,0,'No retry while a run is active');
 api.endRun(true,'Finished');
 assert.equal(api.last(),'smoot');
+assert.deepEqual(api.results().smoot,{success:true,t:55,msg:'Finished',got:undefined,best:34});
 api.addRetryButton(foot,body);
 const b=foot.children[0];
 assert.equal(b.textContent,'Retry Smoot the Bridge');
@@ -30,8 +31,10 @@ b.onclick();
 assert.equal(calls.length,1,'Stale retry button cannot restart active run');
 api.endRun(false);
 assert.equal(api.last(),'smoot','Silent replacement does not become last ended run');
+assert.equal(api.results().food,undefined);
 api.setRun({kind:'food',t:30});
 api.endRun(false,'Ran out of time');
+assert.equal(api.results().food.success,false);
 api.addRetryButton(foot,body);
 foot.children[1].onclick();
 assert.deepEqual(calls,['[data-start="smoot"]','[data-start="food"]']);
