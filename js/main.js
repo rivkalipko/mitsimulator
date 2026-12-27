@@ -1,3 +1,5 @@
+import { chooseFoodDrop } from './food-drops.js';
+import { walkingHeight } from './footpaths.js';
 import { bindPanelTabs } from './panel-tabs.js';
 import { bikeDrive, bikeRecovery, bikeWheelSpeed } from './bike-recovery.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
@@ -1241,6 +1243,7 @@ function showRunTracker() {
 }
 
 function startRun(id) {
+  if (id === 'food' && (inside || flight || player.swimming)) { toast('Free Food Run', 'Head outdoors onto campus before starting.'); return; }
   if (id === 'mithenge') { watchMIThenge(); return; }
   if (run) endRun(false);
   closeOverlays();
@@ -1260,28 +1263,27 @@ function startRun(id) {
     const kind = HACKS[progress.hacks.length % HACKS.length];
     run = { kind: 'dome', name: 'Hack the Dome', t: 0, countdown: 3, hack: kind, target: { x: gd.cx, z: gd.cz, y: gd.top + 2, label: 'Great Dome' } };
   } else if (id === 'food') {
-    run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null };
-    nextFood();
+    run = { kind: 'food', name: 'Free Food Run', t: 0, countdown: 0, got: 0, target: null, left: 0, icon: null, visited: new Set() };
+    if (!nextFood()) return;
   }
   showRunTracker();
 }
 function nextFood() {
-  const refs = ACTS.foodRefs; let pick = null, spot = null;
-  for (let tries = 0; tries < 60 && !spot; tries++) {
-    const ref = refs[Math.floor(Math.random() * refs.length)]; const g = world.byRef.get(ref);
-    const d = Math.hypot(g.cx - player.x, g.cz - player.z);
-    if (d < (run.got ? 110 : 60) || d > 330) continue;
-    spot = foodSpot(g); pick = g;
+  const drop = chooseFoodDrop(ACTS.foodRefs, run.visited, player, ref => world.byRef.get(ref), foodSpot);
+  if (!drop) {
+    endRun(false, 'No nearby outdoor food drop is available. Try again from central campus.');
+    return false;
   }
-  if (!spot) { const g = world.byRef.get(refs[0]); pick = g; spot = foodSpot(g) || { x: g.cx, z: g.cz + 20 }; }
-  const d = Math.hypot(spot.x - player.x, spot.z - player.z);
+  const {ref, building: pick, spot, distance: d} = drop;
+  run.visited.add(ref);
   const food = FOODS[Math.floor(Math.random() * FOODS.length)];
   run.left = Math.round(16 + d / 4.4); run.food = food;
-  run.target = { x: spot.x, z: spot.z, y: 3.2, label: `Free ${food} · Bldg ${pick.ref}` };
+  run.target = { x: spot.x, z: spot.z, y: spot.y + 3.2, groundY: spot.y, label: `Free ${food} · Bldg ${pick.ref}` };
   run.where = pick.label ? `Building ${pick.ref} (${pick.label})` : `Building ${pick.ref}`;
   if (run.marker) { scene.remove(run.marker); }
-  run.marker = makeMarker(0xffc93c, pizzaBox()); run.marker.position.set(spot.x, 0, spot.z);
+  run.marker = makeMarker(0xffc93c, pizzaBox()); run.marker.position.set(spot.x, spot.y, spot.z);
   toast('Free food list', `Free ${food} outside ${run.where}. ${run.left} seconds before it is gone.`);
+  return true;
 }
 function foodSpot(g) {
   const parts = [...g.parts].filter((p) => p.base < 1).sort((a, b) => b.area - a.area);
@@ -1294,7 +1296,12 @@ function foodSpot(g) {
       const dx = r[j] - r[i], dz = r[j + 1] - r[i + 1]; const len = Math.hypot(dx, dz); if (len < 5) continue;
       const nx = sg * dz / len, nz = -sg * dx / len;
       const x = (r[i] + r[j]) / 2 + nx * 3.2, z = (r[i + 1] + r[j + 1]) / 2 + nz * 3.2;
-      if (!world.solidAt(x, 1, z) && world.isLand(x, z) && world.groundAt(x, z, 1) < 0.6 && !world.collide({ x, z }, 0, 1.2)) return { x, z };
+      const y = walkingHeight(world, x, z, null, 1.2);
+      if (y == null || !world.isLand(x,z) || traffic.carAt(x,z,1.2,y)) continue;
+      // Require clear ground farther out from the building facade.
+      // This avoids courtyards/edges immediately blocked by another wall.
+      if (walkingHeight(world, x+nx*2, z+nz*2, y, .55) == null) continue;
+      return { x, z, y };
     }
   }
   return null;
@@ -1359,7 +1366,7 @@ function updateRun(dt) {
     $('tProg').textContent = `${run.got} of 5 grabbed · ${Math.round(Math.hypot(run.target.x - player.x, run.target.z - player.z))} m away`;
     $('tBar').style.width = (run.got / 5 * 100) + '%';
     if (run.marker?.userData.icon) run.marker.userData.icon.rotation.y += dt * 1.5;
-    if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - 0) < 3) {
+    if (Math.hypot(run.target.x - player.x, run.target.z - player.z) < 3.2 && Math.abs(player.y - run.target.groundY) < 2 && !inside && !player.swimming) {
       run.got++;
       if (run.got >= 5) {
         const best = progress.best.food; const nb = !best || run.t < best; if (nb) progress.best.food = run.t; saveProgress(); unlock('food');
