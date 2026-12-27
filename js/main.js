@@ -1,3 +1,4 @@
+import { bindPanelTabs } from './panel-tabs.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
 import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
@@ -1821,12 +1822,7 @@ function openPanel(kind, tab) {
   const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
-  const tabEl = $('panelTabs'); tabEl.innerHTML = ''; tabEl.hidden = !tabs.length;
-  for (const t of tabs) {
-    const b = document.createElement('button'); b.className = 'tab'; b.textContent = t; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(t === panelTab));
-    b.onclick = () => { panelTab = t; for (const x of tabEl.children) x.setAttribute('aria-selected', String(x === b)); renderPanel(); };
-    tabEl.appendChild(b);
-  }
+  bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
   $('panel').hidden = false; renderPanel();
   panelFocus.enter();
 }
