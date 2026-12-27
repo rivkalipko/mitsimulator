@@ -1,6 +1,6 @@
 // Ambient life: flocks of birds wheeling over campus and squirrels hopping across the lawns near the player.
 import * as THREE from 'three';
-import { hash1 } from './world.js';
+import { hash1, STEP } from './world.js';
 
 const TAU = Math.PI * 2;
 
@@ -89,14 +89,40 @@ export class Squirrels {
     this.world = world; this.list = [];
     this.mesh = new THREE.InstancedMesh(squirrelGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), count);
     this.mesh.castShadow = true; this.mesh.frustumCulled = false; this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(this.mesh);
-    for (let i = 0; i < count; i++) this.list.push({ x: 0, z: 0, y: 0, h: 0, state: 'sit', t: 0, hop: 0, from: null, to: null, alive: false });
+    for (let i = 0; i < count; i++) this.list.push({ x: 0, z: 0, y: 0, h: 0, state: 'sit', t: 0, hop: 0, from: null, to: null, alive: false, retry: 0, fleeRetry: 0 });
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(); this.p = new THREE.Vector3(); this.s = new THREE.Vector3(1.25, 1.25, 1.25);
   }
-  // somewhere on a lawn near (x,z)
-  spot(x, z, r0, r1) {
-    for (let k = 0; k < 20; k++) {
+  surface(x, z) {
+    const w = this.world;
+    if (w.typeAt(x, z) !== 3 || w.isWater(x, z)) return null;
+    const y = w.groundSurfaceAt(x, z);
+    if (!Number.isFinite(y) || w.solidAt(x, y + .14, z)) return null;
+    // Keep the small animal clear of railings, walls and fixtures too.
+    if (w.collide({ x, z }, y, .10, .25)) return null;
+    return y;
+  }
+  route(from, to) {
+    const dist = Math.hypot(to.x - from.x, to.z - from.z);
+    if (dist < .18) return false;
+    const count = Math.ceil(dist / .30);
+    let y = this.surface(from.x, from.z);
+    if (y === null) return false;
+    for (let j = 1; j <= count; j++) {
+      const f = j / count;
+      const next = this.surface(from.x + (to.x - from.x) * f, from.z + (to.z - from.z) * f);
+      if (next === null || Math.abs(next - y) > Math.min(STEP, .27)) return false;
+      y = next;
+    }
+    return true;
+  }
+  // Somewhere on a lawn near (x,z). Validate the whole walking route when
+  // selecting movement targets; spawning does not need to pathfind.
+  spot(x, z, r0, r1, from = null) {
+    for (let k = 0; k < (from ? 5 : 12); k++) {
       const a = Math.random() * TAU, r = r0 + Math.random() * (r1 - r0); const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-      if (this.world.typeAt(px, pz) === 3 && !this.world.solidAt(px, 0.3, pz)) return { x: px, z: pz };
+      const y = this.surface(px, pz);
+      if (y !== null && (!from || this.route(from, { x: px, z: pz })))
+        return { x: px, y, z: pz };
     }
     return null;
   }
@@ -104,17 +130,32 @@ export class Squirrels {
     let i = 0;
     for (const s of this.list) {
       if (!s.alive || Math.hypot(s.x - player.x, s.z - player.z) > 70) {
+        s.alive = false; s.retry -= dt;
+        if (s.retry > 0) continue;
         const sp = this.spot(player.x, player.z, 15, 60);
-        if (sp) { s.x = sp.x; s.z = sp.z; s.alive = true; s.state = 'sit'; s.t = Math.random() * 3; s.h = Math.random() * TAU; }
+        if (!sp) { s.retry = 1 + Math.random() * 2; continue; }
+        s.x = sp.x; s.z = sp.z; s.y = 0; s.alive = true; s.state = 'sit';
+        s.retry = 0; s.fleeRetry = 0; s.t = Math.random() * 3; s.h = Math.random() * TAU;
       }
       // flee when the player comes close
       const dp = Math.hypot(s.x - player.x, s.z - player.z);
       if (s.state === 'sit') {
-        s.t -= dt;
-        if (s.t < 0 || dp < 4) {
-          let tgt = dp < 4 ? this.spot(s.x + (s.x - player.x) / dp * 6, s.z + (s.z - player.z) / dp * 6, 0, 4) : this.spot(s.x, s.z, 1.5, 7);
+        s.t -= dt; s.fleeRetry = (s.fleeRetry ?? 0) - dt;
+        if (s.t < 0 || (dp < 4 && s.fleeRetry <= 0)) {
+          let tgt = null;
+          if (dp < 4) {
+            const ux = dp > .01 ? (s.x - player.x) / dp : Math.sin(s.h);
+            const uz = dp > .01 ? (s.z - player.z) / dp : Math.cos(s.h);
+            tgt = this.spot(s.x + ux * 4, s.z + uz * 4, 1, 4, s);
+            // If there is a wall or water behind it, flee sideways instead.
+            if (!tgt) tgt = this.spot(s.x - uz * 3, s.z + ux * 3, 1, 3, s)
+                        || this.spot(s.x + uz * 3, s.z - ux * 3, 1, 3, s);
+          } else tgt = this.spot(s.x, s.z, 1.5, 7, s);
           if (tgt) { s.state = 'run'; s.from = { x: s.x, z: s.z }; s.to = tgt; s.hop = 0; s.dist = Math.hypot(tgt.x - s.x, tgt.z - s.z); s.speed = dp < 4 ? 6 : 2.6; s.h = Math.atan2(tgt.x - s.x, tgt.z - s.z); }
-          else s.t = 1 + Math.random() * 2;
+          else {
+            s.t = 1 + Math.random() * 2;
+            s.fleeRetry = .65 + Math.random() * .65;
+          }
         }
         s.y = 0;
       } else {
@@ -125,9 +166,11 @@ export class Squirrels {
         const ph = (s.hop / 0.45) % 1; s.y = Math.sin(ph * Math.PI) * 0.12;
         if (f >= 1) { s.state = 'sit'; s.t = 1.5 + Math.random() * 5; }
       }
+      const ground = this.world.groundSurfaceAt(s.x, s.z);
+      if (!Number.isFinite(ground)) { s.alive = false; continue; }
       const upright = s.state === 'sit' && Math.sin(s.t * 1.3 + i) > 0.6 ? -0.9 : 0; // sometimes sits up on its haunches
       this.q.setFromEuler(this.e.set(upright, s.h, 0, 'YXZ'));
-      this.m.compose(this.p.set(s.x, s.y + 0.02, s.z), this.q, this.s); this.mesh.setMatrixAt(i++, this.m);
+      this.m.compose(this.p.set(s.x, ground + s.y + 0.02, s.z), this.q, this.s); this.mesh.setMatrixAt(i++, this.m);
     }
     this.mesh.count = i; this.mesh.instanceMatrix.needsUpdate = true;
   }
