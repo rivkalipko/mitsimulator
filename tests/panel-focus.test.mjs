@@ -12,10 +12,11 @@ function fixtures() {
     focus(){doc.activeElement=this;doc.listeners.focusin?.({target:this})}});
   const opener=el('opener'), fallback=el('fallback'), closeButton=el('close',true), tab=el('tab',true), last=el('last',true);
   panel.nodes=[closeButton,tab,last];
+  doc.body = el('body');
   opener.focus();
   let closes=0;
   let manager=createPanelFocus(panel,{close(){closes++;panel.hidden=true;manager.restore()},fallback:()=>fallback});
-  const key=(key,shiftKey=false)=>{const e={key,shiftKey,preventDefault(){this.prevented=true},stopPropagation(){this.stopped=true}};panel.listeners.keydown(e);return e};
+  const key=(key,shiftKey=false)=>{const e={key,shiftKey,preventDefault(){this.prevented=true},stopPropagation(){this.stopped=true}};doc.listeners.keydown(e);return e};
   function open(){manager.remember();panel.hidden=false;manager.enter()}
   return {doc,panel,opener,fallback,closeButton,tab,last,manager,open,key,get closes(){return closes}};
 }
@@ -35,4 +36,13 @@ test('focus cannot escape while open; closed modal does not trap',()=>{
 });
 test('disabled and hidden items are skipped in tab wrapping',()=>{
   const f=fixtures();f.open();f.last.disabled=true;f.tab.focus();assert.ok(f.key('Tab').prevented);assert.equal(f.doc.activeElement,f.closeButton);
+});
+test('Tab and Escape recover when rerender removed focused element',()=>{
+  const f=fixtures();f.open();f.doc.activeElement=f.doc.body;
+  assert.ok(f.key('Tab').prevented);assert.equal(f.doc.activeElement,f.closeButton);
+  f.doc.activeElement=f.doc.body;f.key('Escape');assert.equal(f.doc.activeElement,f.opener);
+});
+test('body is not a useful opener, so use visible fallback',()=>{
+  const f=fixtures();f.doc.activeElement=f.doc.body;f.open();f.key('Escape');
+  assert.equal(f.doc.activeElement,f.fallback);
 });
