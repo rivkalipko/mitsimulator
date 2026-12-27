@@ -1,6 +1,7 @@
 // World: turns campus.json (projected OpenStreetMap data) into meshes, and answers
 // physical questions about the world (ground height, wall collisions, water, names).
 import * as THREE from 'three';
+import { lampPoleBatches, lampPoleSlots } from './lamp-pole-batches.js';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
 import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
@@ -1532,7 +1533,19 @@ export class World {
     const bulbG = new THREE.SphereGeometry(0.26, 8, 6); bulbG.scale(1, 1.25, 1); bulbG.translate(0, 4.42, 0);
     const metal = new THREE.MeshStandardMaterial({ color: 0x1d2420, roughness: 0.5, metalness: 0.6 });
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0xf3efe6, emissive: 0xffd29a, emissiveIntensity: 0.0, roughness: 0.3 });
-    const poles = new THREE.InstancedMesh(poleG, metal, roadLamps), caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
+    // Poles are drawn in the visible, reflection and shadow passes. The older
+    // campus-sized instanced batch forced every pole into every local shadow
+    // render. Partition just the poles, not the small layer-1 details; high and
+    // medium gain frustum granularity while low keeps four original draws.
+    const poleBatches = lampPoleBatches(pts, roadLamps, this.bounds, this.quality);
+    const poleMeshes = poleBatches.map(indices => {
+      const poles = new THREE.InstancedMesh(poleG, metal, indices.length);
+      poles.castShadow = true;
+      poles.name = 'Streetlamp poles';
+      return poles;
+    });
+    const poleSlots = lampPoleSlots(poleBatches, roadLamps);
+    const caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
     const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
     const m = new THREE.Matrix4();
     for (let i = 0; i < roadLamps; i++) {
@@ -1541,12 +1554,14 @@ export class World {
       this.addPost(x, z, grade + 0.50, grade + 4.17, 0.085);
       this.addPost(x, z, grade + 4.17, grade + 4.86, 0.23);
       m.makeTranslation(x, grade, z);
-      poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+      const [batch, slot] = poleSlots[i];
+      poleMeshes[batch].setMatrixAt(slot, m);
+      caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
     }
-    poles.castShadow = caps.castShadow = bases.castShadow = true;
-    for (const im of [poles, caps, bases, bulbs]) im.computeBoundingSphere();
+    caps.castShadow = bases.castShadow = true;
+    for (const im of [...poleMeshes, caps, bases, bulbs]) im.computeBoundingSphere();
     for (const im of [caps, bases, bulbs]) im.layers.set(1);
-    this.group.add(poles, caps, bases, bulbs);
+    this.group.add(...poleMeshes, caps, bases, bulbs);
     this.lampPts = pts;
   }
 
