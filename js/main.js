@@ -4,6 +4,8 @@ import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
+import { bindMapDiscovery } from './map-discovery.js';
+import { tourGuideRows } from './tour-guide.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1577,7 +1579,7 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
-let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
+let resetMapSearch, resetMapDiscovery, mapPlaces, mapStreetSegments, mapProblem = '';
 const mapFocus = createMapFocus($('mapView'), $('bigmap'), {fallback:()=>canvas, touchActive:()=>touch.active});
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
@@ -1601,8 +1603,11 @@ function openMap() {
     mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
     mapStreetSegments = streetLabelSegments(world.data.R);
     resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p), mapFocus.returnToMap);
+    resetMapDiscovery = bindMapDiscovery($('mapDiscover'), $('mapDiscoverResults'), mapPlaces, p => { resetMapSearch(); selectDestination(p.x,p.z,p); }, mapFocus.returnToMap, () => { resetMapSearch(); drawBigMap(); });
+    $('mapSearch').addEventListener('focus', () => { resetMapDiscovery(); drawBigMap(); });
+    $('mapSearch').addEventListener('input', () => { resetMapDiscovery(); drawBigMap(); });
   }
-  mapProblem = ''; resetMapSearch();
+  mapProblem = ''; resetMapSearch(); resetMapDiscovery?.();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
   mapFocus.enter();
   trackGame('map_open');
@@ -1704,7 +1709,7 @@ function drawBigMap() {
   const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pointers.size >= 2) return;
-    resetMapSearch();
+    resetMapSearch(); resetMapDiscovery?.();
     const p = point(e);
     tap = pointers.size === 0 ? { id: e.pointerId, ...p } : null;
     pointers.set(e.pointerId, p);
@@ -1826,7 +1831,7 @@ function openPanel(kind, tab) {
   panelFocus.enter();
 }
 function closeOverlays() {
-  resetMapSearch?.();
+  resetMapSearch?.(); resetMapDiscovery?.();
   $('panel').hidden = true; $('mapView').hidden = true; panelKind = null;
   if (state === 'customize') { state = 'title'; $('title').hidden = false; }
   panelFocus.restore();
@@ -1954,8 +1959,21 @@ function renderPanel() {
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
       else addRetryButton(foot, body);
     } else if (panelTab === 'Campus tour') {
-      const n = TOUR.filter((t) => progress.tour[t.id]).length;
-      body.innerHTML = `<p style="margin:0">Visit landmarks to check them off. <span class="mono">${n} / ${TOUR.length}</span></p><div class="tour">${TOUR.map((t) => `<span class="${progress.tour[t.id] ? 'done' : ''}">${progress.tour[t.id] ? '✓' : '○'} ${t.name}</span>`).join('')}</div>`;
+      const journal = tourGuideRows(TOUR, progress.tour, campusDirectory(world, landmarks, CUSTOM_AREAS()), inside);
+      body.innerHTML = `<p style="margin:0">Explore in any order. Stops check off as you reach them. <span class="mono">${journal.count} / ${journal.total}</span></p>
+        <progress class="tour-progress" aria-label="Campus tour progress" max="${journal.total}" value="${journal.count}"></progress>
+        ${inside ? '<p class="muted">Leave the corridor to mark an outdoor destination.</p>' : ''}
+        <div class="tour">${journal.rows.map(row => `<article class="tour-stop"><div><b class="${row.done ? 'done' : ''}">${row.done ? '✓' : '○'} ${esc(row.name)}</b><small>${row.done ? 'Visited · ' : ''}${esc(row.hint)}</small></div><button class="btn small" data-tour-mark="${esc(row.id)}" aria-label="${esc(row.button + ': ' + row.name)}" ${row.canMark ? '' : 'disabled'}>${row.button}</button></article>`).join('')}</div>`;
+      body.querySelectorAll('[data-tour-mark]').forEach(button => {
+        button.onclick = () => {
+          const row = journal.rows.find(item => item.id === button.dataset.tourMark);
+          if (!row?.canMark || inside || state !== 'play') return;
+          const place = row.place;
+          closeOverlays();
+          openMap();
+          if (!$('mapView').hidden) selectDestination(place.x, place.z, place);
+        };
+      });
     } else {
       body.innerHTML = `<div class="ach">${Object.entries(ACH).map(([k, [t, d]]) => `<div class="${progress.ach[k] ? 'got' : ''}"><b>${progress.ach[k] ? '✓ ' : ''}${t}</b>${d}</div>`).join('')}</div>`;
     }
