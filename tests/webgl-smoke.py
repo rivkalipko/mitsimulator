@@ -57,9 +57,9 @@ def run(browser):
                 if not page.locator('#hud').is_visible() or page.locator('#loading').is_visible():
                     raise RuntimeError('HUD did not remain visible')
                 # Browser-level interaction, not an assertion only about static markup.
-                page.locator('#btnMap').click(timeout=25000)
+                page.keyboard.press('m')
                 page.locator('#mapView').wait_for(state='visible',timeout=25000)
-                page.locator('#mapClose').click(timeout=25000)
+                page.keyboard.press('Escape')
                 page.locator('#mapView').wait_for(state='hidden',timeout=25000)
             results[mode] = title
         except Exception as e:
