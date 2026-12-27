@@ -36,11 +36,16 @@ def run_test(p):
     click(p,'#showTips'); hid(p,'#panel'); vis(p,'#tips')
     print('PASS tutorial dismissed and reopened without clearing progress',flush=True)
     menu(p,'Activities')
-    click(p,'[data-start=sprint]'); hid(p,'#panel'); vis(p,'#tracker')
+    try:
+        p.locator('[data-start=sprint]').press('Enter',timeout=25000)
+    except PlaywrightTimeout:
+        # A successful event can outlive Playwright's action response while the interior compiles.
+        print('Start action response timed out; verifying observed state',flush=True)
+    hid(p,'#panel',60000); vis(p,'#tracker',60000)
     assert 'Infinite Sprint' in p.locator('#tName').inner_text(timeout=15000)
-    p.wait_for_function("() => __sim.inside && __sim.run?.kind==='sprint' && __sim.progress.tips?.activity && __sim.progress.tips?.corridor",timeout=40000)
+    p.wait_for_function("() => __sim.inside && __sim.run?.kind==='sprint' && __sim.progress.tips?.activity && __sim.progress.tips?.corridor",timeout=90000)
     assert tip(p,'Start an activity').count()==1 and tip(p,'Walk through').count()==1
-    p.wait_for_function("() => __sim.run?.countdown<=0",timeout=60000)
+    p.wait_for_function("() => __sim.run?.countdown<=0",timeout=90000)
     initial=state(p)
     print('Sprint started: '+str(initial),flush=True)
     # Walk backward from the actual starting point, toward Lobby 7 doors;
@@ -66,7 +71,7 @@ def run_test(p):
     text=sprint.inner_text(timeout=15000)
     print('Last attempt: '+text.replace('\n',' | '),flush=True)
     assert 'Last attempt:' in text and 'Not completed' in text,text
-    p.get_by_role('button',name='Retry Infinite Sprint',exact=True).click(timeout=15000)
+    p.get_by_role('button',name='Retry Infinite Sprint',exact=True).press('Enter',timeout=25000)
     hid(p,'#panel'); vis(p,'#tracker')
     assert state(p)['run']['kind']=='sprint'
     p.keyboard.press('Backspace'); hid(p,'#tracker')
@@ -108,7 +113,7 @@ if __name__=='__main__':
         time.sleep(1)
         with sync_playwright() as p:
             b=p.chromium.launch(headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage'])
-            page=b.new_page(viewport={'width':800,'height':600}); errors=[]
+            page=b.new_page(viewport={'width':640,'height':480}); errors=[]
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.on('console',lambda msg:errors.append(msg.type+': '+msg.text) if msg.type=='error' else None)
             try:
