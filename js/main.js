@@ -2156,9 +2156,11 @@ function updateCamera(dt, view) {
 
 // ------------------------------------------------------------------ loop
 let audioT = 0, audioEnv = null, mithengeSounded = false;
+let renderedAt, renderedMode, sceneElapsed = 0;
 let last, hudT = 0, waypointGuideT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
 document.addEventListener('visibilitychange', () => {
   last = undefined;
+  renderedAt = undefined; renderedMode = undefined; sceneElapsed = 0;
   fpsAcc = 0; fpsN = 0;
   perf.t = 0; perf.frames = 0;
 });
@@ -2255,16 +2257,32 @@ function loop(t) {
   requestAnimationFrame(loop);
   const frameSeconds = Math.max(0, (t - (last ?? t)) / 1000);
   const dt = Math.min(frameSeconds, 0.05); last = t; time += dt;
+  const overlay = overlayOpen();
+  const mode = state + ':' + overlay;
+  if (mode !== renderedMode) {
+    renderedMode = mode; renderedAt = undefined; sceneElapsed = 0;
+    perf.t = 0; perf.frames = 0; fpsAcc = 0; fpsN = 0;
+  }
+  sceneElapsed = Math.min(0.1, sceneElapsed + dt);
   if (settings.time === 'live') gameMinutes += dt / 60;
   else if (settings.time === 'cycle') gameMinutes += dt;
   if (flight) {
     const eye = flight.position;
     person.root.visible = Math.hypot(eye.x - player.x, eye.z - player.z) > .68 || eye.y > player.y + 2.2;
     animatePerson(person, dt, { speed: 0, mode: 'idle' });
-    autoQuality(frameSeconds);
-  } else if (state === 'play') { updatePlayer(dt); updateRun(dt); autoQuality(frameSeconds); }
+  } else if (state === 'play') { updatePlayer(dt); updateRun(dt); }
   else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
-  renderScene(dt, state);
+  // Keep input, HUD and physics ticking even while the previous GPU frame drains.
+  // A background flyover or menu must never fill the GPU submission queue.
+  let renderedSeconds = 0;
+  if (R3.frameGate.ready(t, state, overlay)) {
+    renderedSeconds = renderedAt === undefined ? 0 : Math.max(0, (t - renderedAt) / 1000);
+    renderedAt = t;
+    renderScene(sceneElapsed, state);
+    sceneElapsed = 0;
+    R3.frameGate.submitted(t, state, overlay);
+    if (state === 'play' && !overlay) autoQuality(renderedSeconds);
+  }
   updateToast(dt);
   waypointGuideT -= dt;
   if (waypointGuideT <= 0) { waypointGuideT = .12; updateWaypointGuide(); }
@@ -2290,7 +2308,7 @@ function loop(t) {
     tourCheckT -= dt; if (tourCheckT <= 0) { tourCheckT = 0.5; checkTour(); updateTips(); }
     const rat = rats.update(time, player, inside);
     if (rat) { saveProgress(); toast('Brass Rat', `Found one ${rat.hint}. ${rats.count} of ${rats.total}.`); if (rats.count === rats.total) unlock('rats'); }
-    if (settings.fps && frameSeconds > 0) { fpsAcc += frameSeconds; fpsN++; if (fpsAcc > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${renderer.info.render.calls} draws`; fpsAcc = 0; fpsN = 0; } }
+    if (settings.fps && !overlay && renderedSeconds > 0) { fpsAcc += renderedSeconds; fpsN++; if (fpsAcc > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsAcc)} fps · ${renderer.info.render.calls} draws`; fpsAcc = 0; fpsN = 0; } }
   } else { for (const t2 of tagPool) t2.el.hidden = true; }
   pressed.clear(); touch.jumpPressed = false;
   slowT += dt; if (slowT > 2 && state === 'play') { slowT = 0; snapshotState(); }
