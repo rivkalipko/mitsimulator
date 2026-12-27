@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, hash1, pip } from './world.js';
+import { NEXT_SWING, NEXT_GRILLS, nextSwingRopes } from './next-courtyard-furniture.mjs';
 
 // MassGIS 2025 orthophoto and Next House's courtyard photograph.
 export const NEXT_PATIO = [
@@ -60,12 +61,33 @@ export function buildNextCourtyard(world) {
     }
     world.addRail(x - 0.35, z, x + 0.35, z, 0.08, 0.86, 0.83);
   }
-  for (const [x, z] of [[-787.82, 559.75], [-786.49, 561.41]]) {
-    addBox(furniture, x, 0.78, z, 0.68, 0.14, 0.55, -0.43, metal);
-    addBox(furniture, x, 0.91, z, 0.62, 0.13, 0.46, -0.43, color('#464742'));
-    addBox(furniture, x, 0.36, z, 0.14, 0.72, 0.16, -0.43, metal);
+  // Existing grill locations retain their colliders and outside envelope.
+  const coal = color('#252323'), grate = color('#777872'), rimDark = color('#464742');
+  for (const [x, z] of NEXT_GRILLS) {
+    const yaw = -0.43, ux = Math.cos(yaw), uz = -Math.sin(yaw), vx = Math.sin(yaw), vz = Math.cos(yaw);
+    addBox(furniture, x, 0.78, z, 0.68, 0.14, 0.55, yaw, metal);
+    addBox(furniture, x, 0.859, z, 0.60, 0.016, 0.46, yaw, coal);
+    for (const side of [-1, 1]) {
+      addBox(furniture, x + ux * side * 0.304, 0.91, z + uz * side * 0.304, 0.035, 0.13, 0.49, yaw, rimDark);
+      addBox(furniture, x + vx * side * 0.224, 0.91, z + vz * side * 0.224, 0.60, 0.13, 0.035, yaw, rimDark);
+    }
+    for (let i = -4; i <= 4; i++)
+      addBox(furniture, x + ux * i * 0.06, 0.964, z + uz * i * 0.06, 0.013, 0.013, 0.424, yaw, grate);
+    addBox(furniture, x, 0.36, z, 0.14, 0.72, 0.16, yaw, metal);
     world.addRail(x - 0.13, z, x + 0.13, z, 0.04, 0.97, 0.48);
   }
+
+  // Rope swing on the lawn: the documented amenity is real; dimensions and
+  // attachment position are schematic. Static decorative geometry, not a ride.
+  // Preserve the existing mapped tree and leave paths untouched.
+  const swing = NEXT_SWING, bark = color('#6d6153'), rope = color('#a89c7b'), seat = color('#363b32');
+  const branchEnd = swing.x - swing.span * 0.52, len = swing.treeX - branchEnd;
+  addBox(furniture, (swing.treeX + branchEnd) / 2, swing.branchY, swing.z, len, 0.13, 0.14, 0, bark);
+  addBox(furniture, swing.x, swing.seatY, swing.z, swing.span, 0.055, swing.depth, 0, seat);
+  for (const r of nextSwingRopes()) {
+    addBox(furniture, r.x, (r.low + r.high) / 2, r.z, 0.014, r.high - r.low, 0.014, 0, rope);
+  }
+  world.addRail(swing.x - swing.span * 0.4, swing.z, swing.x + swing.span * 0.4, swing.z, swing.seatY - 0.0275, swing.seatY + 0.0275, swing.depth);
 
   const shrubs = [];
   for (const ring of NEXT_BEDS) {
