@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect, HueSaturationEffect, BrightnessContrastEffect, GodRaysEffect, KernelSize } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
+import { FrameGate } from './frame-gate.mjs';
 
 const DRAW_BUFFER_LIMITS = {
   high: { pixelRatio: 1.75, pixels: 3000000 },
@@ -27,6 +28,8 @@ export class Renderer {
     r.info.autoReset = false;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.r = r;
+    this.frameGate = new FrameGate(r.getContext());
+    canvas.addEventListener('webglcontextlost', () => this.frameGate.reset());
     this.quality = 'high';
     this.composer = null;
   }
@@ -41,6 +44,7 @@ export class Renderer {
     }));
   }
   setup(scene, camera, quality) {
+    this.frameGate.reset();
     this.scene = scene; this.camera = camera; this.quality = quality;
     if (this.composer) this.composer.dispose();
     if (this.sunMesh) {
