@@ -11,6 +11,7 @@ import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './riv
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { mccormickFins } from './mccormick-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { domeTier } from './rotunda.js';
@@ -1035,6 +1036,12 @@ export class World {
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
+      // Shallow limestone fins on the McCormick towers, above the shared podium.
+      // Reuse the tile trim batch; this adds no material or draw calls and no ground obstacle.
+      if (b.ref === 'W4' && !src.streetFacade) {
+        for (const fin of mccormickFins(b.ring, b.base, b.wallTop, s.bayW))
+          addBox(t.trim, fin.x, fin.y, fin.z, fin.width, fin.height, fin.depth, fin.yaw, s.wall);
+      }
       if (boston && s.ground === FG.HOUSE && b.base < 0.5 && b.wallTop > 7 && b.wallTop < 26) this.addBows(t, b, s, i, bays);
       for (const h of b.holes) t.fac.walls(h, b.base, b.wallTop, s, -1);
       const holes = src.o || null;
