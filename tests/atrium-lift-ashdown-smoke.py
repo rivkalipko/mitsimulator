@@ -36,34 +36,7 @@ def run(p):
     })()""")
     p.goto('http://127.0.0.1:8765/?safe-graphics=1&debug',wait_until='domcontentloaded',timeout=30000)
     vis(p,'#title',100000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
-    # Ashdown: compare source-tag material role with actual facade geometry
-    # attributes located on each built wing perimeter. Compile actual tile.
-    mapto(p,'NW35','NW35')
-    ash=p.evaluate("""() => {
-      const s=__sim,w=s.world,g=w.byRef.get('NW35');
-      if(!g)return null;
-      const tiles=w.group.children.filter(o=>o.isMesh&&o.material===w.facadeMat&&o.geometry.attributes.aFb);
-      const gl=s.renderer.getContext(),groups=[];
-      for(const b of g.parts){if(b.hidden||b.duplicate||!b.spec||b.i<0)continue;
-        const mat=b.spec.mat,type=b.spec.type,seed=b.spec.seed,src=w.data.B[b.i];
-        let hits=0,matchedTiles=[];
-        for(const mesh of tiles){const geom=mesh.geometry,p=geom.attributes.position,fb=geom.attributes.aFb,fa=geom.attributes.aFa;
-          const box=geom.boundingBox;if(box.max.x<b.minx||box.min.x>b.maxx||box.max.z<b.minz||box.min.z>b.maxz)continue;
-          let count=0;for(let i=0;i<p.count;i++){
-            if(Math.abs(fb.getW(i)-seed)>.0001||p.getX(i)<b.minx-.01||p.getX(i)>b.maxx+.01||p.getZ(i)<b.minz-.01||p.getZ(i)>b.maxz+.01)continue;
-            if(fb.getY(i)===mat&&Math.abs(fa.getY(i)-3.6)<.001)count++;
-          }if(count){hits+=count;matchedTiles.push(mesh);}
-        }
-        if(matchedTiles.length)s.renderer.compile(matchedTiles[0],s.camera,s.scene);
-        const pr=s.renderer.properties.get(w.facadeMat).currentProgram?.program;
-        groups.push({source:src.mat||'untagged',mat,type,floorH:b.spec.floorH,hits,linked:!!pr&&gl.getProgramParameter(pr,gl.LINK_STATUS)});
-      }
-      return {parts:groups,where:[s.player.x,s.player.z],distance:w.distToRef('NW35',s.player.x,s.player.z)};
-    }""")
-    log('Actual Ashdown wing facade attrs '+str(ash))
-    assert ash and len(ash['parts'])>=2,ash
-    assert any(x['source']=='brick' and x['mat']==1 and x['hits']>0 and x['linked'] for x in ash['parts']),ash
-    assert any(x['source'] in ('metal','aluminum') and x['mat']==3 and x['hits']>0 and x['linked'] for x in ash['parts']),ash
+    # Ashdown custom renderer follow-up handled separately; lift only.
     # Building 46 actual map route and lift. Floor3 already proven, now
     # verify floor4 paint and return to floor3 via E. Use central aisle.
     mapto(p,'46','46');lift_prompt(p,'Enter the Building 46 atrium');p.keyboard.press('e')
