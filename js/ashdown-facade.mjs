@@ -12,3 +12,18 @@ export function ashdownFacade(src) {
  if(role==='glass') return {role,floorH:3.6,bayW:1.5,winW:1,winH:1,frame:'#9faab0',wall:'#8c9aa0',smoothTurn:.12};
  return {role,floorH:3.6,bayW:2.8,winW:.65,winH:.71,frame:'#869093',wall:src.h<=13&&src.m>=10.8?'#d4d6d9':'#d3d5d6',smoothTurn:.32};
 }
+
+/** Layout actually consumed by the audited geometry renderer.
+ * The raw map includes 10.8/18 m shells (three/five stores) and short
+ * rooftop service enclosures. Exposed wall fragments clip these same rows.
+ */
+export function ashdownAuditPlan(src, base, top, courtyard=false) {
+ const {role,floorH,wall,frame}=ashdownFacade(src);
+ const span=top-base, rooftop=base>10||span<4.45;
+ const levels=Math.max(0,Math.round(span/floorH));
+ const rows=rooftop||role==='glass'?[]:Array.from({length:levels},(_,i)=>base+(i+.58)*floorH);
+ return {role,rooftop,wall,frame,levels,rows:courtyard&&base<.5?rows.slice(1):rows,
+   groundHead:base+floorH-.12, seamRows:Array.from({length:Math.max(0,levels-1)},(_,i)=>base+(i+1)*floorH),
+   // Glazed skybridge uses actual clamped height and pane dimensions.
+   glassRows:Math.max(1,Math.round(span/2.86))};
+}
