@@ -321,6 +321,7 @@ export class Sky {
     u.fogColor.value.copy(fogC);
     this.scene.fog.color.copy(fogC);
     const snowing = weatherKind === 'Light snow';
+    this.snowing = snowing;
     this.raining = weatherKind === 'Light rain';
     this.scene.fog.density = snowing ? 0.0038 : this.raining ? 0.0012 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
     // lights

@@ -1,3 +1,4 @@
+import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
@@ -2338,6 +2339,11 @@ function updateCamera(dt, view) {
   }
   // Retract on the frame that finds an obstruction, and ease back out when clear.
   cam.cur = Math.min(d, cam.cur + (d - cam.cur) * Math.min(1, dt * 4));
+  cam.cur = clearCameraNearPlane(cam.cur, cam.yaw, cam.pitch, camera.near, camera.fov, camera.aspect,
+    (dx, dy, dz) => {
+      const x = head.x + dx, y = head.y + dy, z = head.z + dz;
+      return space.solidAt(x, y, z) || y < space.groundAt(x, z, y) + 0.08;
+    });
   camera.position.copy(head).addScaledVector(camDir, cam.cur);
   camera.lookAt(head.x - camDir.x, head.y - camDir.y, head.z - camDir.z);
   person.root.visible = cam.cur > 1.25;
