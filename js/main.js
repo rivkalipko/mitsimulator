@@ -463,6 +463,7 @@ addEventListener('keydown', (e) => {
   if (flight) {
     if (['KeyC', 'Escape', 'KeyP'].includes(e.code)) toggleFlight();
     else if (e.code === 'KeyH' && !touch.active) $('flight').hidden = !$('flight').hidden;
+    else if (e.code === 'KeyX') flight.level();
     return;
   }
   switch (e.code) {
@@ -1719,7 +1720,7 @@ $('panel').addEventListener('pointerdown', (e) => { if (e.target === $('panel'))
 const KEYMAP = [
   ['Move', 'WASD / arrows'], ['Run', 'Shift'], ['Jump', 'Space'], ['Climb a wall', 'Hold Space + push into it'], ['Talk, ride, start', 'E'], ['Call a bike', 'B'],
   ['Equip or stow harpoon', 'G'], ['Fire and hold the tether', 'Hold R or left mouse'], ['Reel in faster while swinging', 'Hold Shift'],
-  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
+  ['Look around', 'Click, then move mouse'], ['Zoom camera', 'Scroll'], ['Camera distance', 'F'], ['First person', 'V'], ['Map', 'M'], ['Activities', 'J'], ['Quit a run', 'Backspace'], ['Fly camera', 'C'], ['Fly up / down', 'Space / Q'], ['Look while flying', 'I J K L / X level'], ['Photo mode', 'P'], ['Hide controls', 'H'], ['Settings', 'Esc'],
 ];
 function swatchRow(key, options) {
   return `<div class="swatches">${options.map((c) => `<button class="sw" style="background:${c}" data-k="${key}" data-v="${c}" aria-label="${key} ${c}" aria-pressed="${look[key] === c}"></button>`).join('')}</div>`;
@@ -1989,6 +1990,8 @@ function cameraPointBlocked(space, distance) {
 }
 function updateCamera(dt, view) {
   if (flight) {
+    flight.look(Number(keys.has('KeyL')) - Number(keys.has('KeyJ')),
+      Number(keys.has('KeyK')) - Number(keys.has('KeyI')), dt);
     flight.update(camera, world, readInput(), keys.has('KeyQ'), dt);
     const height = Math.round(camera.position.y) + ' m';
     if ($('flightHeight').textContent !== height) $('flightHeight').textContent = height;
