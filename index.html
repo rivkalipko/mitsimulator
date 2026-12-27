@@ -287,6 +287,11 @@ input[type="text"] { width: 100%; }
 }
 .map-credit { position: absolute; right: var(--gxr); bottom: max(10px, env(safe-area-inset-bottom, 0px)); font-size: 11px; color: #3b3d42; background: rgba(255,255,255,0.75); padding: 3px 7px; border-radius: 6px; }
 
+/* Clean canvas export: these controls are HTML, not part of the rendered image. */
+#photoTools { position: fixed; left: var(--gx); right: var(--gxr); top: max(14px, env(safe-area-inset-top, 0px)); z-index: 11; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; pointer-events:none; }
+#photoTools :is(button,a) { pointer-events:auto; min-height:44px; display:inline-flex; align-items:center; background:var(--panel); }
+#photoStatus { font-size:12px; color:white; background:var(--panel); padding:3px; }
+#photoStatus:empty { display:none; }
 /* touch */
 #flight { position: fixed; top: max(14px, env(safe-area-inset-top, 0px)); right: var(--gxr); left: var(--gx);
   z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
@@ -456,6 +461,12 @@ input[type="text"] { width: 100%; }
   </div>
 </div>
 
+<div id="photoTools" hidden>
+  <button id="photoCapture" class="icon-btn" type="button">Capture photo</button>
+  <a id="photoSave" class="icon-btn" download="MIT-Simulator.png" hidden>Save PNG</a>
+  <button id="photoExit" class="icon-btn" type="button">Exit photo <kbd>P</kbd></button>
+  <span id="photoStatus" role="status"></span>
+</div>
 <div id="flight" hidden>
   <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast<br>IJKL look · X level · H hide</span></div>
   <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
