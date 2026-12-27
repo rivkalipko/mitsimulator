@@ -35,18 +35,23 @@ export class Sound {
     white.getChannelData(0).set(noise.white); brown.getChannelData(0).set(noise.brown);
     this.white = white; this.brown = brown;
     this.noise = null;
-    const bed = (buf, type, freq, q = 0.7) => {
+    const bed = (buf, type, freq, q = 0.7, spatial = false) => {
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.loopStart = 0; src.loopEnd = 3;
       const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
       const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(f); f.connect(g); g.connect(this.master); src.start(0, Math.random() * 2.5);
-      return { src, f, g };
+      const p = spatial && ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      src.connect(f); f.connect(g);
+      if (p) { g.connect(p); p.connect(this.master); } else g.connect(this.master);
+      src.start(0, Math.random() * 2.5);
+      return { src, f, g, p };
     };
     this.city = bed(brown, 'lowpass', 320);
     this.wind = bed(white, 'bandpass', 500, 0.6);
     this.water = bed(brown, 'bandpass', 700, 1.2);
     this.hum = bed(brown, 'lowpass', 180);
-    this.engine = bed(brown, 'lowpass', 140);
+    this.engine = bed(brown, 'lowpass', 140, 0.7, true);
+    // Quiet filtered noise gives groups of students a nonverbal distant murmur.
+    this.crowd = bed(white, 'bandpass', 700, 1.1, true);
     // fluorescent buzz for the corridor
     const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 120; const of = ctx.createBiquadFilter(); of.type = 'lowpass'; of.frequency.value = 400;
     this.buzz = ctx.createGain(); this.buzz.gain.value = 0; o.connect(of); of.connect(this.buzz); this.buzz.connect(this.master); o.start();
@@ -56,7 +61,7 @@ export class Sound {
     if (this.master) this.master.gain.setTargetAtTime(on ? this.volume : 0, this.ctx.currentTime, 0.1);
   }
   ramp(node, v, k = 0.4) { if (node) node.g.gain.setTargetAtTime(v, this.ctx.currentTime, k); }
-  // env: { inside, height, nearWater, day, carDist, wind, swimming, speed }
+  // env: { inside, height, nearWater, day, carDist, carPan, crowdLevel, crowdPan, wind, swimming, season }
   update(dt, env) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     this.t += dt;
@@ -71,6 +76,12 @@ export class Sound {
     const car = outside * Math.max(0, 1 - env.carDist / 45);
     this.ramp(this.engine, car * car * 0.14, 0.25);
     this.engine.f.frequency.setTargetAtTime(110 + car * 120, this.ctx.currentTime, 0.3);
+    this.engine.p?.pan.setTargetAtTime((env.carPan ?? 0) * 0.8, this.ctx.currentTime, 0.25);
+    const crowd = outside * (env.crowdLevel ?? 0) * (0.6 + 0.4 * env.day);
+    // Smooth, irregular syllable-like fluctuations; not recorded or synthetic speech.
+    const murmur = 0.78 + 0.12 * Math.sin(this.t * 2.7) + 0.10 * Math.sin(this.t * 4.3);
+    this.ramp(this.crowd, crowd * murmur * 0.035, 0.35);
+    this.crowd.p?.pan.setTargetAtTime((env.crowdPan ?? 0) * 0.65, this.ctx.currentTime, 0.35);
     // birds by day, outdoors, near the ground
     this.nextBird -= dt;
     if (this.nextBird <= 0) {
