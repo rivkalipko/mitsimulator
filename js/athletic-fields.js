@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addRibbon } from './world.js';
 import { SITE_FENCE_LINES } from './site-fence-data.js';
 import { fieldPaint } from './field-paint.js';
+import { soccerGoalLayout, soccerGoalNet } from './soccer-goals.js';
+import { volleyballLayout, volleyballNet } from './sand-volleyball.js';
 
 const chalk = new THREE.Color('#f1eee2'), clay = new THREE.Color('#b57653');
 const paintY = .054;
@@ -66,7 +68,7 @@ function diamond(group, world, path, softball, dirt, bases) {
   fieldPaint(group, paint, softball ? 'Briggs Field softball' : 'O’Brien Field baseball', world.quality, yaw);
 }
 
-function pitch(group, world, p, hockey) {
+function pitch(group, world, p, hockey, goalFrame, netVertices) {
   const first = Math.hypot(p[2] - p[0], p[3] - p[1]), last = Math.hypot(p[6] - p[0], p[7] - p[1]);
   const end = first > last ? 2 : 6;
   const dx = p[end] - p[0], dz = p[end + 1] - p[1];
@@ -97,17 +99,61 @@ function pitch(group, world, p, hockey) {
     line(side([[hockey ? 6.4 : 11, -.10], [hockey ? 6.4 : 11, .10]]), .2);
   }
   fieldPaint(group, paint, hockey ? 'Jack Barry Field' : 'Briggs practice pitch', world.quality, yaw);
+  if (!hockey) for (const goal of soccerGoalLayout(a,b)) {
+    const {u,rear,half,height,tube}=goal, d=rear-u;
+    const whiteFrame = new THREE.Color('#eeede5');
+    const frameBox=(x,v,y,sx,sy,sz)=>{
+      const [wx,wz]=at([x,v]);
+      addBox(goalFrame,wx,y+.04,wz,sx,sy,sz,yaw,whiteFrame);
+    };
+    // Nominal clear goal opening is the regulation size. The front posts
+    // sit outside the opening and the crossbar spans their outer edges.
+    for(const sign of [-1,1]){
+      const v=sign*(half+tube/2);
+      frameBox(u,v,height/2,tube,height,tube);
+      // The ground chassis is shallow and only outside the front mouth.
+      frameBox(u+d/2,v,tube/2,Math.abs(d),tube,tube);
+      const [wx,wz]=at([u,v]);
+      world.addPost(wx,wz,.04,height+.04,tube/2);
+    }
+    frameBox(u,0,height+tube/2,tube,tube,2*(half+tube));
+    frameBox(rear,0,tube/2,tube,tube,2*(half+tube));
+    for(const [nu,y,nv] of soccerGoalNet(goal,world.quality)){
+      const [wx,wz]=at([nu,nv]);
+      netVertices.push(wx,y+.04,wz);
+    }
+  }
+}
+
+// The exact sand footprint is from the map; the regulation-style net and court
+// lines are a representative arrangement, not surveyed post-renovation hardware.
+function sandCourt(world, layout, paint, frame, net) {
+  const {at,yaw,posts,height}=layout;
+  addRibbon(paint,layout.lines,.05,.053,new THREE.Color('#57585d'));
+  const poleColor=new THREE.Color('#9a9da0'), bandColor=new THREE.Color('#ece9df');
+  for(const s of [-1,1]){
+    const [x,z]=at(0,posts*s);
+    addBox(frame,x,(height+.16)/2+.035,z,.095,height+.16,.095,yaw,poleColor);
+    world.addPost(x,z,.035,height+.195,.048);
+  }
+  const [x,z]=at(0,0);
+  addBox(frame,x,height+.035,z,.035,.065,posts*2,yaw,bandColor);
+  for(let i=0,vs=volleyballNet(layout,world.quality);i<vs.length;i+=3)
+    net.push(vs[i],vs[i+1]+.035,vs[i+2]);
 }
 
 export function buildAthleticFields(world) {
-  const group = new THREE.Group(), dirt = new Acc(true, 3), bases = new Acc();
-  group.name = 'West Campus playing fields';
+  const group = new THREE.Group(), dirt = new Acc(true, 3), bases = new Acc(), goalFrame = new Acc(), netVertices=[], volleyballVertices=[];
+  group.name = 'Campus playing fields';
   for (const { p, s, sf } of world.data.P) {
+    if(s==='volleyball' && sf==='sand' && p[0]>280 && p[0]<315 && p[1]>-120 && p[1]<-90){
+      const layout=volleyballLayout(p); if(layout) sandCourt(world,layout,bases,goalFrame,volleyballVertices);
+    }
     if (s === 'baseball' && p[0] < -520 && p[0] > -700 && p[1] > 200 && p[1] < 290) {
       diamond(group, world, fieldBoundary({ s, p }), p[0] < -630, dirt, bases);
     }
     if (s === 'soccer' && p.length === 8 && p[0] < -400 && p[0] > -820 && p[1] > 215 && p[1] < 440) {
-      pitch(group, world, p, sf === 'artificial_turf');
+      pitch(group, world, p, sf === 'artificial_turf', goalFrame, netVertices);
     }
   }
   for (const acc of [dirt, bases]) {
@@ -118,6 +164,25 @@ export function buildAthleticFields(world) {
     }));
     mesh.receiveShadow = true;
     group.add(mesh);
+  }
+  if(!goalFrame.empty){
+    const mesh=new THREE.Mesh(goalFrame.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.12}));
+    mesh.name='Campus goal and volleyball frames';
+    mesh.receiveShadow=true; group.add(mesh);
+  }
+  if(netVertices.length){
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(netVertices,3));
+    const nets=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:'#e0e0d7',transparent:true,opacity:.66,depthWrite:false}));
+    nets.name='Briggs soccer goal netting';
+    group.add(nets);
+  }
+  if(volleyballVertices.length){
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(volleyballVertices,3));
+    const net=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:'#54595a',transparent:true,opacity:.62,depthWrite:false}));
+    net.name='East Campus sand volleyball net';
+    group.add(net);
   }
   world.group.add(group);
 }

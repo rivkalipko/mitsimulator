@@ -1,6 +1,7 @@
 // Sky (Preetham scattering + procedural clouds + stars + moon), sun/moon light with stable
 // shadows, fog, environment lighting, snow, and a simulated Cambridge clock + weather.
 import * as THREE from 'three';
+import { dailyWeatherKind, makeRainField, rainCount, stepRain } from './rain.js';
 
 const D2R = Math.PI / 180;
 const LAT = 42.36, LON = -71.09;
@@ -30,8 +31,7 @@ export function weatherFor(now) {
   const offset = (rnd() - 0.5) * 12;
   const r = rnd();
   const cold = hi + offset < 40;
-  let kind = r < 0.36 ? 'Clear' : r < 0.66 ? 'Partly cloudy' : r < 0.86 ? 'Overcast' : cold ? 'Light snow' : 'Partly cloudy';
-  if ((now.m >= 12 || now.m <= 2) && r > 0.75) kind = 'Light snow';
+  const kind = dailyWeatherKind(now.m, r, cold);
   return { kind, lo: lo + offset, hi: hi + offset };
 }
 export function tempAt(w, minutes) {
@@ -52,7 +52,36 @@ export function sunPosition(minutes, doy, dst) {
   return { dir: new THREE.Vector3(-Math.sin(az) * ce, sinE, Math.cos(az) * ce), elev: e / D2R };
 }
 
-const CLOUD = { Clear: 0.16, 'Partly cloudy': 0.42, Overcast: 0.86, 'Light snow': 0.92 };
+// Low-precision lunar orbit (mean elements + principal perturbations). This is a
+// visual approximation, not an almanac: it keeps the Moon's direction and phase
+// tied to the selected Cambridge date/time instead of placing a full Moon
+// opposite the sun every night.
+export function moonPosition(minutes, now) {
+  const jd = Date.UTC(now.y, now.m - 1, now.day) / 864e5 + 2440587.5
+    + (minutes / 60 + (now.dst ? 4 : 5)) / 24;
+  const d = jd - 2451545.0;
+  const rad = a => (a % 360) * D2R;
+  const L = rad(218.316 + 13.176396 * d), M = rad(134.963 + 13.064993 * d);
+  const F = rad(93.272 + 13.229350 * d), D = rad(297.850 + 12.190749 * d);
+  const S = rad(357.529 + 0.98560028 * d);
+  const lon = L + D2R * (6.289 * Math.sin(M) + 1.274 * Math.sin(2 * D - M)
+    + 0.658 * Math.sin(2 * D) + 0.214 * Math.sin(2 * M) - 0.186 * Math.sin(S));
+  const b = D2R * (5.128 * Math.sin(F) + 0.280 * Math.sin(M + F)
+    + 0.277 * Math.sin(M - F) + 0.173 * Math.sin(2 * D - F));
+  const ob = 23.439 * D2R;
+  const xe = Math.cos(b) * Math.cos(lon);
+  const ye = Math.cos(b) * Math.sin(lon) * Math.cos(ob) - Math.sin(b) * Math.sin(ob);
+  const ze = Math.cos(b) * Math.sin(lon) * Math.sin(ob) + Math.sin(b) * Math.cos(ob);
+  const ra = Math.atan2(ye, xe), dec = Math.asin(Math.max(-1, Math.min(1, ze)));
+  const H = rad(280.46061837 + 360.98564736629 * d + LON) - ra, lat = LAT * D2R;
+  return new THREE.Vector3(
+    -Math.cos(dec) * Math.sin(H),
+    Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H),
+    Math.sin(lat) * Math.cos(dec) * Math.cos(H) - Math.cos(lat) * Math.sin(dec)
+  ).normalize();
+}
+
+const CLOUD = { Clear: 0.16, 'Partly cloudy': 0.42, Overcast: 0.86, 'Light snow': 0.92, 'Light rain': 0.94 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const SKY_VERT = /* glsl */`
@@ -73,7 +102,7 @@ void main() {
 }`;
 
 const SKY_FRAG = /* glsl */`
-uniform vec3 sunDir; uniform vec3 moonDir; uniform float mieDirectionalG; uniform float skyGain;
+uniform vec3 sunDir; uniform vec3 moonDir; uniform float moonPhase; uniform float mieDirectionalG; uniform float skyGain;
 uniform float night; uniform float twilight; uniform float coverage; uniform float cloudTime; uniform vec3 cloudLit; uniform vec3 cloudShade;
 uniform vec3 fogColor; uniform vec3 nightTop; uniform vec3 nightHorizon; uniform vec3 cityGlow; uniform float sunVisible; uniform float starAmt;
 varying vec3 vDir; varying vec3 vBetaR; varying vec3 vBetaM; varying float vSunE;
@@ -127,13 +156,18 @@ void main() {
   // moon
   float md = dot(d, moonDir);
   float halo = pow(max(md, 0.0), 36.0);
-  vec3 moonlight = vec3(0.76, 0.85, 1.0) * night * (1.0 - coverage * 0.7);
-  col += moonlight * (0.070 * halo + 0.22 * halo * halo * halo * halo);
-  if (md > 0.9996) {
-    float r = length(d - moonDir) * 59.0;
-    float disk = 1.0 - smoothstep(0.93, 1.07, r);
-    float maria = noise((d.xy + d.yz) * 133.0);
-    col += moonlight * disk * (1.8 - 0.6 * r * r - 0.65 * maria);
+  vec3 moonlight = vec3(0.76, 0.85, 1.0) * mix(0.3, 1.0, night) * (1.0 - coverage * 0.7)
+    * smoothstep(-0.015, 0.035, moonDir.y) * (1.0 - smoothstep(0.96, 0.9995, dot(moonDir, sunDir)));
+  col += moonlight * moonPhase * (0.070 * halo + 0.22 * halo * halo * halo * halo);
+  if (md > 0.9999) {
+    // Slightly enlarge the apparent lunar disk for visibility on small screens.
+    vec3 offset = (d - md * moonDir) * 136.0;
+    float r = length(offset);
+    float disk = 1.0 - smoothstep(0.90, 1.05, r);
+    vec3 normal = offset - moonDir * sqrt(max(0.0, 1.0 - r * r));
+    float illumination = smoothstep(-0.03, 0.06, dot(normal, sunDir));
+    float maria = noise((normal.xy + normal.yz) * 7.0);
+    col += moonlight * disk * (0.025 + illumination * (1.8 - 0.6 * r * r - 0.65 * maria));
   }
   // --- clouds on a virtual plane
   if (up > 0.0) {
@@ -147,7 +181,7 @@ void main() {
     vec3 cc = mix(cloudShade, cloudLit, lit);
     cc += cloudLit * pow(max(cosTheta, 0.0), 10.0) * (1.0 - dens) * 0.8 * sunVisible;
     cc += amber * night * (0.50 + 0.50 * lit) * exp(-hz * 2.0);
-    cc += moonlight * halo * (0.03 + 0.37 * (1.0 - dens));
+    cc += moonlight * moonPhase * halo * (0.03 + 0.37 * (1.0 - dens));
     col = mix(col, cc, dens * mix(0.92, 0.98, coverage));
     col = mix(col, cloudShade * 1.05, coverage * coverage * 0.55 * smoothstep(0.0, 0.3, up));
   }
@@ -185,7 +219,7 @@ export class Sky {
     this.scene = scene; this.renderer = renderer;
     this.P = { turbidity: 3.2, rayleigh: 1.6, mie: 0.0045, mieG: 0.82, gain: 0.56 };
     this.u = {
-      sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) },
+      sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonPhase: { value: 1 },
       rayleigh: { value: 1.6 }, turbidity: { value: 3 }, mieCoefficient: { value: 0.005 }, mieDirectionalG: { value: 0.82 }, skyGain: { value: 0.9 },
       night: { value: 0 }, twilight: { value: 0 }, coverage: { value: 0.3 }, cloudTime: { value: 0 }, cloudLit: { value: new THREE.Color() }, cloudShade: { value: new THREE.Color() },
       fogColor: { value: new THREE.Color() }, nightTop: { value: new THREE.Color('#0d1932') }, nightHorizon: { value: new THREE.Color('#314465') },
@@ -218,7 +252,17 @@ export class Sky {
     const sgeo = new THREE.BufferGeometry(); sgeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
     const flake = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.65)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
     this.snow = new THREE.Points(sgeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, map: flake, transparent: true, opacity: 0.95, depthWrite: false }));
-    this.snow.frustumCulled = false; this.snow.visible = false; scene.add(this.snow);
+    this.snow.frustumCulled = false; this.snow.visible = false; this.snowReady = false; scene.add(this.snow);
+    // Rain uses a fixed buffer and quality-dependent visible count. No texture,
+    // material changes or particle work in dry weather.
+    const rainField = makeRainField(rainCount('high'));
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainField.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    this.rainSpeeds = rainField.speeds;
+    this.rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xb3c4d4, transparent: true, opacity: 0.40, depthWrite: false }));
+    this.rain.frustumCulled = false; this.rain.visible = false; this.rainReady = false;
+    this.setRainQuality('high'); scene.add(this.rain);
+    this.raining = false;
     // lighting balance: more direct sun and less flat ambient fill than before, for depth and readable shadows
     this.tune = { sun: 1.08, amb: 0.87, exp: 1.0, env: 0.81 };
     this.cloud = 0; this.elev = 30; this.nightK = 0; this.cloudTime = Math.random() * 500;
@@ -226,6 +270,11 @@ export class Sky {
     this.envScene = new THREE.Scene(); this.envDome = new THREE.Mesh(this.dome.geometry, mat); this.envScene.add(this.envDome);
     this.lastEnv = { elev: 999, cloud: -1 }; this.envRT = null;
     this._c = [0, 0, 0];
+  }
+
+  setRainQuality(quality) {
+    this.rainN = rainCount(quality);
+    this.rain.geometry.setDrawRange(0, this.rainN * 2);
   }
 
   setShadows(size, half = 110) {
@@ -251,8 +300,9 @@ export class Sky {
     u.turbidity.value = P.turbidity; u.rayleigh.value = P.rayleigh; u.mieCoefficient.value = P.mie; u.skyGain.value = P.gain;
     u.night.value = night; u.coverage.value = cloud; u.sunVisible.value = 1 - smooth(0.4, 0.95, cloud);
     u.starAmt.value = night * (1 - cloud * 0.95);
-    const moon = new THREE.Vector3(-dir.x * 0.6 + 0.25, Math.max(0.35, -dir.y * 0.8 + 0.2), -dir.z * 0.6 - 0.3).normalize();
-    u.moonDir.value.copy(moon);
+    const moon = moonPosition(minutes, now);
+    const moonPhase = THREE.MathUtils.clamp((1 - moon.dot(dir)) / 2, 0, 1);
+    u.moonDir.value.copy(moon); u.moonPhase.value = moonPhase;
     // sun color: warm and dim near the horizon
     const sunCol = new THREE.Color().setRGB(1, 0.55 + 0.42 * smooth(0, 25, elev), 0.3 + 0.62 * smooth(2, 35, elev));
     // clouds
@@ -270,8 +320,10 @@ export class Sky {
     const fogC = dayFog.lerp(new THREE.Color('#a39098'), twilight).lerp(nightFog, night);
     u.fogColor.value.copy(fogC);
     this.scene.fog.color.copy(fogC);
-    const snowing = snowMode === 'on' || (snowMode === 'auto' && weatherKind === 'Light snow');
-    this.scene.fog.density = snowing ? 0.0038 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
+    const snowing = weatherKind === 'Light snow';
+    this.snowing = snowing;
+    this.raining = weatherKind === 'Light rain';
+    this.scene.fog.density = snowing ? 0.0038 : this.raining ? 0.0012 : 0.00037 + cloud * 0.00029 + night * 0.0001 + golden * 0.00012;
     // lights
     const day = smooth(-2.5, 6, elev);
     const zen = preetham(new THREE.Vector3(0, 1, 0), dir, P, [0, 0, 0]);
@@ -282,7 +334,8 @@ export class Sky {
       this.sun.intensity *= smooth(-2, 0, elev);
       this.lightDir = dir;
     } else {
-      this.sun.color.set('#aecaff'); this.sun.intensity = 0.72 * (1 - cloud * 0.75) * smooth(-2, -6, elev);
+      this.sun.color.set('#aecaff'); this.sun.intensity = 0.72 * moonPhase * moonPhase
+        * smooth(-0.015, 0.12, moon.y) * (1 - cloud * 0.75) * smooth(-2, -6, elev);
       this.lightDir = moon;
     }
     this.hemi.color.setRGB(zen[0], zen[1], zen[2]).lerp(new THREE.Color('#9fb0c8'), 0.4)
@@ -298,7 +351,9 @@ export class Sky {
     this.dome.position.copy(camera.position);
     // snow
     this.snow.visible = snowing;
-    if (snowing) this.updateSnow(camera, dt);
+    if (snowing) this.updateSnow(camera, dt); else this.snowReady = false;
+    this.rain.visible = this.raining;
+    if (this.raining) this.updateRain(camera, dt, night); else this.rainReady = false;
     // reflections / ambient light from the sky, refreshed when it changes noticeably
     if (Math.abs(elev - this.lastEnv.elev) > 1.2 || Math.abs(cloud - this.lastEnv.cloud) > 0.05) {
       this.lastEnv = { elev, cloud };
@@ -340,16 +395,32 @@ export class Sky {
     sun.shadow.needsUpdate = true;
   }
 
+  updateRain(camera, dt, night) {
+    const p = this.rain.position, c = camera.position;
+    const x = c.x, y = c.y - 8, z = c.z;
+    const dx = this.rainReady ? p.x - x : 0, dy = this.rainReady ? p.y - y : 0, dz = this.rainReady ? p.z - z : 0;
+    p.set(x, y, z); this.rainReady = true;
+    const attr = this.rain.geometry.attributes.position;
+    stepRain(attr.array, this.rainSpeeds, this.rainN, dt, dx, dy, dz);
+    attr.needsUpdate = true;
+    this.rain.material.opacity = 0.40 - 0.20 * night;
+  }
+
   updateSnow(camera, dt) {
-    this.snow.position.set(Math.floor(camera.position.x / 80) * 80, camera.position.y - 14, Math.floor(camera.position.z / 80) * 80);
+    const pos = this.snow.position;
+    const x = camera.position.x, y = camera.position.y - 14, z = camera.position.z;
+    // Particle offsets counteract camera motion, so snow remains in world space
+    // instead of jumping across grid cells or following the camera up stairs.
+    const dx = this.snowReady ? pos.x - x : 0;
+    const dy = this.snowReady ? pos.y - y : 0;
+    const dz = this.snowReady ? pos.z - z : 0;
+    pos.set(x, y, z); this.snowReady = true;
     const a = this.snow.geometry.attributes.position.array; const t = performance.now() * 0.001;
-    const ox = camera.position.x - this.snow.position.x, oz = camera.position.z - this.snow.position.z;
+    const wrap = (v, min, size) => v - Math.floor((v - min) / size) * size;
     for (let i = 0; i < a.length; i += 3) {
-      a[i + 1] -= this.snowSpeed[i / 3] * dt;
-      a[i] += Math.sin(t * 0.7 + i) * 0.3 * dt; a[i + 2] += Math.cos(t * 0.5 + i) * 0.2 * dt;
-      if (a[i + 1] < 0) a[i + 1] += 36;
-      if (a[i] - ox > 40) a[i] -= 80; else if (a[i] - ox < -40) a[i] += 80;
-      if (a[i + 2] - oz > 40) a[i + 2] -= 80; else if (a[i + 2] - oz < -40) a[i + 2] += 80;
+      a[i] = wrap(a[i] + dx + Math.sin(t * 0.7 + i) * 0.3 * dt, -40, 80);
+      a[i + 1] = wrap(a[i + 1] + dy - this.snowSpeed[i / 3] * dt, 0, 36);
+      a[i + 2] = wrap(a[i + 2] + dz + Math.cos(t * 0.5 + i) * 0.2 * dt, -40, 80);
     }
     this.snow.geometry.attributes.position.needsUpdate = true;
   }

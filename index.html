@@ -100,6 +100,13 @@ kbd { font-family: var(--mono); font-size: 11px; line-height: 1; padding: 3px 5p
 .badge.street { background: #3b3f47; }
 .loc-name { font-family: var(--display); font-weight: 700; font-size: 21px; line-height: 1.05; text-transform: uppercase; letter-spacing: 0.02em; overflow-wrap: anywhere; }
 .loc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.waypoint-guide { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 8px; align-items: center; color: var(--fg); min-width: 0; border-top: 1px solid var(--line); padding-top: 6px; }
+.wp-arrow { display: inline-block; font: 700 22px/1 var(--sans); color: #94bfff; text-align:center; }
+.wp-arrow[hidden] { visibility:hidden; display:inline-block !important; }
+.wp-name, .wp-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.wp-name { font-weight: 700; }
+.wp-detail { font: 500 11px var(--mono); color: #a8c9ff; }
+#flightWaypointGuide { position: absolute; top: 100%; margin-top: 6px; max-width: min(260px,70vw); padding: 7px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 3px 12px #16213055; }
 .plate.flash .loc-name { animation: flash 1.2s ease-out; }
 @keyframes flash { from { color: var(--signal); } to { color: var(--fg); } }
 
@@ -193,17 +200,56 @@ input[type="text"] { width: 100%; }
 .act p { margin: 3px 0 0; font-size: 13px; color: #cfcac1; line-height: 1.45; max-width: 52ch; }
 .act .best { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; }
 .act .best b { color: var(--good); font-weight: 500; }
-.tour { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; margin-top: 8px; font-size: 12.5px; }
-.tour span { color: var(--muted); }
-.tour span.done { color: var(--good); }
+.tour-progress { width: 100%; height: 9px; accent-color: var(--good); }
+.tour { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,240px),1fr)); gap: 8px; margin-top: 8px; font-size: 13px; }
+.tour-stop { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 9px; }
+.tour-stop div { min-width: 0; }
+.tour-stop small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.tour-stop b.done { color: var(--good); }
+.tour-stop button { flex: none; max-width: 105px; white-space: normal; }
 .ach { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .ach div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; color: var(--muted); }
 .ach div.got { color: var(--fg); border-color: rgba(134,212,159,0.5); }
 .ach div b { display: block; font-size: 13px; }
 
+/* Compact modal layouts: keep all settings visible without horizontal
+   overflow, and allow the whole dialog to scroll on very short screens. */
+#panel .sheet { min-width: 0; min-height: 0; }
+#panel .sheet-body { min-width: 0; overscroll-behavior: contain; }
+#panel .row { grid-template-columns: minmax(0,1fr) auto; }
+#panel .row > * { min-width: 0; }
+#panel .row select { max-width: 100%; box-sizing: border-box; }
+#panel input[type="text"] { box-sizing: border-box; }
+#panel .keys { grid-template-columns: repeat(auto-fill,minmax(min(100%,230px),1fr)); }
+#panel .keys kbd { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  #panel .sheet-head, #panel .sheet-foot, #panel .tabs, #panel .sheet-body { padding-inline: 12px; }
+  #panel .tab { flex: none; padding-inline: 8px; }
+  #panel .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 3px; }
+  #panel .tab:focus-visible { outline-offset: -2px; }
+  #panel .row select { grid-column: 1 / -1; width: 100%; }
+  #panel .row > .btn { grid-column: 1 / -1; justify-self: start; max-width: 100%; white-space: normal; }
+}
+@media (max-height: 430px) {
+  #panel .sheet { overflow-y: auto; overscroll-behavior: contain; }
+  #panel .sheet-body { overflow: visible; flex: none; }
+}
+@media (pointer: coarse) {
+  #panel .btn.small, #panel .tab, #panel select, #panel input[type="text"] { min-height: 44px; }
+  #panel select, #panel input[type="text"] { font-size: 16px; }
+  #panel .sw { width: 40px; height: 40px; }
+  #panel .chip { min-height: 40px; }
+}
+
 /* map */
 #mapView { place-items: stretch; padding: 0; background: #cfc9bd; }
 #bigmap { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#bigmap:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+.map-key-crosshair { position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; border: 1px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #30343a; transform: translate(-50%,-50%); pointer-events: none; display: none; }
+#bigmap:focus-visible + .map-key-crosshair { display: block; }
+.map-key-crosshair::before, .map-key-crosshair::after { content: ''; position: absolute; background: #30343a; box-shadow: 0 0 0 1px #fff; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+.map-key-crosshair::before { width: 10px; height: 1px; }
+.map-key-crosshair::after { width: 1px; height: 10px; }
 .map-ui { position: absolute; top: max(14px, env(safe-area-inset-top, 0px)); left: var(--gx); right: var(--gxr); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; pointer-events: none; }
 .map-ui > * { pointer-events: auto; }
 .map-title, .map-actions, .map-tools, #mapResults, #mapClose { color: var(--fg); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 3px 16px #16213033; }
@@ -211,6 +257,10 @@ input[type="text"] { width: 100%; }
 .map-title > b { display: block; font: 700 20px var(--display); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
 .map-title > b::before { content: ''; display: inline-block; background: var(--cardinal-hi); width: 4px; height: 15px; margin-right: 8px; }
 #mapSearch { border: 1px solid var(--line); background: #ffffff0e; color: var(--fg); border-radius: 8px; font: 15px var(--sans); box-sizing: border-box; padding: 9px 10px; width: 100%; }
+ #mapDiscover, #mapTrips { width:100%; box-sizing:border-box; margin-top:6px; padding:7px 9px; border:1px solid var(--line); border-radius:8px; color:var(--fg); background:#303640; font:14px var(--sans); }
+#mapDiscoverResults { margin-top:6px; padding:4px; max-height:min(30dvh,220px); overflow-y:auto; border:1px solid var(--line); border-radius:8px; background:var(--panel-solid); }
+#mapDiscoverResults button { width:100%; text-align:left; padding:7px 8px; border:0; border-radius:6px; background:none; color:var(--fg); font:14px var(--sans); }
+#mapDiscoverResults button:hover, #mapDiscoverResults button:focus-visible { background:#ffffff19; }
 #mapSearch::placeholder { color: #c0c2c9; }
 .map-title span { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
 .map-title .map-touch { display: none; }
@@ -237,12 +287,17 @@ input[type="text"] { width: 100%; }
 }
 .map-credit { position: absolute; right: var(--gxr); bottom: max(10px, env(safe-area-inset-bottom, 0px)); font-size: 11px; color: #3b3d42; background: rgba(255,255,255,0.75); padding: 3px 7px; border-radius: 6px; }
 
+/* Clean canvas export: these controls are HTML, not part of the rendered image. */
+#photoTools { position: fixed; left: var(--gx); right: var(--gxr); top: max(14px, env(safe-area-inset-top, 0px)); z-index: 11; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; pointer-events:none; }
+#photoTools :is(button,a) { pointer-events:auto; min-height:44px; display:inline-flex; align-items:center; background:var(--panel); }
+#photoStatus { font-size:12px; color:white; background:var(--panel); padding:3px; }
+#photoStatus:empty { display:none; }
 /* touch */
 #flight { position: fixed; top: max(14px, env(safe-area-inset-top, 0px)); right: var(--gxr); left: var(--gx);
   z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
 #flight button { pointer-events: auto; }
 #flightHeight { font: 500 13px var(--mono); min-width: 7ch; color: var(--signal); }
-#flightKeys { pointer-events: none; }
+#flightKeys { pointer-events: none; line-height: 1.45; }
 #touch.flying :is(.tbtns:not(.flight-buttons), .harpoon-touch), #touch:not(.flying) .flight-buttons { display: none; }
 #touch .flight-buttons { right: var(--gxr); bottom: max(18px, env(safe-area-inset-bottom, 0px)); grid-template-columns: 58px; }
 @media (max-width: 760px), (pointer: coarse) { #flightKeys { display: none; } }
@@ -330,6 +385,7 @@ input[type="text"] { width: 100%; }
   <div class="plate" id="plate">
     <div class="plate-row"><span id="clock" class="mono">--:--</span><span id="weather" class="muted"></span></div>
     <div class="loc"><span id="locBadge" class="badge place">K</span><div style="min-width:0"><div id="locName" class="loc-name">Killian Court</div><div id="locSub" class="loc-sub">Main Group</div></div></div>
+    <div class="waypoint-guide" id="waypointGuide" hidden><span class="wp-arrow" aria-hidden="true">↑</span><span><span class="wp-name"></span><span class="wp-detail"></span></span></div>
   </div>
   <div class="top-right">
     <button class="icon-btn" id="btnMissions" aria-label="Activities"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 21V4h11l-2 4 2 4H5"/></svg><span class="lbl">Activities</span><kbd>J</kbd></button>
@@ -366,14 +422,18 @@ input[type="text"] { width: 100%; }
 </div>
 <div id="labels"></div>
 
-<div id="mapView" class="overlay" hidden>
-  <canvas id="bigmap"></canvas>
+<div id="mapView" class="overlay" role="dialog" aria-modal="true" aria-labelledby="mapTitle" hidden>
+  <canvas id="bigmap" tabindex="0" role="application" aria-label="Campus map. Arrow keys pan; plus and minus zoom; Home centers; Enter marks the map center."></canvas>
+  <div class="map-key-crosshair" aria-hidden="true"></div>
   <div class="map-ui">
     <div class="map-title">
-      <b>Campus map</b>
+      <b id="mapTitle">Campus map</b>
       <input type="search" id="mapSearch" placeholder="Find a building or place" aria-label="Find a building or place" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mapResults">
       <div id="mapResults" role="listbox" aria-label="Campus places" hidden></div>
-      <span class="map-mouse">Drag to pan · scroll to zoom · click to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
+      <select id="mapDiscover" aria-label="Explore destinations by category" aria-controls="mapDiscoverResults"><option value="">Explore by category…</option></select>
+      <div id="mapDiscoverResults" role="group" aria-label="Suggested destinations" hidden></div>
+      <select id="mapTrips" aria-label="Mark a recent map trip or the previous outdoor stop" hidden><option value="">Recent map trips…</option></select>
+      <span class="map-mouse">Drag to pan · scroll to zoom · click to mark<br>Keyboard: arrows · +/− · Enter to mark</span><span class="map-touch">Drag to pan · pinch to zoom · tap to mark</span>
     </div>
     <button class="btn small" id="mapClose">Close <kbd>M</kbd></button>
   </div>
@@ -395,15 +455,22 @@ input[type="text"] { width: 100%; }
 <div id="panel" class="overlay" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="panelTitle">
     <div class="sheet-head"><h2 id="panelTitle">Settings</h2><button class="btn small" id="panelClose">Close</button></div>
-    <div class="tabs" id="panelTabs" role="tablist"></div>
+    <div class="tabs" id="panelTabs" role="tablist" aria-label="Panel sections"></div>
     <div class="sheet-body" id="panelBody"></div>
     <div class="sheet-foot" id="panelFoot"></div>
   </div>
 </div>
 
+<div id="photoTools" hidden>
+  <button id="photoCapture" class="icon-btn" type="button">Capture photo</button>
+  <a id="photoSave" class="icon-btn" download="MIT-Simulator.png" hidden>Save PNG</a>
+  <button id="photoExit" class="icon-btn" type="button">Exit photo <kbd>P</kbd></button>
+  <span id="photoStatus" role="status"></span>
+</div>
 <div id="flight" hidden>
-  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast · H hide</span></div>
+  <div class="icon-btn"><span id="flightHeight"></span><span id="flightKeys">WASD move · Space up · Q down · Shift fast<br>IJKL look · X level · H hide</span></div>
   <button class="icon-btn" id="exitFlight">Exit flight <kbd>C</kbd></button>
+  <div class="waypoint-guide" id="flightWaypointGuide" hidden><span class="wp-arrow" aria-hidden="true">↑</span><span><span class="wp-name"></span><span class="wp-detail"></span></span></div>
 </div>
 <div id="touch" hidden>
   <div class="tbtns flight-buttons">
@@ -421,7 +488,43 @@ input[type="text"] { width: 100%; }
   </div>
 </div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.36.0/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.9.1/dist/N8AO.js"}}</script>
+<script id="simulatorImportMap" type="application/json">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.36.0/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.9.1/dist/N8AO.js"}}</script>
+<script id="simulatorDependencyBoot">
+  // Install exactly one coherent, version-pinned import map before the module entry.
+  // A fresh document is required to switch providers; never mix Three instances.
+  const simulatorAlternateCDN = new URL(location.href).searchParams.get('alternate-cdn') === '1';
+  const simulatorMap = JSON.parse(document.getElementById('simulatorImportMap').textContent);
+  if (simulatorAlternateCDN) {
+    for (const name of Object.keys(simulatorMap.imports)) {
+      simulatorMap.imports[name] = simulatorMap.imports[name].replace(
+        'https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/');
+    }
+    document.getElementById('loadText').textContent = 'Trying the alternate library server…';
+  }
+  const simulatorImportMap = document.createElement('script');
+  simulatorImportMap.type = 'importmap';
+  simulatorImportMap.textContent = JSON.stringify(simulatorMap);
+  document.currentScript.before(simulatorImportMap);
+
+  window.showSimulatorModuleError = () => {
+    // Do not replace a more specific failure already reported by the simulator.
+    if (!document.getElementById('loadRetry').hidden) return;
+    if (!simulatorAlternateCDN) {
+      const retryURL = new URL(location.href);
+      retryURL.searchParams.set('alternate-cdn', '1');
+      document.getElementById('loadText').textContent = 'Could not download the libraries. Trying another server…';
+      location.replace(retryURL.href);
+      return;
+    }
+    window.showSimulatorLoadError('Could not download the simulator from either library server. Check your connection and reload.');
+    // A deliberate click can retry the primary server, without an automatic loop.
+    document.getElementById('loadRetry').onclick = () => {
+      const retryURL = new URL(location.href);
+      retryURL.searchParams.delete('alternate-cdn');
+      location.replace(retryURL.href);
+    };
+  };
+</script>
 <script>
   window.showSimulatorLoadError = (message) => {
     const retry = document.getElementById('loadRetry');
@@ -432,6 +535,6 @@ input[type="text"] { width: 100%; }
     retry.hidden = false;
   };
 </script>
-<script type="module" src="js/main.js?v=flight-1" onerror="showSimulatorLoadError('Could not download the simulator. Check your connection and reload.')"></script>
+<script type="module" src="js/main.js?v=flight-key-look-1" onerror="showSimulatorModuleError()"></script>
 </body>
 </html>

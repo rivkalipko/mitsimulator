@@ -1,0 +1,29 @@
+name: Simulator static smoke
+
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'js/**'
+      - 'campus.json'
+      - 'tests/**'
+      - '.github/workflows/simulator-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulator-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-vm-modules --test tests/*.test.mjs

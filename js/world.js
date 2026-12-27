@@ -1,12 +1,22 @@
+import { seawallPanels } from './cambridge-seawall.mjs';
+import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
+import { nearestBuildingInCells } from './nearest-building.mjs';
+import { wetPaving } from './rain.js';
+import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs';
 // World: turns campus.json (projected OpenStreetMap data) into meshes, and answers
 // physical questions about the world (ground height, wall collisions, water, names).
 import * as THREE from 'three';
+import { lampPoleBatches, lampPoleSlots } from './lamp-pole-batches.js';
+import { buildHaydenGarden } from './hayden-garden.js';
+import { buildPresidentsGarden } from './presidents-garden.js';
+import { prepareHaydenGarden } from './hayden-garden-layout.mjs';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
 import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './river-reflections.js';
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { mccormickFins } from './mccormick-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { domeTier } from './rotunda.js';
@@ -21,6 +31,7 @@ import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { LawnPlacement } from './lawn-placement.js';
 import { drawVassarCycleTracks, prepareVassarCycleTracks, vassarCycleTrackRoad } from './vassar-cycle-tracks.js';
 import { BRIDGE_CURB, BRIDGE_DECK, BRIDGE_WALK, createHarvardBridge, buildHarvardBridge, outsideBridgePaths } from './harvard-bridge.js';
+import { drawHarvardBridgeMap } from './bridge-map.js';
 import { buildSmootMarkings } from './bridge-smoots.js';
 import { addRibbon, joinGroundPaths } from './ground-ribbons.js';
 
@@ -47,6 +58,7 @@ const BUILDING_10_SETBACK = [
   17.745, -35.202, 10.975, -32.223, -4.534, -25.761,
 ];
 const SHORE_REACH = 18;
+const LOW_RIVER_DAY = new THREE.Color(0x405b63);
 const WATER_NIGHT_COLOR = new THREE.Color('#192f41');
 const RIVERBED_DAY = new THREE.Color('#244954');
 const RIVERBED_NIGHT = new THREE.Color('#070f14');
@@ -278,6 +290,13 @@ const RIVER_SHADING = /* glsl */`
   float edge = (1.0 - smoothstep(1.5, 6.5, shore)) * smoothstep(0.72, 1.0, crest) * breaks;
   vec3 crestColor = mix(vec3(0.23, 0.31, 0.29), vec3(0.021, 0.032, 0.038), riverNight);
   outgoingLight = mix(outgoingLight, crestColor, edge * chopFade * mix(0.18, 0.37, riverWind));
+  // Localized impact crests fade before becoming subpixel. No added draw
+  // or texture sampling; clear/distant fragments skip the ring math.
+  if (riverRain > .002 && footprint < .23 && distance < 75.0) {
+    float ring = riverRainRing(river, time * 1.8, footprint);
+    float ringFade = (1.0 - smoothstep(.08, .23, footprint)) * (1.0 - smoothstep(28.0, 75.0, distance));
+    outgoingLight = mix(outgoingLight, crestColor, ring * ringFade * riverRain * .28);
+  }
   float transmission = riverTransmission(distance, worldToEye.y) * (1.0 - reflectance);
   float surfaceAlpha = 1.0 - transmission;
   // Transmission replaces just the body color; keep the reflected skyline,
@@ -506,6 +525,7 @@ export class World {
       if (cut) this.terrainCuts.push({ ...cut, ...footprintBounds(cut.ring) });
     }
     prepareNextCourtyard(data);
+    prepareHaydenGarden(data);
     this.vassarCycleTracks = prepareVassarCycleTracks(data, this.site);
     if (this.site) this.data.A.push(...this.site.areas);
     if (this.site?.trees) this.data.T.push(...this.site.trees);
@@ -901,17 +921,7 @@ export class World {
     return Math.sqrt(best);
   }
   nearestBuilding(x, z, maxD = 14) {
-    let best = null, bd = maxD * maxD; const q = [0, 0];
-    const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
-    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) {
-      for (const b of this.hash.get((ix + a) * 100003 + iz + c) || []) {
-        if (!b.ref && !b.name) continue;
-        if (this.inside(b, x, z)) return { b, d: 0 };
-        const ring = b.ring, n = ring.length;
-        for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; const d2 = segDist2(x, z, ring[i], ring[i + 1], ring[j], ring[j + 1], q); if (d2 < bd) { bd = d2; best = b; } }
-      }
-    }
-    return best ? { b: best, d: Math.sqrt(bd) } : null;
+    return nearestBuildingInCells(this.hash, CELL, x, z, maxD, (part, px, pz) => this.inside(part, px, pz), segDist2);
   }
 
   // Roof machinery must sit on one continuous slab. Testing just four
@@ -1029,6 +1039,12 @@ export class World {
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
+      // Shallow limestone fins on the McCormick towers, above the shared podium.
+      // Reuse the tile trim batch; this adds no material or draw calls and no ground obstacle.
+      if (b.ref === 'W4' && !src.streetFacade) {
+        for (const fin of mccormickFins(b.ring, b.base, b.wallTop, s.bayW))
+          addBox(t.trim, fin.x, fin.y, fin.z, fin.width, fin.height, fin.depth, fin.yaw, s.wall);
+      }
       if (boston && s.ground === FG.HOUSE && b.base < 0.5 && b.wallTop > 7 && b.wallTop < 26) this.addBows(t, b, s, i, bays);
       for (const h of b.holes) t.fac.walls(h, b.base, b.wallTop, s, -1);
       const holes = src.o || null;
@@ -1222,6 +1238,7 @@ export class World {
     const bank = new Acc(), bed = new Acc();
     for (const w of d.W) {
       addWalls(bank, w, WATER_Y - 3, 0.05, C('#8e8a80'), -1);
+      for (const panel of seawallPanels(w)) bank.quad(...panel.points, C(panel.col));
       addFlatPoly(bed, w, null, WATER_Y - 3, RIVERBED_DAY);
     }
     const bm = new THREE.Mesh(bank.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); bm.receiveShadow = true; this.group.add(bm);
@@ -1242,6 +1259,8 @@ export class World {
     this.lawnPlacement.addGround(lawnGeometry);
     const lm = new THREE.Mesh(lawnGeometry, lawnMat); lm.receiveShadow = true; this.group.add(lm);
     this.lawnMat = lawnMat;
+    this.groundSnow = { value: 0 };
+    applySnowCover(lawnMat, this.groundSnow);
     buildKresgeOval(this, lawnMat, (x, z) => macro(x, z, grassC, 0.32));
     const turf = new Acc(true, GT.turf.size), track = new Acc(true, GT.grass.size);
     for (const p of d.P) {
@@ -1250,6 +1269,7 @@ export class World {
       if ((sp === 'athletics' || sp.includes('american_football')) && p.p[0] < -390 && p.p[0] > -570) continue;
       if (sp.includes('running') || sp === 'athletics' || sf === 'tartan') addFlatPoly(track, p.p, null, 0.03, C('#b25a44'));
       else if (sp.includes('tennis') || sp.includes('basketball')) addFlatPoly(track, p.p, null, 0.03, C(sp.includes('tennis') ? '#4b7a8e' : '#b88f62'));
+      else if (sp === 'volleyball' && sf === 'sand') addFlatPoly(track, p.p, null, 0.03, C('#c9b48e'), true, (x,z) => macro(x,z,C('#c9b48e'),0.12));
       else {
         const first = turf.pos.length;
         const tint = sf === 'artificial_turf' ? '#c4e6ff' : sf === 'grass' && sp !== 'baseball' ? seasonGrass : '#ffe8f2';
@@ -1332,12 +1352,16 @@ export class World {
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     this.roadMat = roadMat;
+    this.wetMaterials = [groundMat, roadMat, walkMat, brickMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
     buildAthleticFields(this);
     buildDuPontCourts(this);
     this.site?.build(this);
     buildNextCourtyard(this);
+    buildHaydenGarden(this);
+    buildPresidentsGarden(this);
   }
 
   shadeSwimmer(mesh, isSwimming) {
@@ -1398,6 +1422,7 @@ export class World {
       material.uniforms.shoreTransform = { value: shore.transform };
       material.uniforms.riverWind = { value: 0.35 };
       material.uniforms.riverNight = { value: 0 };
+      material.uniforms.riverRain = { value: 0 };
       material.uniforms.riverMirrorVisible = { value: 0 };
       material.uniforms.riverSkyColor = { value: new THREE.Color('#7e8f9a') };
       const inView = riverReflectionView(this.data.W, WATER_Y, pip);
@@ -1414,6 +1439,8 @@ export class World {
           uniform vec4 shoreTransform;
           uniform float riverWind;
           uniform float riverNight;
+          uniform float riverRain;
+          ${RAIN_RINGS}
           uniform float riverMirrorVisible;
           uniform vec3 riverSkyColor;
           ${RIVER_MIRROR}
@@ -1478,7 +1505,7 @@ export class World {
     const onEntrance = (x, z) => {
       return near(x - 23.15, z - 14.05, 0.406, 0.914, 52.65, 7.4) || // Killian Court
         near(x + 256.85, z + 156.25, -0.56, -0.83, 4.25, 5) || // N9 loading door
-        near(x + 93.75, z - 53.7, -0.913, 0.408, 27.1, 8) || // Lobby 7
+        near(x + 93.75, z - 53.7, -0.913, 0.408, 31.0, 8) || // Lobby 7 stairs and address cheek walls
         near(x - 329.5, z - 54.25, 0.408, 0.913, 23, 7.3); // Walker Memorial
     };
     const lampCells = new Set();
@@ -1531,7 +1558,19 @@ export class World {
     const bulbG = new THREE.SphereGeometry(0.26, 8, 6); bulbG.scale(1, 1.25, 1); bulbG.translate(0, 4.42, 0);
     const metal = new THREE.MeshStandardMaterial({ color: 0x1d2420, roughness: 0.5, metalness: 0.6 });
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0xf3efe6, emissive: 0xffd29a, emissiveIntensity: 0.0, roughness: 0.3 });
-    const poles = new THREE.InstancedMesh(poleG, metal, roadLamps), caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
+    // Poles are drawn in the visible, reflection and shadow passes. The older
+    // campus-sized instanced batch forced every pole into every local shadow
+    // render. Partition just the poles, not the small layer-1 details; high and
+    // medium gain frustum granularity while low keeps four original draws.
+    const poleBatches = lampPoleBatches(pts, roadLamps, this.bounds, this.quality);
+    const poleMeshes = poleBatches.map(indices => {
+      const poles = new THREE.InstancedMesh(poleG, metal, indices.length);
+      poles.castShadow = true;
+      poles.name = 'Streetlamp poles';
+      return poles;
+    });
+    const poleSlots = lampPoleSlots(poleBatches, roadLamps);
+    const caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
     const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
     const m = new THREE.Matrix4();
     for (let i = 0; i < roadLamps; i++) {
@@ -1540,12 +1579,14 @@ export class World {
       this.addPost(x, z, grade + 0.50, grade + 4.17, 0.085);
       this.addPost(x, z, grade + 4.17, grade + 4.86, 0.23);
       m.makeTranslation(x, grade, z);
-      poles.setMatrixAt(i, m); caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+      const [batch, slot] = poleSlots[i];
+      poleMeshes[batch].setMatrixAt(slot, m);
+      caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
     }
-    poles.castShadow = caps.castShadow = bases.castShadow = true;
-    for (const im of [poles, caps, bases, bulbs]) im.computeBoundingSphere();
+    caps.castShadow = bases.castShadow = true;
+    for (const im of [...poleMeshes, caps, bases, bulbs]) im.computeBoundingSphere();
     for (const im of [caps, bases, bulbs]) im.layers.set(1);
-    this.group.add(poles, caps, bases, bulbs);
+    this.group.add(...poleMeshes, caps, bases, bulbs);
     this.lampPts = pts;
   }
 
@@ -1671,7 +1712,7 @@ export class World {
       g.strokeStyle = r.vassarCycleTrack ? '#b6b6ad' : foot ? '#f1ede6' : '#fdfcfa'; g.lineWidth = foot ? 1.6 : r.w;
       g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke();
     }
-    if (this.bridge) { const b = this.bridge; g.strokeStyle = '#fdfcfa'; g.lineWidth = 21; g.beginPath(); g.moveTo(b.ax, b.az); g.lineTo(b.bx, b.bz); g.stroke(); }
+    drawHarvardBridgeMap(g, this.bridge, BRIDGE_DECK, BRIDGE_WALK, BRIDGE_CURB);
     this.site?.drawMap(g);
     g.strokeStyle = '#a09788'; g.lineWidth = 1.8; g.beginPath();
     for (let i = 0; i < GRAND_JUNCTION.length; i += 2) g[i ? 'lineTo' : 'moveTo'](GRAND_JUNCTION[i], GRAND_JUNCTION[i + 1]);
@@ -1690,10 +1731,21 @@ export class World {
 
   update(dt, t, sky) {
     this.site?.updateNight?.(sky?.nightK ?? 0);
+    if (this.groundSnow && sky) this.groundSnow.value = snowCoverAfter(this.groundSnow.value, sky.snowing, dt);
+    const wet = sky?.raining ? 1 : 0;
+    if (wet !== this.wetAmount && this.wetMaterials) {
+      this.wetAmount = wet;
+      for (const { material, roughness, asphalt } of this.wetMaterials) {
+        const style = wetPaving(roughness, wet, asphalt);
+        material.color.setScalar(style.tint); material.roughness = style.roughness;
+      }
+    }
     if (this.riverbedMaterial && sky) this.riverbedMaterial.color.copy(RIVERBED_DAY).lerp(RIVERBED_NIGHT, sky.nightK);
+    this.riverRain = riverRainAmount(this.riverRain ?? 0, !!sky?.raining, dt);
     if (this.water?.visible) {
       const u = this.water.material.uniforms;
       u.time.value += dt * 0.55;
+      u.riverRain.value = this.riverRain;
       if (sky) {
         u.sunDirection.value.copy(sky.lightDir || sky.u.sunDir.value).normalize();
         u.sunColor.value.copy(sky.sun.color).multiplyScalar(Math.min(1, sky.sun.intensity / 2.5));
@@ -1702,7 +1754,12 @@ export class World {
         u.riverSkyColor.value.copy(sky.u.fogColor.value).multiplyScalar(.85);
         u.riverWind.value = 0.22 + 0.68 * sky.cloud;
       }
-    } else if (this.simpleWater?.visible) { this.waterNormal.offset.x = t * 0.004; this.waterNormal.offset.y = t * 0.0025; }
+    } else if (this.simpleWater?.visible) {
+      this.waterNormal.offset.x = t * 0.004; this.waterNormal.offset.y = t * 0.0025;
+      const material = this.simpleWater.material;
+      material.roughness = lowRiverRoughness(this.riverRain);
+      if (sky) material.color.copy(LOW_RIVER_DAY).lerp(WATER_NIGHT_COLOR, sky.nightK);
+    }
   }
   // Back Bay swell fronts: round bows and angled bays climbing the street faces of the rowhouses
   addBows(t, b, s, i, out) {

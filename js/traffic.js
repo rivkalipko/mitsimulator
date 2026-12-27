@@ -2,8 +2,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { hash1, offsetRing, WATER_Y } from './world.js';
+import { rebuildMovingCells, movingCandidates, sweepMoving } from './moving-vehicle-index.mjs';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
 import { makeTrafficLighting } from './traffic-lighting.js';
+import { forwardGap, safeTravel, entryClear } from './traffic-queue.mjs';
+import { CREW_LENGTH, CREW_SEATS, seatZ, oarSide, shellHalfWidth, crewPose, OAR_LOCK_X, OAR_LOCK_Y, OAR_BLADE_X } from './rowing-crew.mjs';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -190,6 +193,7 @@ export class Traffic {
     this.wsum = this.weights.reduce((a, b) => a + b, 0);
     this.cars = [];
     this.parkedCells = new Map();
+    this.movingCells = new Map();
     const perKind = { sedan: Math.floor(count * 0.55), suv: Math.floor(count * 0.28), van: Math.floor(count * 0.12), bus: Math.max(2, Math.floor(count * 0.05)) };
     for (const k of kinds) {
       const m = carKind(k); const n = perKind[k];
@@ -216,6 +220,7 @@ export class Traffic {
     this.focus = { x: 0, z: 0 };
     this.lanes = this.roads.map(() => [new Set(), new Set()]);
     for (const c of this.cars) { this.spawn(c, true); this.pos(c, c); }
+    rebuildMovingCells(this.movingCells, this.cars);
   }
   addParked(positions, name) {
     const group = new THREE.Group(); group.name = `Parked cars: ${name}`;
@@ -390,16 +395,12 @@ export class Traffic {
       const ahead = px * c.hx + pz * c.hz, side = Math.abs(px * c.hz - pz * c.hx);
       if (ahead > 0 && ahead < 9 + c.len / 2 + actor.reach && side < 1.45 + actor.reach && Math.abs(player.y - c.y) < 2) target = 0;
       const lane = this.lanes[c.road][c.dir === 1 ? 1 : 0];
-      c.gap = Infinity;
-      for (const o of lane) {
-        const d = (o.t - c.t) * c.dir;
-        if (d > 0) c.gap = Math.min(c.gap, d - (c.len + o.len) / 2);
-      }
+      c.gap = forwardGap(c, lane);
       // Ease into the following interval instead of slamming on the brakes
       // when the car ahead crosses a fixed threshold.
       target = Math.min(target, Math.max(0, (c.gap - 2) * 1.2));
       c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 4 : 0.8));
-      if (dt > 0 && c.v * dt > stopGap) c.v = stopGap / dt;
+      if (dt > 0) c.v = Math.min(c.v, stopGap / dt, safeTravel(c.v * dt, c.gap) / dt);
       const prevRoad = c.road, prevDir = c.dir, prevT = c.t;
       let continuous = true;
       c.t += c.v * dt * c.dir;
@@ -409,8 +410,14 @@ export class Traffic {
         // continue onto a connected road, else respawn near the player
         const ex = c.t > r.len ? r.p[r.p.length - 2] : r.p[0], ez = c.t > r.len ? r.p[r.p.length - 1] : r.p[1];
         const opts = (this.ends.get(this.key(ex, ez)) || []).filter(([i]) => i !== c.road && this.roads[i].driveable);
-        if (opts.length) { const [i, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
-        else this.spawn(c, false, player);
+        const clear = opts.filter(([i, end]) => entryClear(c, this.lanes[i][end === 0 ? 1 : 0], this.roads[i].len, end));
+        if (clear.length) { const [i, end] = clear[Math.floor(Math.random() * clear.length)]; c.road = i; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.roads[i].len - 0.01; }
+        else if (opts.length) {
+          // A connected road exists but every outgoing lane has a queue.
+          // Hold on our own approach instead of jumping into a car or respawning.
+          c.t = THREE.MathUtils.clamp(c.t, 0, r.len);
+          c.v = 0;
+        } else this.spawn(c, false, player);
       }
       if (px * px + pz * pz > 700 ** 2) { continuous = false; this.spawn(c, false, player); }
       this.pos(c, P);
@@ -432,6 +439,7 @@ export class Traffic {
       if (nextLane !== lane) { lane.delete(c); nextLane.add(c); }
       c.x = P.x; c.z = P.z; c.y = P.y; c.hx = P.hx; c.hz = P.hz;
     }
+    rebuildMovingCells(this.movingCells, this.cars);
     // write instance matrices
     let wi = 0;
     for (const c of this.cars) {
@@ -492,7 +500,10 @@ export class Traffic {
   carAt(x, z, r = 0.5, y = 0, height = 1.75, heading) {
     const point = { x, z };
     const actor = actorFootprint(r, heading);
-    for (const car of this.cars) if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
+    for (const i of movingCandidates(this.movingCells, point, point, actor.reach)) {
+      const car = this.cars[i];
+      if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
+    }
     for (const car of this.parkedNear(point, point, actor.reach)) if (overlapsVehicle(car.kind, car, point, y, actor, height)) return car;
     return null;
   }
@@ -518,7 +529,18 @@ export class Traffic {
     let hit = null;
     for (let pass = 0; pass < 3; pass++) {
       let moved = false;
-      for (const car of [...this.cars, ...this.parkedNear(prev, pos, actor.reach)]) {
+      // The original pass snapshots parked candidates before moving contacts.
+      const parked = [...this.parkedNear(prev, pos, actor.reach)];
+      const movingHit = sweepMoving(this.movingCells, this.cars, pos, prev, actor.reach, car => {
+        const contact = vehicleContact(car.kind, car, pos, prev, y, actor, height);
+        if (contact) {
+          pos.x += contact.nx * contact.correction;
+          pos.z += contact.nz * contact.correction;
+        }
+        return contact;
+      });
+      if (movingHit) { hit = movingHit; moved = true; }
+      for (const car of parked) {
         const contact = vehicleContact(car.kind, car, pos, prev, y, actor, height);
         if (!contact) continue;
         pos.x += contact.nx * contact.correction;
@@ -531,10 +553,126 @@ export class Traffic {
   }
 }
 
+// ------------------------------------------------------------------ boat wakes
+// Fixed history per hull; roughly 8 seconds of trail. Samples and rendered
+// geometry are all in world coordinates so turns leave a natural curved wake.
+export const WAKE_INTERVAL = .20, WAKE_LIFE = 7.5, WAKE_CAPACITY = 40;
+export function wakeSamples(history, sample, dt) {
+  const old = history.last;
+  history.last = sample;
+  for (const mark of history.samples) mark.age += dt;
+  while (history.samples.length && history.samples[0].age >= WAKE_LIFE) history.samples.shift();
+  if (!old || dt <= 0) return;
+  const moved = Math.hypot(sample.x - old.x, sample.z - old.z);
+  if (moved > 20 || dt > 1.25) {
+    // A suspended tab or explicit teleport must not draw a wake across the river.
+    history.samples.length = 0; history.elapsed = 0;
+    return;
+  }
+  const speed = Number.isFinite(sample.speed) ? Math.max(0, sample.speed) : moved / dt;
+  if (moved < .0001 || speed < .05) { history.elapsed = 0; return; }
+  const elapsed = history.elapsed + dt;
+  for (let t = WAKE_INTERVAL - history.elapsed; t <= dt + 1e-8; t += WAKE_INTERVAL) {
+    const f = Math.min(1, Math.max(0, t / dt));
+    const angle = old.h + Math.atan2(Math.sin(sample.h - old.h), Math.cos(sample.h - old.h)) * f;
+    history.samples.push({
+      x: old.x + (sample.x - old.x) * f,
+      z: old.z + (sample.z - old.z) * f,
+      h: angle, age: Math.max(0, dt - t), speed,
+    });
+    if (history.samples.length > WAKE_CAPACITY) history.samples.shift();
+  }
+  history.elapsed = elapsed - Math.floor((elapsed + 1e-8) / WAKE_INTERVAL) * WAKE_INTERVAL;
+  history.elapsed = Math.max(0, history.elapsed);
+}
+
+function createBoatWakes(scene, boats) {
+  // 2 sides * 2 triangles per sample pair. One draw call even with fourteen
+  // boats, and the buffer never grows. No canvas assets or per-boat materials.
+  const maxVertices = Math.max(1, boats.length) * (WAKE_CAPACITY - 1) * 12;
+  const positions = new Float32Array(maxVertices * 3);
+  const opacity = new Float32Array(maxVertices);
+  const geo = new THREE.BufferGeometry();
+  const pos = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  const alpha = new THREE.BufferAttribute(opacity, 1).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', pos); geo.setAttribute('wakeAlpha', alpha);
+  geo.setDrawRange(0, 0);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { wakeColor: { value: new THREE.Color('#c5d8d1') } },
+    vertexShader: /* glsl */`
+      attribute float wakeAlpha;
+      varying float vWakeAlpha;
+      varying float vDepth;
+      void main() {
+        vWakeAlpha = wakeAlpha;
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        vDepth = -view.z;
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 wakeColor;
+      varying float vWakeAlpha;
+      varying float vDepth;
+      void main() {
+        float farFade = 1.0 - smoothstep(130.0, 300.0, vDepth);
+        gl_FragColor = vec4(wakeColor, vWakeAlpha * farFade);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'Sailing and rowing wakes'; mesh.renderOrder = 1;
+  mesh.frustumCulled = false; mesh.visible = false;
+  scene.add(mesh);
+  const history = boats.map(b => ({ samples: [], last: null, elapsed: 0, x: b.x, z: b.z }));
+  let written = 0;
+  function vertex(x, z, a) {
+    if (written >= maxVertices) return;
+    const start = written * 3;
+    positions[start] = x; positions[start + 1] = WATER_Y + .017; positions[start + 2] = z;
+    opacity[written++] = a;
+  }
+  function wavePoint(s, b, side, edge) {
+    const width = (b.crew ? .12 : .38) + s.age * (b.crew ? .55 : .36);
+    const thickness = .025 + .025 * s.age;
+    const lateral = side * (width + edge * thickness);
+    // The diverging bands spread laterally; old samples stay at their
+    // original stern positions, never dragged with the boat.
+    return {
+      x: s.x + Math.cos(s.h) * lateral,
+      z: s.z - Math.sin(s.h) * lateral,
+      a: (b.crew ? .25 : .34) * Math.min(1, s.speed / (b.crew ? 3.8 : 1.8))
+        * Math.pow(Math.max(0, 1 - s.age / WAKE_LIFE), 1.7),
+    };
+  }
+  return dt => {
+    written = 0;
+    for (let i = 0; i < boats.length; i++) {
+      const b = boats[i], h = history[i], stern = b.crew ? 8.55 : 2.12;
+      const speed = dt > 0 ? Math.hypot(b.x - h.x, b.z - h.z) / dt : 0;
+      h.x = b.x; h.z = b.z;
+      wakeSamples(h, { x: b.x - Math.sin(b.h) * stern, z: b.z - Math.cos(b.h) * stern, h: b.h, speed }, dt);
+      for (let j = 1; j < h.samples.length; j++) {
+        const a = h.samples[j - 1], c = h.samples[j];
+        for (const side of [-1, 1]) {
+          const al = wavePoint(a,b,side,-1), ar = wavePoint(a,b,side,1);
+          const cl = wavePoint(c,b,side,-1), cr = wavePoint(c,b,side,1);
+          vertex(al.x, al.z, al.a); vertex(ar.x, ar.z, ar.a); vertex(cl.x, cl.z, cl.a);
+          vertex(ar.x, ar.z, ar.a); vertex(cr.x, cr.z, cr.a); vertex(cl.x, cl.z, cl.a);
+        }
+      }
+    }
+    geo.setDrawRange(0, written);
+    mesh.visible = written > 0;
+    if (written) { pos.needsUpdate = true; alpha.needsUpdate = true; }
+  };
+}
+
 // ------------------------------------------------------------------ boats
 export class Boats {
   constructor(scene, world) {
     this.world = world; this.boats = [];
+    this.crewTransform = new THREE.Object3D();
     const hull = merge([
       { geo: RB, m: M(0, 0.25, 0, 1.6, 0.5, 4.2), color: '#f4f2ec' },
       { geo: BOX, m: M(0, 0.52, -0.3, 1.2, 0.08, 2.4), color: '#c8b48c' },
@@ -544,12 +682,57 @@ export class Boats {
     const sailG = new THREE.BufferGeometry();
     sailG.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.9, 0.35, 0, 6.8, 0.35, 0, 0.95, -2.1, 0, 0.9, 0.5, 0, 5.2, 0.5, 0, 0.9, 1.9], 3));
     sailG.computeVertexNormals();
+    // Make a lightweight tapered racing hull with a rounded underside and a
+    // narrow dark cockpit. Length is unchanged so wake/stern placement stays put.
+    const hullShape = new THREE.BufferGeometry();
+    const vertices = [], indices = [], segments = 28, sides = 8;
+    for (let i = 0; i <= segments; i++) {
+      const z = CREW_LENGTH * (i / segments - .5), w = shellHalfWidth(z);
+      for (let k = 0; k < sides; k++) {
+        const a = k * Math.PI * 2 / sides;
+        vertices.push(w * Math.cos(a), .13 + .14 * Math.sin(a) * (.45 + .55 * w / .28), z);
+      }
+    }
+    for (let i = 0; i < segments; i++) for (let k = 0; k < sides; k++) {
+      const a = i * sides + k, b = i * sides + (k+1)%sides;
+      indices.push(a,b,a+sides,b,b+sides,a+sides);
+    }
+    hullShape.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    hullShape.setIndex(indices); hullShape.computeVertexNormals();
+    const riggers = [];
+    for (let i=0; i<CREW_SEATS; i++) {
+      const side = oarSide(i), z = seatZ(i);
+      riggers.push(box('#202b30',0,.28,z,.39,.06,.49));
+      // A fixed rigger reaches the alternating oarlocks; oars pivot there.
+      for (const dz of [-.20,.20]) {
+        const dx = side * .65;
+        riggers.push({geo:BOX,color:'#858e93',m:M(side*.48,.31,z+dz*.5,
+          Math.hypot(dx,dz),.035,.035,0,-Math.atan2(-dz,dx),0)});
+      }
+      riggers.push(box('#56666a',side*OAR_LOCK_X,OAR_LOCK_Y,z,.12,.075,.10));
+    }
+    riggers.push(box('#5d6c71',0,.24,5.9,.29,.05,.90));
     const shell = merge([
-      { geo: RB, m: M(0, 0.15, 0, 0.55, 0.3, 17), color: '#f0efe9' },
-      ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: RB, m: M(0, 0.55, -6 + k * 1.6, 0.36, 0.6, 0.3), color: k % 2 ? '#8b1f2b' : '#9a2533' })),
-      ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: SPH, m: M(0, 0.98, -6 + k * 1.6, 0.11, 0.12, 0.11), color: '#e0b48f' })),
+      {geo:hullShape,m:new THREE.Matrix4(),color:'#f0efe9'},
+      box('#922737',0,.271,-.45,.19,.024,13.5),
+      ...riggers
     ]);
-    const oarG = merge([0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: BOX, m: M(k % 2 ? 1.6 : -1.6, 0.45, -6 + k * 1.6, 3.0, 0.04, 0.06), color: '#e9e4d6' })));
+    // Shared instance geometry for all eight moving blades; orient +X away
+    // from each oarlock. A dark shaft and broad red/white blade read at distance.
+    const oarG = merge([
+      box('#343b3d',.97,0,0,2.48,.045,.055),
+      box('#e5e2d6',-.35,0,0,.55,.050,.06),
+      {geo:RB,m:M(OAR_BLADE_X,0,0,.47,.028,.34),color:'#f1ead4'},
+      box('#8d2632',OAR_BLADE_X+.04,.017,0,.17,.018,.36),
+    ]);
+    const rowerG = merge([
+      {geo:RB,m:M(0,.24,0,.31,.45,.20),color:'#8b1f2b'},
+      {geo:SPH,m:M(0,.55,0,.105,.12,.105),color:'#e0b48f'},
+      box('#272b30',0,.04,.02,.30,.14,.26),
+      // Fixed arm silhouettes follow the torso and individual sliding seat.
+      box('#dfb78e',-.15,.26,-.16,.075,.10,.37,.7),
+      box('#dfb78e',.15,.26,-.16,.075,.10,.37,.7)
+    ]);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
     const sailMat = new THREE.MeshStandardMaterial({ color: 0xfbfaf5, roughness: 0.7, side: THREE.DoubleSide });
     const add = (geo, m) => { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; return mesh; };
@@ -561,12 +744,44 @@ export class Boats {
     spots.forEach(([x, z], i) => {
       const g = new THREE.Group();
       const crew = i % 5 === 4;
-      if (crew) { g.add(add(shell, mat)); const oars = add(oarG, mat); g.add(oars); g.userData.oars = oars; }
+      if (crew) {
+        g.add(add(shell, mat));
+        const oars = new THREE.InstancedMesh(oarG, mat, CREW_SEATS);
+        const athletes = new THREE.InstancedMesh(rowerG, mat, CREW_SEATS);
+        oars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        athletes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        oars.castShadow = athletes.castShadow = true;
+        // Conservative local bounds cover every pose without per-frame recomputation.
+        oars.boundingSphere = new THREE.Sphere(V(0,.4,0),10.2);
+        athletes.boundingSphere = new THREE.Sphere(V(0,.4,0),7.0);
+        g.add(oars, athletes);
+        g.userData.rowing = {oars, athletes, pose: {}};
+        this.poseCrew(g.userData.rowing, 0);
+      }
       else { g.add(add(hull, mat)); const s = add(sailG, sailMat); g.add(s); g.userData.sail = s; }
       g.position.set(x, WATER_Y, z);
       scene.add(g);
       this.boats.push({ g, x, z, h: Math.random() * Math.PI * 2, v: crew ? 4.2 : 1.6 + Math.random(), crew, turn: (Math.random() - 0.5) * 0.08, ph: Math.random() * 10 });
     });
+    this.updateWakes = createBoatWakes(scene, this.boats);
+  }
+  poseCrew(crew, t) {
+    const pose = crewPose(t,crew.pose), object = this.crewTransform;
+    for(let i=0;i<CREW_SEATS;i++) {
+      const side = oarSide(i), z = seatZ(i);
+      object.position.set(side*OAR_LOCK_X,OAR_LOCK_Y,z);
+      // Mirroring by yaw rather than negative scaling keeps normals correct.
+      // A local rotation about the shaft feathers the blade on recovery.
+      object.rotation.set(pose.feather,
+        (side < 0 ? Math.PI : 0) - side*pose.sweep,
+        pose.elevation,'YZX');
+      object.updateMatrix(); crew.oars.setMatrixAt(i,object.matrix);
+      object.position.set(0,.30,z+pose.slide);
+      object.rotation.set(-pose.lean,0,0);
+      object.updateMatrix(); crew.athletes.setMatrixAt(i,object.matrix);
+    }
+    crew.oars.instanceMatrix.needsUpdate = true;
+    crew.athletes.instanceMatrix.needsUpdate = true;
   }
   update(dt, t) {
     for (const b of this.boats) {
@@ -578,7 +793,8 @@ export class Boats {
       if (Math.random() < dt * 0.05) b.turn = (Math.random() - 0.5) * 0.08;
       b.g.position.set(b.x, WATER_Y + Math.sin(t * 1.3 + b.ph) * 0.06, b.z);
       b.g.rotation.set(Math.sin(t * 0.9 + b.ph) * 0.03, b.h, b.crew ? 0 : -0.16 + Math.sin(t * 0.7 + b.ph) * 0.04);
-      if (b.g.userData.oars) b.g.userData.oars.rotation.y = Math.sin(t * 3.2 + b.ph) * 0.25;
+      if (b.g.userData.rowing) this.poseCrew(b.g.userData.rowing, t + b.ph);
     }
+    this.updateWakes(dt);
   }
 }

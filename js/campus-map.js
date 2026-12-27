@@ -1,6 +1,7 @@
 import { fixtureLanes } from './fixture-clearance.js';
 import { walkingHeight } from './footpaths.js';
 import { BRIDGE_CURB } from './harvard-bridge.js';
+import { modeledEntry, atModeledEntry } from './map-entry-guidance.js';
 
 // Test at street level, even when the selected point sits below a canopy,
 // a skybridge or an upper floor. A clear point inside a walled court isn't
@@ -60,11 +61,16 @@ export function mapLanding(world, traffic, x, z, place) {
       if (bridge?.onDeck(px, pz)) {
         if (Math.abs(bridge.offsetAt(px, pz)) < BRIDGE_CURB.distance + .65) continue;
       } else if (lanes.near(px, pz, .42, false)) continue;
-      if (Math.abs(world.groundAt(px, pz, y) - y) > .15) continue;
+      const landedY = world.groundAt(px, pz, y);
+      if (Math.abs(landedY - y) > .15) continue;
       // Stand far enough back to see the building. Prefer an unobstructed
       // camera arm and a paved walkway over an equally close patch of turf.
       let cost = r;
-      if (building && !(place?.ref === '46' && world.bcsAtrium && r === 0)) {
+      const atEntry = atModeledEntry({x:px,z:pz,y:landedY}, place?.entry);
+      // Revalidating an already selected point should not relocate it
+      // unless the original point has become blocked.
+      const preserve = r === 0 && place?.preserveLanding && (!place.entry || atEntry);
+      if (building && !atEntry && !preserve) {
         const dx = px - building.cx, dz = pz - building.cz;
         const distance = Math.hypot(dx, dz) || 1;
         for (const d of [2, 4, 6]) {
@@ -75,10 +81,11 @@ export function mapLanding(world, traffic, x, z, place) {
         const gap = world.distToRef(ref, px, pz);
         cost += Math.max(0, 6-gap)*2.6 + Math.max(0, gap-12);
       }
+      if (place?.entry && !atEntry) cost += 12;
       if (cost >= score || !connected(px, pz, y)) continue;
       score = cost;
-      best = { x: px, z: pz, y };
-      if (!building || r === 0 && cost === 0) return best;
+      best = { x: px, z: pz, y: landedY };
+      if ((!building && !place?.entry) || preserve || r === 0 && cost === 0) return best;
     }
   }
   return best || null;
@@ -90,24 +97,64 @@ const names = {
   '14': 'Hayden Library', '62': 'East Campus', '64': 'East Campus', E28: 'MIT Museum',
   E62: 'Sloan School of Management', W35: 'Z Center · Zesiger Sports & Fitness Center',
 };
+// Common names are tied to MIT building references, not guessed coordinates.
+// Sources: https://whereis.mit.edu/ and the MIT Facilities campus basemap.
+// Preserve surveyed labels when present; aliases are searchable but aren't
+// all drawn on the map, avoiding duplicate text at neighborhood scale.
+const aliases = {
+  '32': ['Stata Center', 'Ray and Maria Stata Center', 'CSAIL', 'LIDS'],
+  '54': ['Green Building'], '50': ['Walker Memorial', 'Morss Hall'],
+  '7': ['Rogers Building', '77 Massachusetts Avenue'], '10': ['Great Dome', 'Barker Library'],
+  'E14': ['Media Lab'], 'E15': ['Wiesner Building', 'Media Lab', 'List Visual Arts Center', 'MIT Game Lab', 'Bartos Theater'],
+  'W15': ['MIT Chapel'], 'W16': ['Kresge Auditorium', 'Kresge Little Theater'],
+  'W18': ['Linde Music Building'], 'W20': ['Stratton Student Center', 'Student Center', 'Stud', 'Lobdell'],
+  'W31': ['du Pont Gymnasium'], 'W32': ['du Pont Athletic Center'], 'W33': ['Rockwell Cage'],
+  'W34': ['Johnson Athletic Center'], 'W35': ['Z Center', 'Zesiger Sports and Fitness Center'],
+  'W46': ['New Vassar'], 'W51': ['Burton-Conner House', 'Burton Conner'],
+  'W4': ['McCormick Hall'], 'W70': ['New House'], 'W71': ['Next House'],
+  'W79': ['Simmons Hall'], 'W84': ['Tang Residence Hall'],
+};
 const fold = str => str.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// MIT room numbers (32-141, 32-G470, E14-374L) should locate their
+// buildings. Do not invent interior rooms or alter the landing point.
+export function searchCampusPlaces(places, text, limit = 12) {
+  const raw = text.trim().replace(/^building\s+/i,'');
+  const room = raw.match(/^([a-z]*\d+[a-z]*)\s*-\s*[a-z]*\d+[a-z]*$/i);
+  const building = room && places.find(p => fold(p.ref) === fold(room[1]));
+  if (building) return [building];
+  const q = fold(raw);
+  if (!q) return [];
+  function rank(p) {
+    const ref = fold(p.ref), name = fold(p.name);
+    const other = (aliases[p.ref.toUpperCase()] || []).map(fold);
+    if (ref === q) return 0;
+    if (name === q || other.includes(q)) return 1;
+    if (ref.startsWith(q)) return 2;
+    if ([name, ...other].some(v => v.startsWith(q))) return 3;
+    if ([ref, name, ...other].some(v => v.includes(q))) return 4;
+    return 5;
+  }
+  return places.map(p => ({ p, rank: rank(p) })).filter(r => r.rank < 5)
+    .sort((a,b) => a.rank-b.rank || Number(!a.p.ref)-Number(!b.p.ref) || a.p.name.length-b.p.name.length)
+    .slice(0,limit).map(r => r.p);
+}
 
 export function campusDirectory(world, landmarks, areas) {
   const places = [];
   for (const g of world.byRef.values()) {
-    const label = names[g.ref] || g.label || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
+    const label = names[g.ref] || g.label || aliases[g.ref.toUpperCase()]?.[0] || (g.ref.length > 8 ? g.ref : 'Building ' + g.ref);
     let x = g.cx, z = g.cz;
-    // Use the pedestrian approach for buildings with modeled entrances.
-    if (g.ref === '7' && landmarks.lobby7) {
-      const f = landmarks.lobby7;
-      x = f.x + f.ux * 11; z = f.z + f.uz * 11;
+    const entry = modeledEntry(g.ref, landmarks, world);
+    if (entry) {
+      // Target the actual modeled E/Action interaction zone; mapLanding
+      // still tests walking height, road traffic and connected ground.
+      ({x,z} = entry);
     } else if (g.ref === '10' && landmarks.lobby10) {
       const f = landmarks.lobby10;
       x = f.x + f.ux * 14; z = f.z + f.uz * 14;
-    } else if (g.ref === '46' && world.bcsAtrium) {
-      ({ x, z } = world.bcsAtrium.entrance);
     }
-    places.push({ ref: g.ref, name: label, x, z, lookX: g.cx, lookZ: g.cz, area: g.area });
+    places.push({ ref: g.ref, name: label, x, z, lookX: g.cx, lookZ: g.cz, area: g.area, entry });
   }
   for (const a of areas) places.push({ name:a.n, ref:'', x:a.x, z:a.z });
   const { x0, z0, x1, z1 } = world.bounds;
@@ -124,7 +171,7 @@ export function campusDirectory(world, landmarks, areas) {
   return places;
 }
 
-export function mapSearch(input, list, places, pick) {
+export function mapSearch(input, list, places, pick, returnToMap = () => {}) {
   let active = 0;
   const close = () => { list.hidden = true; input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant'); };
   function highlight() {
@@ -132,13 +179,9 @@ export function mapSearch(input, list, places, pick) {
     input.setAttribute('aria-activedescendant', 'place-' + active);
   }
   function update() {
-    const q = fold(input.value.replace(/^building\s+/i,''));
     list.replaceChildren(); input.removeAttribute('aria-activedescendant');
-    if (!q) { close(); return; }
-    const rank = p => fold(p.ref) === q ? 0 : fold(p.name) === q ? 1 :
-      fold(p.ref).startsWith(q) ? 2 : fold(p.name).startsWith(q) ? 3 :
-      fold(p.name).includes(q) || fold(p.ref).includes(q) ? 4 : 5;
-    const results = places.filter(p => rank(p) < 5).sort((a,b) => rank(a)-rank(b) || Number(!a.ref)-Number(!b.ref) || a.name.length-b.name.length).slice(0,12);
+    if (!fold(input.value)) { close(); return; }
+    const results = searchCampusPlaces(places, input.value);
     list.hidden = false; input.setAttribute('aria-expanded','true'); active = 0;
     if (!results.length) { list.textContent = 'No matching places'; return; }
     for (const p of results) {
@@ -148,14 +191,16 @@ export function mapSearch(input, list, places, pick) {
       btn.append(badge, p.name);
       // Keep focus on the combobox when Safari would blur it before click.
       btn.onmousedown = e => e.preventDefault();
-      btn.onclick = () => { close(); input.value = ''; input.blur(); pick(p); };
+      btn.onclick = () => { close(); input.value = ''; input.blur(); pick(p); returnToMap(); };
       list.append(btn);
     }
     highlight();
   }
   input.oninput = input.onfocus = update;
   input.onkeydown = e => {
-    if (e.key === 'Escape') { close(); input.blur(); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation(); close(); input.blur(); returnToMap(); return;
+    }
     if (list.hidden || !list.children.length) return;
     if (e.key === 'Enter') { e.preventDefault(); list.children[active].click(); }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

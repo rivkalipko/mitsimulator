@@ -16,12 +16,13 @@ While standing outdoors between activities, press **C** or choose **Settings →
 
 - Move with **WASD** or the arrow keys. Click and move the mouse to look around.
 - Hold **Space** to rise, **Q** to descend, and **Shift** to fly faster.
+- Fly without a mouse: hold **I/J/K/L** to look up/left/down/right and press **X** to level your view.
 - Press **H** to hide the flight controls for screenshots. Press **C** to return to your character.
 - On a phone, drag the left side to move and the right side to look. Use **Up**, **Down**, and **Fast** to change altitude and speed. Tap **Exit flight** to return.
 
 ## Run locally
 
-From the repository root, run `python3 -m http.server 8000` and open [localhost:8000](http://localhost:8000/). The app needs a browser with WebGL and an internet connection for its pinned rendering libraries and fonts. GitHub Pages serves the files directly from `main`.
+From the repository root, run `python3 -m http.server 8000` and open [localhost:8000](http://localhost:8000/). The app needs a browser with WebGL and an internet connection for its pinned rendering libraries and fonts. If its version-pinned JavaScript library downloads fail, the app makes one fresh-page retry using the same package versions from UNPKG instead of jsDelivr; it does not change graphics preferences. GitHub Pages serves the files directly from `main`.
 
 ## Map data
 

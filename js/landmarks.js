@@ -5,6 +5,9 @@ import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
+import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
+import { kresgeCopperPlan, kresgeCopperUV, kresgeCopperSize, drawKresgeCopper } from './kresge-copper.js';
+import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
 const C = (h) => new THREE.Color(h);
@@ -593,29 +596,50 @@ export function buildLandmarks(scene, world) {
     }
     out.courtFrame = new THREE.Vector4(F.cx, F.cz, F.ux, F.uz);
     out.courtWidth = W;
-    // Killian Court friezes: the great names on the wings facing the court
-    const NAMES = ['ARISTOTLE', 'NEWTON', 'FRANKLIN', 'PASTEUR', 'LAVOISIER', 'FARADAY', 'ARCHIMEDES', 'DA VINCI', 'DARWIN', 'COPERNICUS'];
-    let ni = 0;
-    for (const ref of ['3', '4', '1', '2']) {
-      for (const p of world.byRef.get(ref)?.parts || []) {
-        if (p.base > 0.5 || p.top < 20) continue;
-        const r = p.ring, n = r.length; const s = ringArea(r) > 0 ? 1 : -1;
-        for (let i = 0; i < n; i += 2) {
-          const j = (i + 2) % n; const ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1];
-          const len = Math.hypot(bx - ax, bz - az); if (len < 18) continue;
-          const nx = s * (bz - az) / len, nz = -s * (bx - ax) / len;
-          const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-          const tc = [court.x - mx, court.z - mz]; const tl = Math.hypot(...tc);
-          if (tl > 110 || (nx * tc[0] + nz * tc[1]) / tl < 0.8) continue;
-          const EF = frameAt(mx, mz, nx, nz);
-          const fy = p.wallTop - 4.4 - 1.0;
-          const count = Math.max(1, Math.floor(len / 22));
-          for (let k = 0; k < count; k++) {
-            const t = -len / 2 + (k + 0.5) * len / count;
-            inscription(group, NAMES[ni++ % NAMES.length], EF, t, 0.06, fy, Math.min(14, len / count * 0.8), 0.95);
-          }
+    // Correctly place all ten archival name panels on the actual 24m-high
+    // pavilions, replacing the old cyclic names on arbitrary long edges.
+    const faces = killianPanelFaces(world.byRef, { x:F.ux, z:F.uz });
+    if (faces.length) {
+      const q = world.quality, size = killianAtlasSize(q);
+      const canvas = document.createElement('canvas');
+      canvas.width = size.width; canvas.height = size.height;
+      drawKillianAtlas(canvas.getContext('2d'), q);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+      const textAcc = new Acc(true);
+      const white = C('#ffffff'), tablet = C('#cdc4af'), band = C('#c8bfac');
+      const ink = (face, y, width, height, d, upper) => {
+        const { x,z,nx,nz } = face;
+        const [u0,v0,u1,v1] = killianAtlasUV(face.index, upper);
+        // Positive local right is (nz,-nx), so text is readable from outside.
+        const A = (t,h,u,v) => textAcc.v(x + nx*d + nz*t, y+h, z+nz*d-nx*t, nx,0,nz,white,u,v);
+        const a = [-width/2,-height/2,u0,v0], b = [width/2,-height/2,u1,v0];
+        const c = [width/2,height/2,u1,v1], e = [-width/2,height/2,u0,v1];
+        for (const p of [a,b,c,a,c,e]) A(...p);
+      };
+      for (const face of faces) {
+        const FF = frameAt(face.x,face.z,face.nx,face.nz);
+        const upperY=face.top-2.0, lowerY=face.top-4.75;
+        // Small forward offsets avoid the procedural wall and its near-
+        // coplanar segments. A shallow upper panel masks fictitious attic
+        // glazing; the original building footprint/collision is retained.
+        fbox(stone,FF,0,.035,upperY, face.w,2.72,.07,tablet);
+        fbox(stone,FF,0,.065,lowerY, face.w,1.46,.13,band);
+        for (const [y,w] of [[upperY-1.40,face.w],[upperY+1.40,face.w],[lowerY-.76,face.w],[lowerY+.76,face.w]]) {
+          fbox(stone,FF,0,.09,y,w,.08,.18,STONE_D);
         }
+        // One decorative separator below the smaller names, as in the
+        // period photos; no collision changes for this shallow trim.
+        fbox(stone,FF,0,.14,face.top-3.50,face.w,.18,.28,STONE_L);
+        ink(face,upperY,face.w-.38,2.46,.083,true);
+        ink(face,lowerY,face.w-.34,1.37,.147,false);
       }
+      const m=new THREE.Mesh(textAcc.geometry(),new THREE.MeshStandardMaterial({
+        map:texture, transparent:true, depthWrite:false,roughness:.9,
+        polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+      }));
+      m.name='Killian Court ten historical name panels';
+      m.receiveShadow=true;group.add(m);
     }
   }
 
@@ -636,7 +660,31 @@ export function buildLandmarks(scene, world) {
     const stH = 2.2, nSteps = 14, stD = 4.2 / nSteps, styl = 3.8;
     solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
     for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.06, h, stD, k % 2 ? STONE : STONE_D, true); }
-    for (const s of [-1, 1]) solid(s * 13.1, (styl + nSteps * stD) / 2, 0.6, 0.9, 1.2, styl + nSteps * stD, STONE);
+    // Photo-matched stepped limestone cheek walls with the famous address.
+    // All new solids sit outside the existing 25m stairs; preserve their
+    // 14 treads, landing, rail and door locations.
+    const cheeks = lobby7CheekWallPlan(12.5, styl + nSteps * stD, stH);
+    const panel = cheeks[0].panel;
+    const addrCanvas = document.createElement('canvas');
+    addrCanvas.width = world.quality === 'low' ? 512 : 1024;
+    addrCanvas.height = Math.round(addrCanvas.width * panel.h / panel.w);
+    drawLobby7Address(addrCanvas.getContext('2d'), addrCanvas.width, addrCanvas.height);
+    const addrTex = new THREE.CanvasTexture(addrCanvas); addrTex.colorSpace = THREE.SRGBColorSpace; addrTex.anisotropy = 4;
+    const addrMat = new THREE.MeshStandardMaterial({ map: addrTex, transparent: true,
+      roughness: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const addrGeom = new THREE.PlaneGeometry(panel.w, panel.h);
+    const cheekTones = { base: STONE_D, body: C('#d5ccbb'), cap: STONE_L };
+    for (const cheek of cheeks) {
+      for (const c of cheek.courses) solid(cheek.t, (c.start + c.end) / 2, (c.bottom + c.top) / 2,
+        c.width, c.top - c.bottom, c.end - c.start, cheekTones[c.tone]);
+      const marker = new THREE.Mesh(addrGeom, addrMat);
+      const [mx, mz] = F.at(cheek.t, panel.d);
+      marker.position.set(mx, panel.y, mz);
+      marker.rotation.y = Math.atan2(F.ux, F.uz);
+      marker.name = 'Lobby 7 engraved address marker';
+      marker.receiveShadow = true;
+      group.add(marker);
+    }
     // Bronze rails along the two outer flights, clear of all three portals.
     const rail = C('#514839');
     for (const side of [-1, 1]) {
@@ -773,9 +821,10 @@ export function buildLandmarks(scene, world) {
     const rc = Math.hypot(ax - ox, az - oz); const H = 16.5;
     const h0 = (rc * rc - H * H) / (2 * H), R = H + h0;
     const shellY = (x, z) => Math.max(0, Math.sqrt(Math.max(0, R * R - (x - ox) ** 2 - (z - oz) ** 2)) - h0);
-    const shell = new Acc(true, 6), glass = new Acc(true);
+    const shell = new Acc(true), soffit = new Acc(true, 6), glass = new Acc(true);
+    const copperPlan = kresgeCopperPlan(P);
     const N = 30, thickness = 0.18, determinant = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-    const shellC = C('#d9d6cf'), soffitC = shellC.clone().multiplyScalar(0.75);
+    const shellC = C('#ffffff'), soffitC = C('#d9d6cf').multiplyScalar(0.75);
     const points = Array.from({ length: N + 1 }, (_, i) => Array.from({ length: N + 1 - i }, (_, j) => {
       const a = i / N, b = j / N;
       const x = ax + (bx - ax) * a + (cx - ax) * b, z = az + (bz - az) * a + (cz - az) * b;
@@ -787,7 +836,7 @@ export function buildLandmarks(scene, world) {
     const shellTriangle = (p, q, r) => {
       const [b, c] = front ? [q, r] : [r, q];
       shell.tri(...p, ...b, ...c, shellC);
-      shell.tri(...underside(p), ...underside(c), ...underside(b), soffitC);
+      soffit.tri(...underside(p), ...underside(c), ...underside(b), soffitC);
     };
     for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) {
       const B = pt(i + 1, j), Cc = pt(i, j + 1);
@@ -795,16 +844,17 @@ export function buildLandmarks(scene, world) {
       if (i + j < N - 1) shellTriangle(B, pt(i + 1, j + 1), Cc);
     }
     // smooth the shell normals: recompute as radial from the sphere center
-    for (let k = 0; k < shell.pos.length; k += 3) {
-      const x = shell.pos[k], y = shell.pos[k + 1], z = shell.pos[k + 2];
-      const sgn = shell.nor[k + 1] >= 0 ? 1 : -1;
+    for (const acc of [shell, soffit]) for (let k = 0; k < acc.pos.length; k += 3) {
+      const x = acc.pos[k], y = acc.pos[k + 1], z = acc.pos[k + 2];
+      const sgn = acc === shell ? 1 : -1;
       const nx = x - ox, ny = y + h0 + (sgn < 0 ? thickness : 0), nz = z - oz;
       const l = Math.hypot(nx, ny, nz);
-      shell.nor[k] = sgn * nx / l; shell.nor[k + 1] = sgn * ny / l; shell.nor[k + 2] = sgn * nz / l;
+      acc.nor[k] = sgn * nx / l; acc.nor[k + 1] = sgn * ny / l; acc.nor[k + 2] = sgn * nz / l;
+      if (acc === shell) { const [u,v] = kresgeCopperUV(copperPlan,x,z); acc.uv[k/3*2]=u; acc.uv[k/3*2+1]=v; }
     }
     const edge = (a, b) => {
-      if (front) shell.quad(b, a, underside(a), underside(b), soffitC);
-      else shell.quad(a, b, underside(b), underside(a), soffitC);
+      if (front) soffit.quad(b, a, underside(a), underside(b), soffitC);
+      else soffit.quad(a, b, underside(b), underside(a), soffitC);
     };
     for (let i = 0; i < N; i++) {
       edge(pt(i, 0), pt(i + 1, 0));
@@ -847,8 +897,15 @@ export function buildLandmarks(scene, world) {
         for (const k of order) { const v = V[k]; glass.v(v[0], v[1], v[2], nx * sgn, 0, nz * sgn, col, v[3], v[4]); }
       }
     }
-    const shellMat = new THREE.MeshStandardMaterial({ map: world.groundTex.concrete.map, vertexColors: true, roughness: 0.75 });
-    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge concrete shell'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
+    const copperCanvas = document.createElement('canvas');
+    copperCanvas.width = copperCanvas.height = kresgeCopperSize(world.quality);
+    drawKresgeCopper(copperCanvas,copperPlan);
+    const copperMap = new THREE.CanvasTexture(copperCanvas); copperMap.colorSpace = THREE.SRGBColorSpace;
+    copperMap.anisotropy = world.quality === 'low' ? 2 : 4;
+    const shellMat = new THREE.MeshStandardMaterial({ map:copperMap, vertexColors:true, roughness:0.68,metalness:0.22 });
+    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge weathered copper roof'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
+    const ss = new THREE.Mesh(soffit.geometry(), new THREE.MeshStandardMaterial({map:world.groundTex.concrete.map,vertexColors:true,roughness:0.75}));
+    ss.name='Kresge concrete soffit and edge'; ss.castShadow=ss.receiveShadow=true; group.add(ss);
     const gm = new THREE.Mesh(glass.geometry(), world.facadeMats.glass); gm.name = 'Kresge inset glass walls'; gm.castShadow = gm.receiveShadow = true; group.add(gm);
     // The slab and enclosed volume leave the apron clear below the overhang.
     world.removeBuildings((b) => b.ref === 'W16');
