@@ -19,3 +19,16 @@ export function releaseMovementPointer(touch, pointerId, runToggled) {
   if (touch.lookId === pointerId) touch.lookId = null;
   return stick;
 }
+
+// Keyboard camera axes preserve J as the ground activity-menu shortcut.
+// Return zero while a modal is open, including after a focus change.
+export function keyboardLookAxes(keys, flying, invertY, blocked) {
+  if (blocked) return {x:0,y:0};
+  return {
+    x:Number(keys.has(flying?'KeyL':'KeyO'))-Number(keys.has(flying?'KeyJ':'KeyU')),
+    y:(Number(keys.has('KeyK'))-Number(keys.has('KeyI')))*(invertY?-1:1)
+  };
+}
+export function lookVerticalDelta(delta, invertY) {
+  return invertY ? -delta : delta;
+}
