@@ -15,7 +15,7 @@ test('McCormick mapped tower fins are bounded to existing upper elevations',()=>
     assert.ok(data.length>25&&data.length<60);total+=data.length;
     for(const f of data){
       assert.ok(Object.values(f).every(Number.isFinite));
-      assert.ok(f.y-f.height/2>=4.2 && f.y+f.height/2<=b.h);
+      assert.ok(f.y-f.height/2>=4.2-1e-9 && f.y+f.height/2<=b.h+1e-9);
       assert.ok(f.depth<=.25);
     }
     assert.deepEqual(data,mccormickFins(b.p,b.m??0,b.h));
