@@ -1,0 +1,33 @@
+name: Simulator feature interaction (experimental)
+on:
+  pull_request:
+    branches:
+      - 'dotty/integration-tranche-4'
+    paths:
+      - 'tests/feature-smoke.py'
+      - '.github/workflows/feature-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: simulator-webgl-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python tests/feature-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feature-screens
+          path: '*-features.png'
+          if-no-files-found: ignore
+          retention-days: 1
