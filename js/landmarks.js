@@ -6,6 +6,7 @@ import { textTexture } from './textures.js';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
+import { kresgeCopperPlan, kresgeCopperUV, kresgeCopperSize, drawKresgeCopper } from './kresge-copper.js';
 import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
@@ -820,9 +821,10 @@ export function buildLandmarks(scene, world) {
     const rc = Math.hypot(ax - ox, az - oz); const H = 16.5;
     const h0 = (rc * rc - H * H) / (2 * H), R = H + h0;
     const shellY = (x, z) => Math.max(0, Math.sqrt(Math.max(0, R * R - (x - ox) ** 2 - (z - oz) ** 2)) - h0);
-    const shell = new Acc(true, 6), glass = new Acc(true);
+    const shell = new Acc(true), soffit = new Acc(true, 6), glass = new Acc(true);
+    const copperPlan = kresgeCopperPlan(P);
     const N = 30, thickness = 0.18, determinant = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-    const shellC = C('#d9d6cf'), soffitC = shellC.clone().multiplyScalar(0.75);
+    const shellC = C('#ffffff'), soffitC = C('#d9d6cf').multiplyScalar(0.75);
     const points = Array.from({ length: N + 1 }, (_, i) => Array.from({ length: N + 1 - i }, (_, j) => {
       const a = i / N, b = j / N;
       const x = ax + (bx - ax) * a + (cx - ax) * b, z = az + (bz - az) * a + (cz - az) * b;
@@ -834,7 +836,7 @@ export function buildLandmarks(scene, world) {
     const shellTriangle = (p, q, r) => {
       const [b, c] = front ? [q, r] : [r, q];
       shell.tri(...p, ...b, ...c, shellC);
-      shell.tri(...underside(p), ...underside(c), ...underside(b), soffitC);
+      soffit.tri(...underside(p), ...underside(c), ...underside(b), soffitC);
     };
     for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) {
       const B = pt(i + 1, j), Cc = pt(i, j + 1);
@@ -842,16 +844,17 @@ export function buildLandmarks(scene, world) {
       if (i + j < N - 1) shellTriangle(B, pt(i + 1, j + 1), Cc);
     }
     // smooth the shell normals: recompute as radial from the sphere center
-    for (let k = 0; k < shell.pos.length; k += 3) {
-      const x = shell.pos[k], y = shell.pos[k + 1], z = shell.pos[k + 2];
-      const sgn = shell.nor[k + 1] >= 0 ? 1 : -1;
+    for (const acc of [shell, soffit]) for (let k = 0; k < acc.pos.length; k += 3) {
+      const x = acc.pos[k], y = acc.pos[k + 1], z = acc.pos[k + 2];
+      const sgn = acc === shell ? 1 : -1;
       const nx = x - ox, ny = y + h0 + (sgn < 0 ? thickness : 0), nz = z - oz;
       const l = Math.hypot(nx, ny, nz);
-      shell.nor[k] = sgn * nx / l; shell.nor[k + 1] = sgn * ny / l; shell.nor[k + 2] = sgn * nz / l;
+      acc.nor[k] = sgn * nx / l; acc.nor[k + 1] = sgn * ny / l; acc.nor[k + 2] = sgn * nz / l;
+      if (acc === shell) { const [u,v] = kresgeCopperUV(copperPlan,x,z); acc.uv[k/3*2]=u; acc.uv[k/3*2+1]=v; }
     }
     const edge = (a, b) => {
-      if (front) shell.quad(b, a, underside(a), underside(b), soffitC);
-      else shell.quad(a, b, underside(b), underside(a), soffitC);
+      if (front) soffit.quad(b, a, underside(a), underside(b), soffitC);
+      else soffit.quad(a, b, underside(b), underside(a), soffitC);
     };
     for (let i = 0; i < N; i++) {
       edge(pt(i, 0), pt(i + 1, 0));
@@ -894,8 +897,15 @@ export function buildLandmarks(scene, world) {
         for (const k of order) { const v = V[k]; glass.v(v[0], v[1], v[2], nx * sgn, 0, nz * sgn, col, v[3], v[4]); }
       }
     }
-    const shellMat = new THREE.MeshStandardMaterial({ map: world.groundTex.concrete.map, vertexColors: true, roughness: 0.75 });
-    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge concrete shell'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
+    const copperCanvas = document.createElement('canvas');
+    copperCanvas.width = copperCanvas.height = kresgeCopperSize(world.quality);
+    drawKresgeCopper(copperCanvas,copperPlan);
+    const copperMap = new THREE.CanvasTexture(copperCanvas); copperMap.colorSpace = THREE.SRGBColorSpace;
+    copperMap.anisotropy = world.quality === 'low' ? 2 : 4;
+    const shellMat = new THREE.MeshStandardMaterial({ map:copperMap, vertexColors:true, roughness:0.68,metalness:0.22 });
+    const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge weathered copper roof'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
+    const ss = new THREE.Mesh(soffit.geometry(), new THREE.MeshStandardMaterial({map:world.groundTex.concrete.map,vertexColors:true,roughness:0.75}));
+    ss.name='Kresge concrete soffit and edge'; ss.castShadow=ss.receiveShadow=true; group.add(ss);
     const gm = new THREE.Mesh(glass.geometry(), world.facadeMats.glass); gm.name = 'Kresge inset glass walls'; gm.castShadow = gm.receiveShadow = true; group.add(gm);
     // The slab and enclosed volume leave the apron clear below the overhang.
     world.removeBuildings((b) => b.ref === 'W16');
