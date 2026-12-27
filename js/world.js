@@ -1,3 +1,4 @@
+import { wetPaving } from './rain.js';
 // World: turns campus.json (projected OpenStreetMap data) into meshes, and answers
 // physical questions about the world (ground height, wall collisions, water, names).
 import * as THREE from 'three';
@@ -1334,6 +1335,8 @@ export class World {
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
     this.roadMat = roadMat;
+    this.wetMaterials = [groundMat, roadMat, walkMat, brickMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
     buildAthleticFields(this);
@@ -1706,6 +1709,14 @@ export class World {
 
   update(dt, t, sky) {
     this.site?.updateNight?.(sky?.nightK ?? 0);
+    const wet = sky?.raining ? 1 : 0;
+    if (wet !== this.wetAmount && this.wetMaterials) {
+      this.wetAmount = wet;
+      for (const { material, roughness, asphalt } of this.wetMaterials) {
+        const style = wetPaving(roughness, wet, asphalt);
+        material.color.setScalar(style.tint); material.roughness = style.roughness;
+      }
+    }
     if (this.riverbedMaterial && sky) this.riverbedMaterial.color.copy(RIVERBED_DAY).lerp(RIVERBED_NIGHT, sky.nightK);
     if (this.water?.visible) {
       const u = this.water.material.uniforms;
