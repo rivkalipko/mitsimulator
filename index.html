@@ -292,6 +292,8 @@ input[type="text"] { width: 100%; }
 #photoTools :is(button,a) { pointer-events:auto; min-height:44px; display:inline-flex; align-items:center; background:var(--panel); }
 #photoStatus { font-size:12px; color:white; background:var(--panel); padding:3px; }
 #photoStatus:empty { display:none; }
+/* The wrapper changes only the compact landscape notification layout. */
+#mobileNotices { display: contents; pointer-events: none; }
 /* touch */
 #flight { position: fixed; top: max(14px, env(safe-area-inset-top, 0px)); right: var(--gxr); left: var(--gx);
   z-index: 10; display: flex; gap: 10px; align-items: center; justify-content: center; pointer-events: none; }
@@ -347,6 +349,33 @@ input[type="text"] { width: 100%; }
 @media (pointer: coarse) and (max-height: 430px) and (max-width: 720px) {
   .tbtn.harpoon-touch { right: calc(var(--gxr) + 136px); bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 140px); }
 }
+/* In short touch landscape, the map/controls occupy a fixed right strip.
+   Keep notices beside it, not on top of Action or the top toolbar. The
+   floating joystick remains on the left, including its 120px visual radius. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 430px) {
+  :root { --compact-map: 108px; --compact-button: 48px; --compact-gap: 6px;
+    --compact-control-right: calc(var(--gxr) + var(--compact-map) + 12px);
+    --compact-harpoon-right: calc(var(--compact-control-right) + 2 * var(--compact-button) + var(--compact-gap) + 8px);
+    --compact-joystick: clamp(84px, 15vw, 126px); }
+  .minimap-wrap { width: var(--compact-map); height: var(--compact-map); }
+  .tbtns:not(.flight-buttons) { right: var(--compact-control-right); bottom: max(14px, env(safe-area-inset-bottom, 0px)); grid-template-columns: repeat(2, var(--compact-button)); gap: var(--compact-gap); }
+  .tbtns:not(.flight-buttons) .tbtn, .tbtn.harpoon-touch { width: var(--compact-button); height: var(--compact-button); }
+  .tbtn.harpoon-touch { right: var(--compact-harpoon-right); bottom: max(14px, env(safe-area-inset-bottom, 0px)); }
+  #mobileNotices { display: flex; position: absolute; flex-direction: column-reverse; align-items: stretch; gap: 6px;
+    left: calc(var(--gx) + var(--compact-joystick)); right: calc(var(--compact-harpoon-right) + var(--compact-button) + 10px);
+    bottom: max(14px, env(safe-area-inset-bottom, 0px)); pointer-events: none; }
+  #mobileNotices .toast, #mobileNotices .prompt { position: static; width: auto; max-width: 100%; box-sizing: border-box;
+    transform: none; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px; pointer-events: none; }
+  #mobileNotices .toast:not(.show) { display: none; }
+  #mobileNotices .prompt { border-radius: 10px; font-size: 12px; gap: 6px; }
+  #mobileNotices .toast .m { font-size: 12px; line-height: 1.25; }
+  #mobileNotices .toast .k { font-size: 10px; }
+  #mobileNotices .toast.show { transform: none; }
+  .icon-btn .lbl, .icon-btn kbd { display: none; }
+  .tracker { top: max(64px, calc(env(safe-area-inset-top, 0px) + 50px)); width: min(210px, calc(100% - var(--gx) - var(--gxr))); box-sizing: border-box; padding: 8px 10px; gap: 4px; }
+  .tracker .t-time { font-size: 22px; }
+  .tracker:not([hidden]) ~ .tips { display: none; }
+}
 @media (prefers-reduced-motion: reduce) { *, .load-meter::after { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -400,8 +429,10 @@ input[type="text"] { width: 100%; }
     <div class="t-prog" id="tProg"></div>
     <button class="btn small t-quit" id="tQuit">Quit run <kbd>Backspace</kbd></button>
   </div>
-  <div id="toast" class="toast"><div class="k" id="toastK"></div><div class="m" id="toastM"></div></div>
-  <div id="prompt" class="prompt" hidden><kbd id="promptKey">E</kbd><span id="promptText"></span></div>
+  <div id="mobileNotices">
+    <div id="toast" class="toast"><div class="k" id="toastK"></div><div class="m" id="toastM"></div></div>
+    <div id="prompt" class="prompt" hidden><kbd id="promptKey">E</kbd><span id="promptText"></span></div>
+  </div>
   <div id="help" class="help">
     <kbd>WASD</kbd><span>Move</span>
     <kbd>Shift</kbd><span>Run</span>
