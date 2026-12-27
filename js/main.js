@@ -90,6 +90,7 @@ canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
   graphicsLost = true;
   state = 'graphics-lost';
+  sfx.setEnabled(false);
   canvas.inert = true;
   if (document.pointerLockElement === canvas) document.exitPointerLock?.();
   $('title').hidden = true;
