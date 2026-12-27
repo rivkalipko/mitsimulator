@@ -279,7 +279,8 @@ async function boot(hot) {
   world.fences = buildSiteFences(scene, world);
   buildCampusBenches(scene, world);
   street = buildStreet(scene, world);
-  buildSkyline(scene, world);
+  const visualSkyline = buildSkyline(scene, world);
+  if (/[?&]debug\b/.test(location.search)) window.__visualSkyline = visualSkyline; // diagnostic only
   citgoSign = buildCitgoSign(scene, world);
   buildPrudentialEntrance(world);
   buildCampusEntries(world);
