@@ -1,3 +1,4 @@
+import { startupRetryURL } from './startup-retry.mjs';
 import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
@@ -66,6 +67,10 @@ const store = {
 };
 const FUN_DEFAULT = { doubleJump: false, glider: false, moon: false, speed: false, fastClimb: false };
 const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness: 1, snow: 'auto', northUp: false, fps: false, help: true, sens: 1, sound: true, volume: 0.6, season: 'auto' }, store.get('settings', {}));
+// A failed initial high-quality frame can evict the GPU context. The
+// one-retry URL flag is page-scoped, never a persisted preference.
+const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
+if (safeGraphics) settings.quality = 'low';
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
 const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
@@ -2226,6 +2231,12 @@ const hot = window.claude?.hot;
 function startBoot(data) {
   boot(data).catch(error => {
     console.error('Could not start MIT Simulator', error);
+    const retry = startupRetryURL(location.href, settings.quality, R3.r.getContext().isContextLost(), error);
+    if (retry) {
+      $('loadText').textContent = 'Retrying with lower graphics settings…';
+      location.replace(retry);
+      return;
+    }
     window.showSimulatorLoadError('Could not finish loading the simulator. Reload to try again.');
   });
 }
