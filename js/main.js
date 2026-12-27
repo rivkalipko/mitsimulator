@@ -70,11 +70,12 @@ const settings = Object.assign({ quality: 'high', time: 'live', nightBrightness:
 // A failed initial high-quality frame can evict the GPU context. The
 // one-retry URL flag is page-scoped, never a persisted preference.
 const safeGraphics = new URLSearchParams(location.search).get('safe-graphics') === '1';
+let fallbackOriginalQuality = safeGraphics ? settings.quality : null;
 if (safeGraphics) settings.quality = 'low';
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
 const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
-const saveSettings = () => store.set('settings', settings);
+const saveSettings = () => store.set('settings', fallbackOriginalQuality === null ? settings : { ...settings, quality: fallbackOriginalQuality });
 const saveProgress = () => store.set('progress', progress);
 
 // ------------------------------------------------------------------ renderer
@@ -1758,7 +1759,7 @@ function renderPanel() {
         <label class="row"><span>Volume</span><select id="set-volume"><option value="0.25">Quiet</option><option value="0.6">Normal</option><option value="1">Loud</option></select></label>
         <label class="row"><span>Season<small>Changes the trees and grass. Takes effect after a reload.</small></span><select id="set-season"><option value="auto">Match today's date</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="fall">Fall</option><option value="winter">Winter</option></select></label>`;
       $('set-quality').value = settings.quality; $('set-time').value = settings.time; $('set-snow').value = settings.snow; $('set-sens').value = String(settings.sens);
-      $('set-quality').onchange = (e) => { settings.quality = e.target.value; settings.qualityChosen = true; saveSettings(); applyQuality(); };
+      $('set-quality').onchange = (e) => { settings.quality = e.target.value; fallbackOriginalQuality = null; settings.qualityChosen = true; saveSettings(); applyQuality(); };
       $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
