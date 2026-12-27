@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const html = readFileSync(resolve(root, 'index.html'), 'utf8');
 
 test('browser entry and complete local static ES module graph parse', () => {
-  const mapMatch = html.match(/<script\s+type="importmap"[^>]*>([\s\S]*?)<\/script>/i);
+  const mapMatch = html.match(/<script\s+id="simulatorImportMap"\s+type="application\/json"[^>]*>([\s\S]*?)<\/script>/i);
   assert.ok(mapMatch, 'Browser importmap missing');
   const { imports } = JSON.parse(mapMatch[1]);
   const entryMatch = html.match(/<script\s+type="module"[^>]*\bsrc="([^"]+)"/i);
