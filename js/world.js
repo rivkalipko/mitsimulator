@@ -1,3 +1,4 @@
+import { nearestBuildingInCells } from './nearest-building.mjs';
 import { wetPaving } from './rain.js';
 import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs';
 // World: turns campus.json (projected OpenStreetMap data) into meshes, and answers
@@ -5,6 +6,7 @@ import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs
 import * as THREE from 'three';
 import { lampPoleBatches, lampPoleSlots } from './lamp-pole-batches.js';
 import { buildHaydenGarden } from './hayden-garden.js';
+import { buildPresidentsGarden } from './presidents-garden.js';
 import { prepareHaydenGarden } from './hayden-garden-layout.mjs';
 import { buildNextCourtyard, NEXT_BEDS, NEXT_PATIO, prepareNextCourtyard } from './next-courtyard.js';
 import { Water } from 'three/addons/objects/Water.js';
@@ -917,17 +919,7 @@ export class World {
     return Math.sqrt(best);
   }
   nearestBuilding(x, z, maxD = 14) {
-    let best = null, bd = maxD * maxD; const q = [0, 0];
-    const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
-    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) {
-      for (const b of this.hash.get((ix + a) * 100003 + iz + c) || []) {
-        if (!b.ref && !b.name) continue;
-        if (this.inside(b, x, z)) return { b, d: 0 };
-        const ring = b.ring, n = ring.length;
-        for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; const d2 = segDist2(x, z, ring[i], ring[i + 1], ring[j], ring[j + 1], q); if (d2 < bd) { bd = d2; best = b; } }
-      }
-    }
-    return best ? { b: best, d: Math.sqrt(bd) } : null;
+    return nearestBuildingInCells(this.hash, CELL, x, z, maxD, (part, px, pz) => this.inside(part, px, pz), segDist2);
   }
 
   // Roof machinery must sit on one continuous slab. Testing just four
@@ -1364,6 +1356,7 @@ export class World {
     this.site?.build(this);
     buildNextCourtyard(this);
     buildHaydenGarden(this);
+    buildPresidentsGarden(this);
   }
 
   shadeSwimmer(mesh, isSwimming) {
