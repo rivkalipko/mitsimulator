@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { hash1, offsetRing, WATER_Y } from './world.js';
 import { actorFootprint, overlapsVehicle, vehicleContact } from './vehicle-contact.js';
 import { makeTrafficLighting } from './traffic-lighting.js';
+import { CREW_LENGTH, CREW_SEATS, seatZ, oarSide, shellHalfWidth, crewPose, OAR_LOCK_X, OAR_LOCK_Y, OAR_BLADE_X } from './rowing-crew.mjs';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -650,6 +651,7 @@ function createBoatWakes(scene, boats) {
 export class Boats {
   constructor(scene, world) {
     this.world = world; this.boats = [];
+    this.crewTransform = new THREE.Object3D();
     const hull = merge([
       { geo: RB, m: M(0, 0.25, 0, 1.6, 0.5, 4.2), color: '#f4f2ec' },
       { geo: BOX, m: M(0, 0.52, -0.3, 1.2, 0.08, 2.4), color: '#c8b48c' },
@@ -659,12 +661,57 @@ export class Boats {
     const sailG = new THREE.BufferGeometry();
     sailG.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.9, 0.35, 0, 6.8, 0.35, 0, 0.95, -2.1, 0, 0.9, 0.5, 0, 5.2, 0.5, 0, 0.9, 1.9], 3));
     sailG.computeVertexNormals();
+    // Make a lightweight tapered racing hull with a rounded underside and a
+    // narrow dark cockpit. Length is unchanged so wake/stern placement stays put.
+    const hullShape = new THREE.BufferGeometry();
+    const vertices = [], indices = [], segments = 28, sides = 8;
+    for (let i = 0; i <= segments; i++) {
+      const z = CREW_LENGTH * (i / segments - .5), w = shellHalfWidth(z);
+      for (let k = 0; k < sides; k++) {
+        const a = k * Math.PI * 2 / sides;
+        vertices.push(w * Math.cos(a), .13 + .14 * Math.sin(a) * (.45 + .55 * w / .28), z);
+      }
+    }
+    for (let i = 0; i < segments; i++) for (let k = 0; k < sides; k++) {
+      const a = i * sides + k, b = i * sides + (k+1)%sides;
+      indices.push(a,b,a+sides,b,b+sides,a+sides);
+    }
+    hullShape.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    hullShape.setIndex(indices); hullShape.computeVertexNormals();
+    const riggers = [];
+    for (let i=0; i<CREW_SEATS; i++) {
+      const side = oarSide(i), z = seatZ(i);
+      riggers.push(box('#202b30',0,.28,z,.39,.06,.49));
+      // A fixed rigger reaches the alternating oarlocks; oars pivot there.
+      for (const dz of [-.20,.20]) {
+        const dx = side * .65;
+        riggers.push({geo:BOX,color:'#858e93',m:M(side*.48,.31,z+dz*.5,
+          Math.hypot(dx,dz),.035,.035,0,-Math.atan2(-dz,dx),0)});
+      }
+      riggers.push(box('#56666a',side*OAR_LOCK_X,OAR_LOCK_Y,z,.12,.075,.10));
+    }
+    riggers.push(box('#5d6c71',0,.24,5.9,.29,.05,.90));
     const shell = merge([
-      { geo: RB, m: M(0, 0.15, 0, 0.55, 0.3, 17), color: '#f0efe9' },
-      ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: RB, m: M(0, 0.55, -6 + k * 1.6, 0.36, 0.6, 0.3), color: k % 2 ? '#8b1f2b' : '#9a2533' })),
-      ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: SPH, m: M(0, 0.98, -6 + k * 1.6, 0.11, 0.12, 0.11), color: '#e0b48f' })),
+      {geo:hullShape,m:new THREE.Matrix4(),color:'#f0efe9'},
+      box('#922737',0,.271,-.45,.19,.024,13.5),
+      ...riggers
     ]);
-    const oarG = merge([0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ geo: BOX, m: M(k % 2 ? 1.6 : -1.6, 0.45, -6 + k * 1.6, 3.0, 0.04, 0.06), color: '#e9e4d6' })));
+    // Shared instance geometry for all eight moving blades; orient +X away
+    // from each oarlock. A dark shaft and broad red/white blade read at distance.
+    const oarG = merge([
+      box('#343b3d',.97,0,0,2.48,.045,.055),
+      box('#e5e2d6',-.35,0,0,.55,.050,.06),
+      {geo:RB,m:M(OAR_BLADE_X,0,0,.47,.028,.34),color:'#f1ead4'},
+      box('#8d2632',OAR_BLADE_X+.04,.017,0,.17,.018,.36),
+    ]);
+    const rowerG = merge([
+      {geo:RB,m:M(0,.24,0,.31,.45,.20),color:'#8b1f2b'},
+      {geo:SPH,m:M(0,.55,0,.105,.12,.105),color:'#e0b48f'},
+      box('#272b30',0,.04,.02,.30,.14,.26),
+      // Fixed arm silhouettes follow the torso and individual sliding seat.
+      box('#dfb78e',-.15,.26,-.16,.075,.10,.37,.7),
+      box('#dfb78e',.15,.26,-.16,.075,.10,.37,.7)
+    ]);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
     const sailMat = new THREE.MeshStandardMaterial({ color: 0xfbfaf5, roughness: 0.7, side: THREE.DoubleSide });
     const add = (geo, m) => { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; return mesh; };
@@ -676,13 +723,44 @@ export class Boats {
     spots.forEach(([x, z], i) => {
       const g = new THREE.Group();
       const crew = i % 5 === 4;
-      if (crew) { g.add(add(shell, mat)); const oars = add(oarG, mat); g.add(oars); g.userData.oars = oars; }
+      if (crew) {
+        g.add(add(shell, mat));
+        const oars = new THREE.InstancedMesh(oarG, mat, CREW_SEATS);
+        const athletes = new THREE.InstancedMesh(rowerG, mat, CREW_SEATS);
+        oars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        athletes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        oars.castShadow = athletes.castShadow = true;
+        // Conservative local bounds cover every pose without per-frame recomputation.
+        oars.boundingSphere = new THREE.Sphere(V(0,.4,0),10.2);
+        athletes.boundingSphere = new THREE.Sphere(V(0,.4,0),7.0);
+        g.add(oars, athletes);
+        g.userData.rowing = {oars, athletes, pose: {}};
+        this.poseCrew(g.userData.rowing, 0);
+      }
       else { g.add(add(hull, mat)); const s = add(sailG, sailMat); g.add(s); g.userData.sail = s; }
       g.position.set(x, WATER_Y, z);
       scene.add(g);
       this.boats.push({ g, x, z, h: Math.random() * Math.PI * 2, v: crew ? 4.2 : 1.6 + Math.random(), crew, turn: (Math.random() - 0.5) * 0.08, ph: Math.random() * 10 });
     });
     this.updateWakes = createBoatWakes(scene, this.boats);
+  }
+  poseCrew(crew, t) {
+    const pose = crewPose(t,crew.pose), object = this.crewTransform;
+    for(let i=0;i<CREW_SEATS;i++) {
+      const side = oarSide(i), z = seatZ(i);
+      object.position.set(side*OAR_LOCK_X,OAR_LOCK_Y,z);
+      // Mirroring by yaw rather than negative scaling keeps normals correct.
+      // A local rotation about the shaft feathers the blade on recovery.
+      object.rotation.set(pose.feather,
+        (side < 0 ? Math.PI : 0) - side*pose.sweep,
+        pose.elevation,'YZX');
+      object.updateMatrix(); crew.oars.setMatrixAt(i,object.matrix);
+      object.position.set(0,.30,z+pose.slide);
+      object.rotation.set(-pose.lean,0,0);
+      object.updateMatrix(); crew.athletes.setMatrixAt(i,object.matrix);
+    }
+    crew.oars.instanceMatrix.needsUpdate = true;
+    crew.athletes.instanceMatrix.needsUpdate = true;
   }
   update(dt, t) {
     for (const b of this.boats) {
@@ -694,7 +772,7 @@ export class Boats {
       if (Math.random() < dt * 0.05) b.turn = (Math.random() - 0.5) * 0.08;
       b.g.position.set(b.x, WATER_Y + Math.sin(t * 1.3 + b.ph) * 0.06, b.z);
       b.g.rotation.set(Math.sin(t * 0.9 + b.ph) * 0.03, b.h, b.crew ? 0 : -0.16 + Math.sin(t * 0.7 + b.ph) * 0.04);
-      if (b.g.userData.oars) b.g.userData.oars.rotation.y = Math.sin(t * 3.2 + b.ph) * 0.25;
+      if (b.g.userData.rowing) this.poseCrew(b.g.userData.rowing, t + b.ph);
     }
     this.updateWakes(dt);
   }
