@@ -2,6 +2,7 @@ import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
+import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -1506,7 +1507,7 @@ function drawMinimap() {
 }
 
 const bigmap = { cx: 0, cz: 0, zoom: 0.6 };
-let resetMapSearch, mapPlaces, mapProblem = '';
+let resetMapSearch, mapPlaces, mapStreetSegments, mapProblem = '';
 function selectDestination(x, z, place) {
   const target = mapLanding(world, traffic, x, z, place);
   waypoint = target && { ...target, name: place?.name, lookX: place?.lookX, lookZ: place?.lookZ, ref: place?.ref };
@@ -1526,6 +1527,7 @@ function openMap() {
   bigmap.cx = player.x; bigmap.cz = player.z; bigmap.zoom = Math.max(bigmap.zoom, 0.6);
   if (!mapPlaces) {
     mapPlaces = campusDirectory(world, landmarks, CUSTOM_AREAS());
+    mapStreetSegments = streetLabelSegments(world.data.R);
     resetMapSearch = mapSearch($('mapSearch'), $('mapResults'), mapPlaces, p => selectDestination(p.x, p.z, p));
   }
   mapProblem = ''; resetMapSearch();
@@ -1557,13 +1559,14 @@ function drawBigMap() {
   }
   function label(text, x, y, size, kind) {
     const h = (size + 6) * dpr;
-    g.font = `${kind === 'area' ? 600 : 700} ${size*dpr}px "IBM Plex Sans", sans-serif`;
+    g.font = `${kind === 'area' || kind === 'street' ? 600 : 700} ${size*dpr}px "IBM Plex Sans", sans-serif`;
     const w = g.measureText(text).width + 10*dpr;
     const left = x - w/2, top = y - h/2;
     if (left < 0 || top < 0 || left+w > W || top+h > H ||
       used.some(r => left < r.right && left+w > r.left && top < r.bottom && top+h > r.top)) return;
     used.push({ left: left-2*dpr, top: top-2*dpr, right: left+w+2*dpr, bottom: top+h+2*dpr });
     labels.push({ kind, x, y, w, h, text, font:g.font });
+    return true;
   }
   const pins = markerList();
   for (const m of pins) {
@@ -1585,11 +1588,16 @@ function drawBigMap() {
     const [x,y] = toS(p.lookX ?? p.x,p.lookZ ?? p.z);
     if (x > 0 && y > 0 && x < W && y < H) label(p.name,x,y+(p.ref ? 22*dpr : 0),12,'area');
   }
+  // Buildings, places and activity markers take priority over street names.
+  // Keep the player symbol clear too.
+  const [playerMapX,playerMapY] = toS(player.x,player.z);
+  used.push({ left:playerMapX-13*dpr, right:playerMapX+13*dpr, top:playerMapY-13*dpr, bottom:playerMapY+13*dpr });
+  placeStreetLabels(mapStreetSegments, toS, W, H, bigmap.zoom, dpr, label);
   for (const {kind,x,y,w,h,text,font} of labels) {
     g.font = font;
-    if (kind === 'area') {
+    if (kind === 'area' || kind === 'street') {
       g.strokeStyle = '#f7f6edda'; g.lineWidth = 3*dpr; g.lineJoin = 'round';
-      g.strokeText(text,x,y); g.fillStyle = '#33483e';
+      g.strokeText(text,x,y); g.fillStyle = kind === 'street' ? '#565b5d' : '#33483e';
     } else {
       g.fillStyle = kind === 'number' ? '#fffdfaee' : kind === 'pin' ? '#165baf' : '#822037';
       g.beginPath(); g.roundRect(x-w/2,y-h/2,w,h,4*dpr); g.fill();
