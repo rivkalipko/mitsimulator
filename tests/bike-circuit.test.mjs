@@ -15,7 +15,7 @@ test('reject missing, unsafe, nonfinite or overlapping checkpoints',()=>{
 });
 test('checkpoint requires a grounded rider within 5m and 1.2m vertically',()=>{
   const point={x:10,z:10,y:1};
-  const player={x:12,z:10,y:1,riding:true,onGround:true,swimming:false};
+  const player={x:12,z:10,y:1,riding:true,speed:1,onGround:true,swimming:false};
   assert.equal(bikeCheckpointReached(player,point),true);
-  for (const change of [{riding:false},{onGround:false},{swimming:true},{x:15},{y:2.3}]) assert.equal(bikeCheckpointReached({...player,...change},point),false);
+  for (const change of [{riding:false},{speed:0},{onGround:false},{swimming:true},{x:15},{y:2.3}]) assert.equal(bikeCheckpointReached({...player,...change},point),false);
 });

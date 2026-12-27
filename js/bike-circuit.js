@@ -20,7 +20,7 @@ export function resolveBikeCircuit(directory, landing) {
   return points;
 }
 export function bikeCheckpointReached(player,point) {
-  return !!(point && player.riding && player.onGround && !player.swimming &&
+  return !!(point && player.riding && player.speed > .2 && player.onGround && !player.swimming &&
     Math.abs(player.y-point.y)<1.2 &&
     Math.hypot(player.x-point.x,player.z-point.z)<5);
 }
