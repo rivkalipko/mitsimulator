@@ -29,6 +29,7 @@ export class Renderer {
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.r = r;
     this.frameGate = new FrameGate(r.getContext());
+    canvas.addEventListener('webglcontextlost', () => this.frameGate.reset());
     this.quality = 'high';
     this.composer = null;
   }
@@ -43,6 +44,7 @@ export class Renderer {
     }));
   }
   setup(scene, camera, quality) {
+    this.frameGate.reset();
     this.scene = scene; this.camera = camera; this.quality = quality;
     if (this.composer) this.composer.dispose();
     if (this.sunMesh) {
