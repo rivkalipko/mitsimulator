@@ -4,6 +4,7 @@ import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { landingDescription, waypointArrivalDescription } from './map-entry-guidance.js';
+import { tourGuideRows } from './tour-guide.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1954,8 +1955,21 @@ function renderPanel() {
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
       else addRetryButton(foot, body);
     } else if (panelTab === 'Campus tour') {
-      const n = TOUR.filter((t) => progress.tour[t.id]).length;
-      body.innerHTML = `<p style="margin:0">Visit landmarks to check them off. <span class="mono">${n} / ${TOUR.length}</span></p><div class="tour">${TOUR.map((t) => `<span class="${progress.tour[t.id] ? 'done' : ''}">${progress.tour[t.id] ? '✓' : '○'} ${t.name}</span>`).join('')}</div>`;
+      const journal = tourGuideRows(TOUR, progress.tour, campusDirectory(world, landmarks, CUSTOM_AREAS()), inside);
+      body.innerHTML = `<p style="margin:0">Explore in any order. Stops check off as you reach them. <span class="mono">${journal.count} / ${journal.total}</span></p>
+        <progress class="tour-progress" aria-label="Campus tour progress" max="${journal.total}" value="${journal.count}"></progress>
+        ${inside ? '<p class="muted">Leave the corridor to mark an outdoor destination.</p>' : ''}
+        <div class="tour">${journal.rows.map(row => `<article class="tour-stop"><div><b class="${row.done ? 'done' : ''}">${row.done ? '✓' : '○'} ${esc(row.name)}</b><small>${row.done ? 'Visited · ' : ''}${esc(row.hint)}</small></div><button class="btn small" data-tour-mark="${esc(row.id)}" aria-label="${esc(row.button + ': ' + row.name)}" ${row.canMark ? '' : 'disabled'}>${row.button}</button></article>`).join('')}</div>`;
+      body.querySelectorAll('[data-tour-mark]').forEach(button => {
+        button.onclick = () => {
+          const row = journal.rows.find(item => item.id === button.dataset.tourMark);
+          if (!row?.canMark || inside || state !== 'play') return;
+          const place = row.place;
+          closeOverlays();
+          openMap();
+          if (!$('mapView').hidden) selectDestination(place.x, place.z, place);
+        };
+      });
     } else {
       body.innerHTML = `<div class="ach">${Object.entries(ACH).map(([k, [t, d]]) => `<div class="${progress.ach[k] ? 'got' : ''}"><b>${progress.ach[k] ? '✓ ' : ''}${t}</b>${d}</div>`).join('')}</div>`;
     }
