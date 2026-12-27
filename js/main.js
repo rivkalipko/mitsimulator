@@ -5,6 +5,7 @@ import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
+import { waypointBearing, waypointDistance } from './waypoint-bearing.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -1738,6 +1739,26 @@ function drawBigMap() {
   };
 }
 let wpMarker = null;
+// Keep the waypoint visible even when the world's blue marker is behind
+// the camera or more than 600 m away. While flying the camera, use its
+// own position: the student remains standing where flight started.
+function updateWaypointGuide() {
+  const walkGuide = $('waypointGuide'), flyGuide = $('flightWaypointGuide');
+  const view = waypoint && !inside && !photo && !overlayOpen() && state === 'play';
+  walkGuide.hidden = !(view && !flight);
+  flyGuide.hidden = !(view && flight);
+  if (!view) return;
+  const bearing = waypointBearing(flight ? flight.position : player, waypoint, flight ? flight.yaw : cam.yaw);
+  if (!bearing) { walkGuide.hidden = flyGuide.hidden = true; return; }
+  const el = flight ? flyGuide : walkGuide;
+  const title = waypoint.name || 'Waypoint';
+  const detail = waypointDistance(bearing.metres) + ' direct · ' + (bearing.near && flight ? 'Above waypoint' : bearing.direction);
+  const arrow = el.querySelector('.wp-arrow'), nameEl = el.querySelector('.wp-name'), detailEl = el.querySelector('.wp-detail');
+  arrow.style.transform = 'rotate(' + bearing.angle + 'rad)';
+  arrow.hidden = bearing.near;
+  if (nameEl.textContent !== title) nameEl.textContent = title;
+  if (detailEl.textContent !== detail) detailEl.textContent = detail;
+}
 function setWaypointMarker() {
   if (!waypoint) {
     if (wpMarker) { scene.remove(wpMarker); markers.delete(wpMarker); }
@@ -2135,7 +2156,7 @@ function updateCamera(dt, view) {
 
 // ------------------------------------------------------------------ loop
 let audioT = 0, audioEnv = null, mithengeSounded = false;
-let last, hudT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
+let last, hudT = 0, waypointGuideT = 0, slowT = 0, fpsAcc = 0, fpsN = 0;
 document.addEventListener('visibilitychange', () => {
   last = undefined;
   fpsAcc = 0; fpsN = 0;
@@ -2245,6 +2266,8 @@ function loop(t) {
   else if (state === 'customize') { person.root.position.set(player.x, player.y, player.z); animatePerson(person, dt, { speed: 0, mode: 'idle' }); person.root.visible = true; }
   renderScene(dt, state);
   updateToast(dt);
+  waypointGuideT -= dt;
+  if (waypointGuideT <= 0) { waypointGuideT = .12; updateWaypointGuide(); }
   if (state === 'play' && !flight) {
     if (!photo) {
       updateLabels();
