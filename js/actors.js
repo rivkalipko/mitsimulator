@@ -5,6 +5,7 @@ import { placeWalker, prepareWalks, walkingHeight } from './footpaths.js';
 import { PERSON_RIG, clothingPrint, mergePersonParts, personParts, shoeContactEdge } from './character-model.js';
 import { swimPose } from './swimming.js';
 import { rideVassarTrack } from './vassar-cycle-tracks.js';
+import { cycleGap, cycleSlotFree, cycleSpeed } from './cycle-traffic.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -916,16 +917,34 @@ export class Cyclists {
       const bike = buildBike(colors[i % colors.length]); const look = randomLook(900 + i); look.backpack = hash1(i * 1.7) < 0.5;
       const rider = buildPerson(look); scene.add(bike.root); scene.add(rider.root);
       const c = { bike, rider, v: 0, vmax: 4.2 + hash1(i * 3.7) * 2.8, heading: 0, prevH: null, tr: 0 };
-      this.spawn(c, false); this.list.push(c);
+      if (this.spawn(c, false)) this.list.push(c);
+      else { scene.remove(bike.root); scene.remove(rider.root); }
     }
   }
   // cyclists stay within a few hundred metres of the player so there are always some in view
-  spawn(c, anywhere) {
-    c.road = this.t.pickRoad(!anywhere, true); const r = this.t.roads[c.road]; c.dir = Math.random() < 0.5 ? 1 : -1;
-    // start at the stretch of the road nearest the player, a little up or down the street
-    const f = this.t.focus; let bk = 0, bd = Infinity;
-    for (let k = 0; k < r.p.length / 2; k++) { const d = Math.hypot(r.p[k * 2] - f.x, r.p[k * 2 + 1] - f.z); if (d < bd) { bd = d; bk = k; } }
-    c.t = Math.max(0, Math.min(r.len, r.seg[bk] + (Math.random() - 0.5) * 120)); c.v = c.vmax * 0.7; c.prevH = null;
+  spawn(c, anywhere, player) {
+    const f = this.t.focus, candidate = {}, pose = {};
+    for (let attempt = 0; attempt < 10; attempt++) {
+      candidate.road = this.t.pickRoad(!anywhere, true);
+      if (candidate.road < 0) return false;
+      const r = this.t.roads[candidate.road];
+      candidate.dir = Math.random() < 0.5 ? 1 : -1;
+      let bk = 0, bd = Infinity;
+      for (let k = 0; k < r.p.length / 2; k++) {
+        const d = Math.hypot(r.p[k * 2] - f.x, r.p[k * 2 + 1] - f.z);
+        if (d < bd) { bd = d; bk = k; }
+      }
+      candidate.t = Math.max(0, Math.min(r.len, r.seg[bk] + (Math.random() - 0.5) * 120));
+      if (!cycleSlotFree(candidate, this.list, c)) continue;
+      if (player) {
+        this.pos(candidate, pose);
+        // Do not materialize a bike next to the player.
+        if ((pose.x-player.x)**2 + (pose.z-player.z)**2 < 20 ** 2) continue;
+      }
+      Object.assign(c, candidate); c.v = c.vmax * 0.7; c.prevH = null;
+      return true;
+    }
+    return false;
   }
   pos(c, out) {
     const r = this.t.roads[c.road]; const t = Math.max(0, Math.min(r.len - 1e-3, c.t));
@@ -944,21 +963,29 @@ export class Cyclists {
     const P = {};
     for (const c of this.list) {
       this.pos(c, P);
-      let target = c.vmax; const px = player.x - P.x, pz = player.z - P.z; const ahead = px * P.hx + pz * P.hz, side = Math.abs(px * P.hz - pz * P.hx);
-      if (ahead > 0 && ahead < 6 && side < 1.3 && Math.abs(player.y - P.y) < 2) target = 0;
-      const gap = this.t.signalGap(c, 0.93);
-      target = Math.min(target, gap * 1.15);
-      c.v += (target - c.v) * Math.min(1, dt * (target < c.v ? 3 : 0.7));
-      if (dt > 0) c.v = Math.min(c.v, gap / dt);
+      const px = player.x - P.x, pz = player.z - P.z; const ahead = px * P.hx + pz * P.hz, side = Math.abs(px * P.hz - pz * P.hx);
+      let gap = Math.min(this.t.signalGap(c, 0.93), cycleGap(c, this.list));
+      if (ahead >= 0 && ahead < 6 && side < 1.3 && Math.abs(player.y - P.y) < 2)
+        gap = Math.min(gap, Math.max(0, ahead - 1.5));
+      c.v = cycleSpeed(c.v, c.vmax, gap, dt);
       c.t += c.v * dt * c.dir;
       const r = this.t.roads[c.road];
       if (c.t < 0 || c.t > r.len) {
         const ex = c.t > r.len ? r.p[r.p.length - 2] : r.p[0], ez = c.t > r.len ? r.p[r.p.length - 1] : r.p[1];
         const opts = (this.t.ends.get(this.t.key(ex, ez)) || []).filter(([k]) => k !== c.road && this.t.roads[k].bikeable);
-        if (opts.length) { const [k, end] = opts[Math.floor(Math.random() * opts.length)]; c.road = k; c.dir = end === 0 ? 1 : -1; c.t = end === 0 ? 0.01 : this.t.roads[k].len - 0.01; }
-        else this.spawn(c, false);
+        let entered = false;
+        if (opts.length) {
+          // Pick a random connected path, cycling through alternatives if its lane is queued.
+          const begin = Math.floor(Math.random() * opts.length);
+          for (let j = 0; j < opts.length && !entered; j++) {
+            const [k, end] = opts[(begin + j) % opts.length];
+            const entry = { road: k, dir: end === 0 ? 1 : -1, t: end === 0 ? 0.01 : this.t.roads[k].len - 0.01 };
+            if (cycleSlotFree(entry, this.list, c)) { Object.assign(c, entry); entered = true; }
+          }
+        } else entered = this.spawn(c, false, player);
+        if (!entered) { c.t = Math.max(0, Math.min(r.len, c.t)); c.v = 0; }
       }
-      if (Math.hypot(P.x - player.x, P.z - player.z) > 480) { this.t.focus = { x: player.x, z: player.z }; this.spawn(c, false); }
+      if (Math.hypot(P.x - player.x, P.z - player.z) > 480) { this.t.focus = { x: player.x, z: player.z }; this.spawn(c, false, player); }
       this.pos(c, P);
       const h = Math.atan2(P.hx, P.hz);
       c.heading = c.prevH === null ? h : turn(c.heading, h, dt * 4);
