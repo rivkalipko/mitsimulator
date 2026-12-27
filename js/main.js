@@ -2,6 +2,7 @@ import { prepareCambridgePaths, buildCampusEntries } from './campus-paths.js';
 import { prepareBostonWestPaths, buildKenmoreStation } from './boston-west-paths.js';
 import { prepareBostonEastPaths, buildHynesEntrance } from './boston-east-paths.js';
 import { campusDirectory, mapLanding, mapSearch } from './campus-map.js';
+import { bindMapKeyboard } from './map-keyboard.js';
 import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
@@ -1530,6 +1531,9 @@ function openMap() {
   }
   mapProblem = ''; resetMapSearch();
   $('mapView').hidden = false; keys.clear(); resizeBigMap(); drawBigMap();
+  // Keyboard focus goes to the map, not a text field that could open the
+  // virtual keyboard on a touch device.
+  if (!touch.active) $('bigmap').focus({ preventScroll:true });
   trackGame('map_open');
 }
 function resizeBigMap() { const c = $('bigmap'); const dpr = Math.min(2, devicePixelRatio || 1); c.width = innerWidth * dpr | 0; c.height = innerHeight * dpr | 0; }
@@ -1660,10 +1664,16 @@ function drawBigMap() {
     zoomAt(p, p, e.deltaY > 0 ? 0.87 : 1.15);
   }, { passive: false });
   const center = { x: 0, y: 0 };
+  bindMapKeyboard(c, {
+    pan: (x,z) => zoomAt(center, { x:-x, y:-z }, 1),
+    zoom: factor => zoomAt(center, center, factor),
+    home: () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); },
+    mark: () => selectDestination(bigmap.cx, bigmap.cz),
+  });
   $('mapPlus').onclick = () => zoomAt(center, center, 1.5);
   $('mapMinus').onclick = () => zoomAt(center, center, 1 / 1.5);
   $('mapHome').onclick = () => { bigmap.cx = player.x; bigmap.cz = player.z; drawBigMap(); };
-  $('mapClose').onclick = closeOverlays;
+  $('mapClose').onclick = () => { closeOverlays(); if (state === 'play') canvas.focus({preventScroll:true}); };
   $('mapClear').onclick = () => { waypoint = null; mapProblem = ''; setWaypointMarker(); drawBigMap(); };
   $('mapTravel').onclick = () => {
     if (!waypoint) return;
