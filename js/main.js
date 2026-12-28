@@ -994,7 +994,8 @@ const pickDialogue = createDialoguePicker(LINES);
 let mithengePreview = null;
 function setInside(v) {
   if (v) stowHarpoon();
-  else { mithengePreview = null; corridorGuide = null; }
+  else mithengePreview = null;
+  if (!v) corridorGuide = null;
   inside = v;
   (v ? corridor.scene : scene).add(person.root);
   R3.setScene(v ? corridor.scene : scene);

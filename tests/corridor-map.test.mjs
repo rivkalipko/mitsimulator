@@ -35,5 +35,5 @@ test('indoor map chooses existing modal and mark cannot invoke travel',()=>{
   assert.match(branch,/if \(!inside \|\| timedTravelLocked\(run\)\) return;/);
   assert.match(branch,/corridorGuide=btn.dataset.corridorStop/);
   assert.doesNotMatch(branch,/teleport\(|leaveCorridor\(/);
-  assert.match(main,/else \{ mithengePreview = null; corridorGuide = null; \}/);
+  assert.match(main,/if \(!v\) corridorGuide = null/);
 });
