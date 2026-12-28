@@ -76,6 +76,7 @@ import { CAMPUS_RIVER_DETAILS_REFS, buildCampusRiverDetails, prepareCampusRiverD
 import { buildStataGarage, stataGarageGradeCuts } from './central-campus-grades.js';
 import { buildComptonCourt, comptonCourtCuts, prepareComptonCourt, registerComptonCourtPaving } from './compton-court.js';
 import { buildCampusBenches } from './campus-benches.js';
+import { createContactGrounding } from './contact-grounding-render.js';
 import { Harpoon, HARPOON_RANGE } from './harpoon.js';
 import { swimmerRipples } from './swim-surface.js';
 const sfx = new Sound();
@@ -143,7 +144,7 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 7000);
 camera.layers.enable(1); // layer 1 = small details: drawn on screen, skipped in reflections and shadows
 
 let world, sky, lighting, crowd, person, tim, bike, now, weather, gameMinutes = 0, trees, grass, landmarks, traffic, cyclists, boats, street, rats, geese, birds, squirrels;
-let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit, citgoSign;
+let westBuildings, lindeMusic, computingBuilding, eastBuildingAudit, citgoSign, contactGrounding;
 let state = 'loading';
 let inside = false, corridor = null, exits = {};
 let lobby7Passages = [];
@@ -347,6 +348,7 @@ async function boot(hot) {
 
   lighting = campusLighting(world, landmarks, trees, renderer);
   lighting.apply(scene);
+  contactGrounding=createContactGrounding(scene,world);
   const h = hot && hot.p ? hot : null;
   teleport(h ? h.p[0] : spawn.x, h ? h.p[2] : spawn.z, h ? h.heading : spawn.heading);
   cam.yaw = h ? h.yaw : spawn.heading + Math.PI;
@@ -2562,6 +2564,19 @@ function renderScene(dt, view) {
     birds?.update(dt, time, amb, night); squirrels?.update(dt, amb);
   } else { corridor.update(dt, time, player, sunPosition(sceneMinutes, sceneNow.doy, sceneNow.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
+  // Low graphics already has a coarse campus-wide shadow map, but not
+  // small-object shadow detail. Only ground nearby outdoor feet/fixtures.
+  if(settings.quality==='low'&&view==='play'&&!inside&&!flight&&!world.bcsAtrium?.contains(camera.position)){
+    const contacts=[];
+    if(player.onGround&&!player.riding&&!player.swimming&&!player.climbing&&!cam.fp)
+      contacts.push({x:player.x,z:player.z,feet:player.y,yaw:player.heading});
+    for(const n of crowd.npcs){
+      const root=n.person.root;
+      if(root.visible&&!n.sit&&Math.hypot(root.position.x-player.x,root.position.z-player.z)<34)
+        contacts.push({x:root.position.x,z:root.position.z,feet:root.position.y,yaw:root.rotation.y});
+    }
+    contactGrounding?.update(player,contacts,night,Math.max(0,world.wetAmount||0));
+  }else contactGrounding?.hide();
   animateMarkers(time, view);
   const harpoonVisible = state === 'play' && harpoon.equipped;
   if (harpoonVisible) {
