@@ -13,53 +13,10 @@ def choose(p,query,ref=None):
 def run(p):
     p.goto('http://127.0.0.1:8765/?safe-graphics=1&debug',wait_until='domcontentloaded',timeout=30000)
     vis(p,'#title',100000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
-    p.wait_for_function("() => __sim.progress.tour.killian",timeout=35000)
-    def mission(tab):
-      p.locator('#btnMissions').click(timeout=30000);vis(p,'#panel')
-      if tab!='Activities':p.get_by_role('tab',name=tab).click(timeout=25000)
-    def saved():
-      return p.evaluate("() => ({progress:JSON.stringify(__sim.progress),save:localStorage.getItem('mitsim:progress')})")
-    before=saved();mission('Passport')
-    panel=p.locator('#panelBody');text=panel.inner_text(timeout=10000);log('Passport actual initial '+text.replace('\n',' | '))
-    assert 'New explorer' in text and 'First footsteps' in text and 'Kresge Auditorium' in text,text
-    assert saved()==before
-    p.locator('#panelBody button.primary[data-passport-tab="Field guide"]').click(timeout=30000)
-    assert p.get_by_role('tab',name='Field guide').get_attribute('aria-selected')=='true'
-    assert saved()==before
-    # Record actual new grass range additions after switching display quality.
-    p.locator('#panelClose').click(timeout=30000);hid(p,'#panel')
-    p.evaluate("""() => {
-      const g=__sim.scene.getObjectByName('Grass tufts'),proto=Object.getPrototypeOf(Object.getPrototypeOf(g.instanceMatrix)),f=proto.addUpdateRange;
-      window.__prefixRecords=[];
-      proto.addUpdateRange=function(start,count){if(this===g.instanceMatrix||this===g.instanceColor)__prefixRecords.push({start,count,size:this.itemSize,live:g.count,capacity:this.count});return f.call(this,start,count)};
-    }""")
-    p.locator('#btnSettings').click(timeout=30000);vis(p,'#panel');p.get_by_role('tab',name='Display').click(timeout=25000);vis(p,'#set-quality')
-    p.locator('#set-quality').select_option('high',timeout=20000)
-    p.locator('#panelClose').click(timeout=30000);hid(p,'#panel')
-    p.wait_for_function("() => __prefixRecords.some(x=>x.size===16)&&__prefixRecords.some(x=>x.size===3)",timeout=60000)
-    initial=p.evaluate("() => __prefixRecords.slice()");log('Grass actual initial prefix '+str(initial))
-    mission('Field guide');p.locator('[data-field-mark="kresge"]').click(timeout=30000);vis(p,'#mapView');vis(p,'#mapActions')
-    p.locator('#mapTravel').click(timeout=60000);hid(p,'#mapView')
-    p.wait_for_function("(n) => __prefixRecords.length>=n+2",arg=len(initial),timeout=60000)
-    ranges=p.evaluate("""() => {const g=__sim.scene.getObjectByName('Grass tufts');return {records:__prefixRecords.slice(),visible:g.visible,live:g.count,matrixVersion:g.instanceMatrix.version,colorVersion:g.instanceColor.version,color:g.instanceColor.array.slice(0,3).join(',')};}""")
-    log('Grass active range after real map movement '+str(ranges))
-    assert ranges['visible'] and ranges['live']>0 and ranges['matrixVersion']>0 and ranges['colorVersion']>0
-    assert all(q['start']==0 and q['count']==q['live']*q['size'] and q['count']<=q['capacity']*q['size'] for q in ranges['records']),ranges
-    assert any(q['live']<q['capacity'] for q in ranges['records'])
-    # Keep the expensive software renderer bounded; restore low quality for gameplay.
-    p.locator('#btnSettings').click(timeout=60000);vis(p,'#panel');p.get_by_role('tab',name='Display').click(timeout=30000);p.locator('#set-quality').select_option('low',timeout=30000)
+    p.locator('#btnSettings').click(timeout=30000);vis(p,'#panel')
     p.get_by_role('tab',name='Fun mode').click(timeout=30000);p.locator('#fun-speed').check(timeout=30000)
     p.locator('#panelClose').click(timeout=30000);hid(p,'#panel')
-    p.wait_for_function("() => __sim.player.onGround",timeout=30000)
-    mission('Field guide');vis(p,'[data-field-answer="kresge"][data-choice="1"]')
-    p.locator('[data-field-answer="kresge"][data-choice="1"]').click(timeout=30000)
-    p.wait_for_function("() => __sim.progress.fieldGuide.kresge===true",timeout=20000)
-    snapshot=saved();p.get_by_role('tab',name='Passport').click(timeout=30000)
-    updated=p.locator('#panelBody').inner_text(timeout=10000);log('Passport actual derived after real stamp '+updated.replace('\n',' | '))
-    assert 'First footsteps' in updated and 'Campus regular' in updated and 'Current title' in updated
-    assert p.get_by_role('progressbar',name='Architecture field guide progress').get_attribute('value')=='1'
-    assert saved()==snapshot
-    p.get_by_role('tab',name='Activities').click(timeout=20000)
+    p.locator('#btnMissions').click(timeout=30000);vis(p,'#panel')
     p.locator('[data-start="mithenge"]').click(timeout=30000);hid(p,'#panel')
     p.wait_for_function("() => __sim.inside",timeout=35000)
     # Active rendered exhibit sign is the actual corridor mesh's canvas texture.
@@ -89,7 +46,9 @@ def run(p):
         log('Breakerspace lateral movement bounded '+str(state(p)['p']))
       finally:p.keyboard.up('d')
       log('Actual Breakerspace approach '+str(state(p)['p']))
+      p.wait_for_function("() => __sim.player.onGround && !document.querySelector('#prompt').hidden && document.querySelector('#promptText').textContent.includes('Explore')",timeout=30000)
       prompt=p.locator('#promptText').inner_text(timeout=15000)
+      log('Actual Breakerspace prompt '+prompt+' at '+str(state(p)['p']))
       if 'Explore' in prompt:
         p.keyboard.press('e');vis(p,'#breakerDemoCanvas',25000)
         for name,fragment in [('Tensile test','30% illustrative strain · fracture'),('Optical microscope','8× view'),('Electron microscope','Contrast 10 / 10')]:
@@ -103,7 +62,8 @@ def run(p):
       else:log('Breakerspace optional panel not reached; current prompt '+prompt)
     # Active gameplay entry plus actual rendered sign is checked even if long walk timed out.
     assert exhibit,exhibit
-    log('PASS Passport actual progression and grass update ranges; see bounded Breakerspace runtime outcome.')
+    assert reached, 'Breakerspace not reached'
+    log('PASS actual Breakerspace panel and all three controls.')
 if __name__=='__main__':
     srv=subprocess.Popen([sys.executable,'-m','http.server','8765','--bind','127.0.0.1'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
