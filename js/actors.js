@@ -6,6 +6,7 @@ import { PERSON_RIG, clothingPrint, mergePersonParts, personParts, shoeContactEd
 import { swimPose } from './swimming.js';
 import { rideVassarTrack } from './vassar-cycle-tracks.js';
 import { cycleGap, cycleSlotFree, cycleSpeed } from './cycle-traffic.js';
+import { npcOuterwear } from './npc-outerwear.mjs';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) =>
@@ -57,6 +58,7 @@ export function randomLook(seed) {
     skin: pick(LOOK_OPTIONS.skin, 1), hoodie: pick(LOOK_OPTIONS.hoodie, 2), pants: pick(LOOK_OPTIONS.pants, 3),
     hair: pick(LOOK_OPTIONS.hair, 4), hairStyle: pick(LOOK_OPTIONS.hairStyle, 5), backpack: hash1(seed * 3.3) < 0.7,
     shoes: hash1(seed * 5.1) < 0.5 ? '#eeeeea' : '#2a2b2e', chest: '', features: hash1(seed * 19.83),
+    outerwear: npcOuterwear(seed),
   };
 }
 
@@ -109,7 +111,7 @@ personSkinMat.onBeforeCompile = (shader) => {
 personSkinMat.customProgramCacheKey = () => 'character-hair-fibers';
 
 export function buildPerson(look) {
-  const L = { ...randomLook(1), ...look };
+  const L = { ...randomLook(1), outerwear: 'hoodie', ...look };
   const root = new THREE.Group();
   const rig = new THREE.Group();
   root.add(rig);
