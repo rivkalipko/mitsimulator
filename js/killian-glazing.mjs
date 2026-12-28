@@ -33,3 +33,21 @@ export function killianSashBays(pitch,bottom,top) {
   }
   return bays;
 }
+
+// Fade the fine 3-D metal grid once individual bars are subpixel. A
+// continuous reflective surface beneath it keeps the bay from breaking up.
+export const KILLIAN_GRID_NEAR=24, KILLIAN_GRID_FAR=54;
+export function killianGridOpacity(distance) {
+  const u=Math.max(0,Math.min(1,(distance-KILLIAN_GRID_NEAR)/(KILLIAN_GRID_FAR-KILLIAN_GRID_NEAR)));
+  return 1-u*u*(3-2*u);
+}
+export function killianGlassSurface(bay,bottom) {
+  const {t,width,lo,hi,door}=bay,left=t-width/2,right=t+width/2;
+  if(!door)return [{left,right,bottom:lo,top:hi}];
+  const cut=1.39,crest=bottom+KILLIAN_DOOR.crestHeight;
+  return [
+    {left,right:t-cut,bottom:lo,top:hi},
+    {left:t+cut,right,bottom:lo,top:hi},
+    {left:t-cut,right:t+cut,bottom:Math.max(lo,crest),top:hi}
+  ].filter(p=>p.right>p.left&&p.top>p.bottom);
+}

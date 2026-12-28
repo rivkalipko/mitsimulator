@@ -4,7 +4,7 @@ import { Acc, addBox, addWalls, addFlatPoly, offsetRing, ringArea, pip, hash1 } 
 import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
 import { limestoneTile, limestoneUV } from './lobby-limestone.mjs';
-import { killianSashBays } from './killian-glazing.mjs';
+import { killianSashBays, killianGlassSurface, KILLIAN_GRID_NEAR, KILLIAN_GRID_FAR } from './killian-glazing.mjs';
 import { lobby7BaseRings, lobby7ShaftRings, lobby7ShaftNormal } from './lobby7-column-profile.mjs';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
@@ -285,7 +285,7 @@ function entranceSash(stone, light, F, t, d, bottom, top, w, cols, rows, center 
 
 // Five full-height glazed bays, with paired doors in the middle three.
 // The four side bays have a separate clerestory above the stone spandrel.
-function killianGlazing(stone, glass, light, F, pitch, bottom, top) {
+function killianGlazing(stone, glass, grid, light, F, pitch, bottom, top) {
   const frame = C('#363a36'), mahogany = C('#865135'), brass = C('#89714d');
   const muntin = C('#8e8b7c'), back = C('#292b27');
   // Preserve the backing/footprint. The individual panes sit behind their
@@ -296,14 +296,16 @@ function killianGlazing(stone, glass, light, F, pitch, bottom, top) {
     // The backing projects only a few centimetres; the grid projects
     // farther, with a readable reveal from the portico walk.
     fbox(stone,F,t,.035,(lo+hi)/2,w+.11,hi-lo+.11,.12,back);
-    for(let col=0;col<=cols;col++) fbox(stone,F,t-w/2+col*dx,.13,(lo+hi)/2,.058,hi-lo+.09,.086,muntin);
-    for(let row=0;row<=rows;row++) fbox(stone,F,t,.13,lo+row*dy,w+.09,row%3===0 ? .095 : .058,.086,muntin);
-    for(const pane of bay.panes) {
-      const shade=.82+hash1(pane.col*17+pane.row*3+t)*.24;
-      const color=C('#424b4c').multiplyScalar(shade*(.90+.12*pane.row/rows));
-      // Reflect the existing dynamic environment, not a blue paint layer.
+    for(let col=0;col<=cols;col++) fbox(grid,F,t-w/2+col*dx,.13,(lo+hi)/2,.058,hi-lo+.09,.086,muntin);
+    for(let row=0;row<=rows;row++) fbox(grid,F,t,.13,lo+row*dy,w+.09,row%3===0 ? .095 : .058,.086,muntin);
+    // One continuous glossy surface per bay under the detailed geometry.
+    // At a distance the grid fades smoothly rather than revealing the
+    // black backing through subpixel pane gaps. Keep the door silhouette.
+    const shade=.95+.08*hash1(t*5.3+lo), color=C('#424b4c').multiplyScalar(shade);
+    for(const pane of killianGlassSurface(bay,bottom)) {
       wallPanel(glass,F,pane.left,pane.right,.102,pane.bottom,pane.top,color);
-      wallPanel(light,F,pane.left,pane.right,.113,pane.bottom,pane.top,C('#d6bb8e').multiplyScalar((bay.door ? .68 : .37)*shade));
+      wallPanel(light,F,pane.left,pane.right,.113,pane.bottom,pane.top,
+        C('#d6bb8e').multiplyScalar((bay.door ? .68 : .37)*shade));
     }
     if(Math.abs(bay.i)>=3 && lo>top-4) fbox(stone,F,t,.085,top-4.18,w,.87,.18,STONE_D);
   }
@@ -562,7 +564,7 @@ export function buildLandmarks(scene, world) {
   world.extraColliders = colliders;
   const out = { group, update() {} };
   const gd = world.greatDome;
-  const centralWindows = new Acc(), killianGlass = new Acc();
+  const centralWindows = new Acc(), killianGlass = new Acc(), killianGrid = new Acc();
   const carved = { incised: true, spacing: 0.23, color: 'rgba(78,70,58,0.78)' };
 
   // ---------------- Killian Court axis, Building 10's colonnade, the drum and the Great Dome
@@ -615,7 +617,7 @@ export function buildLandmarks(scene, world) {
     for (let t = -W / 2 + 1.2; t < W / 2 - 1; t += 2.17) for (const d of [0.95, 2.35]) fbox(stone, F, t, d, ey - 0.03, 1.6, 0.04, 1.05, dark);
     inscription(group, 'MASSACHVSETTS INSTITVTE OF TECHNOLOGY', F, 0, ed + 0.22, ey + 2.4, W * 0.94, 1.55, carved);
     for (const s of [-1, 1]) wreath(stone, F, s * (W / 2 + 0.58), ed + 0.20, ey + 2.4, 0.61);
-    killianGlazing(stone, killianGlass, centralWindows, F, (W - 4.8) / 9, y0, ey);
+    killianGlazing(stone, killianGlass, killianGrid, centralWindows, F, (W - 4.8) / 9, y0, ey);
     out.portico = { x: F.cx, z: F.cz };
     out.porticoTop = ey + 5.25;
     const [lx, lz] = F.at(0, 5.5); out.lobby10 = { x: lx, z: lz, ux: F.ux, uz: F.uz };
@@ -1920,6 +1922,21 @@ export function buildLandmarks(scene, world) {
     const mesh=new THREE.Mesh(killianGlass.geometry(),mat);
     mesh.name='Killian Court reflective entrance glazing';
     mesh.receiveShadow=true;group.add(mesh);
+  }
+  if(!killianGrid.empty) {
+    const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8,transparent:true,depthWrite:false,alphaTest:.005});
+    mat.onBeforeCompile=shader=>{
+      shader.uniforms.uGridNear={value:KILLIAN_GRID_NEAR};
+      shader.uniforms.uGridFar={value:KILLIAN_GRID_FAR};
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+        '#include <common>\nuniform float uGridNear, uGridFar;')
+        .replace('#include <color_fragment>',`#include <color_fragment>
+          diffuseColor.a *= 1.0-smoothstep(uGridNear,uGridFar,length(vViewPosition));`);
+    };
+    mat.customProgramCacheKey=()=> 'killian-grid-distance-fade-v1';
+    const mesh=new THREE.Mesh(killianGrid.geometry(),mat);
+    mesh.name='Killian Court distance-filtered metal sash';
+    mesh.receiveShadow=true;mesh.renderOrder=2;group.add(mesh);
   }
   eastCampusEntrances(stone, centralWindows, world);
   if (!centralWindows.empty) eveningGlow(group, out, centralWindows.geometry(), 0.24);
