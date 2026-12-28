@@ -2341,7 +2341,8 @@ function updateTips() {
   }
 }
 $('tipsClose').onclick = () => { progress.tipsHidden = true; progress.tipsPinned = false; saveProgress(); $('tips').hidden = true; };
-let photo = false, flight = null, selectedPhotoSubject = null;
+let photo = false, flight = null;
+let selectedPhotoSubject = null;
 const photoCapture = createPhotoCapture(canvas, URL, (status, url, shot) => {
   const capture = $('photoCapture'), save = $('photoSave');
   capture.disabled = status === 'pending';
