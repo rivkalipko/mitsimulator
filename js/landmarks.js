@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Acc, addBox, addWalls, addFlatPoly, offsetRing, ringArea, pip, hash1 } from './world.js';
 import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
+import { limestoneTile, limestoneUV } from './lobby-limestone.mjs';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
@@ -521,7 +522,7 @@ function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color, wal
 
 export function buildLandmarks(scene, world) {
   const group = new THREE.Group(); scene.add(group);
-  const stone = new Acc(); const colliders = [];
+  const stone = new Acc(), lobbyStone = new Acc(); const colliders = [];
   world.extraColliders = colliders;
   const out = { group, update() {} };
   const gd = world.greatDome;
@@ -655,7 +656,7 @@ export function buildLandmarks(scene, world) {
     world.removeBuildings((b) => b === lobbyAttic);
     // The new landing is 2.2 m high and would hide these faces from openFaces' street probe.
     const lobbyFaces = openFaces(world, ['7'], 4);
-    const solid = (...shape) => solidFacadeBox(stone, world, F, ...shape);
+    const solid = (...shape) => solidFacadeBox(lobbyStone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 14, stD = 4.2 / nSteps, styl = 3.8;
     solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
@@ -699,16 +700,16 @@ export function buildLandmarks(scene, world) {
         fpoint(F, t, station(nSteps - 1), tread(nSteps - 1) + 0.88), 0.042, rail);
     }
     const y0 = stH, colH = 12.4;
-    for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(stone, world, F, t, 2.0, y0, colH, 0.72);
+    for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(lobbyStone, world, F, t, 2.0, y0, colH, 0.72);
     for (const s of [-1, 1]) solid(s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE);
     const ey = y0 + colH, ed = 3.45;
     solid(0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
     solid(0, ed / 2 + 0.05, ey + 1.95, 25.3, 1.5, ed + 0.1, STONE);
     solid(0, ed / 2 + 0.065, ey + 2.82, 25.3, 0.24, ed + 0.13, C('#796f5d'));
-    for (let t = -12.1; t <= 12.1; t += 0.55) fbox(stone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
+    for (let t = -12.1; t <= 12.1; t += 0.55) fbox(lobbyStone, F, t, ed + 0.22, ey + 2.84, 0.24, 0.24, 0.2, STONE_L);
     solid(0, (ed + 0.6) / 2, ey + 3.12, 26.1, 0.36, ed + 0.6, STONE_L);
     const founder = inscription(group, 'WILLIAM BARTON ROGERS FOVNDER', F, 0, ed + 0.12, ey + 1.95, 21.7, 1.20, carved);
-    for (const s of [-1, 1]) wreath(stone, F, s * 11.5, ed + 0.1, ey + 1.95, 0.57);
+    for (const s of [-1, 1]) wreath(lobbyStone, F, s * 11.5, ed + 0.1, ey + 1.95, 0.57);
     founder.name = 'Lobby 7 founder inscription';
 
     const atticBase = ey + 3.29, atticTop = lobbyAttic.top;
@@ -718,8 +719,8 @@ export function buildLandmarks(scene, world) {
 
     const plaqueWidth = span - 2.15, plaqueY = atticTop - 1.72;
     for (const side of [-1, 1]) {
-      fbox(stone, F, 0, front + 0.061, plaqueY + side * 0.76, plaqueWidth, 0.16, 0.13, STONE_L);
-      fbox(stone, F, side * (plaqueWidth - 0.14) / 2, front + 0.061, plaqueY, 0.14, 1.38, 0.13, STONE_D);
+      fbox(lobbyStone, F, 0, front + 0.061, plaqueY + side * 0.76, plaqueWidth, 0.16, 0.13, STONE_L);
+      fbox(lobbyStone, F, side * (plaqueWidth - 0.14) / 2, front + 0.061, plaqueY, 0.14, 1.38, 0.13, STONE_D);
     }
     const institute = inscription(group, 'MASSACHVSETTS · INSTITVTE · OF · TECHNOLOGY', F, 0, front + 0.022, plaqueY, plaqueWidth - 0.65, 1.04,
       { ...carved, spacing: 0.085 });
@@ -747,7 +748,7 @@ export function buildLandmarks(scene, world) {
       const jamb = (start, end, bottom, top) => {
         const lo = Math.max(wall.lo, start), hi = Math.min(wall.hi, end);
         if (hi - lo < 0.008) return;
-        wallPanel(stone, wall.host, (lo - wall.center) / wall.span, (hi - wall.center) / wall.span, 0.016, bottom, top, STONE);
+        wallPanel(lobbyStone, wall.host, (lo - wall.center) / wall.span, (hi - wall.center) / wall.span, 0.016, bottom, top, STONE);
       };
       const lo = -8.8, hi = 8.8;
       jamb(lo, hi, y0, low);
@@ -764,8 +765,8 @@ export function buildLandmarks(scene, world) {
       const t = side * 7.89, d = 0.13;
       entranceSash(stone, centralWindows, F, t, d, y0 + 0.55, ey - 4.17, 1.88, 4, 10);
       entranceSash(stone, centralWindows, F, t, d, ey - 2.66, ey - 0.91, 1.88, 4, 2);
-      fbox(stone, F, t, d, ey - 3.41, 1.99, 0.85, 0.15, STONE_D);
-      for (const h of [y0 + 0.42, ey - 2.81]) fbox(stone, F, t, d, h, 2.09, 0.16, 0.35, STONE_L);
+      fbox(lobbyStone, F, t, d, ey - 3.41, 1.99, 0.85, 0.15, STONE_D);
+      for (const h of [y0 + 0.42, ey - 2.81]) fbox(lobbyStone, F, t, d, h, 2.09, 0.16, 0.35, STONE_L);
     }
     for (const [bay, t] of grilleCenters.entries()) {
       const outerLeft = t - 1.60, outerRight = t + 1.60;
@@ -2126,6 +2127,30 @@ export function buildLandmarks(scene, world) {
     colliders.push({ x, z, r: 3, base: 0, top: 4 });
   }
 
+  if(!lobbyStone.empty){
+    const geometry=lobbyStone.geometry();
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(limestoneUV(lobbyStone.pos,lobbyStone.nor),2));
+    const size=world.quality==='low'?128:256;
+    const tile=limestoneTile(size),rgba=new Uint8Array(size*size*4);
+    for(let i=0;i<tile.albedo.length;i++){
+      rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=tile.albedo[i];rgba[i*4+3]=255;
+    }
+    const texture=(bytes,srgb=false)=>{
+      const map=new THREE.DataTexture(bytes,size,size,THREE.RGBAFormat);
+      if(srgb)map.colorSpace=THREE.SRGBColorSpace;
+      map.wrapS=map.wrapT=THREE.RepeatWrapping;
+      map.magFilter=THREE.LinearFilter;map.minFilter=THREE.LinearMipmapLinearFilter;
+      map.generateMipmaps=true;map.anisotropy=world.quality==='low'?2:4;
+      map.needsUpdate=true;return map;
+    };
+    const material=new THREE.MeshStandardMaterial({
+      vertexColors:true,roughness:.8,map:texture(rgba,true),normalMap:texture(tile.normal),
+      normalScale:new THREE.Vector2(.65,.65),
+    });
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.name='Lobby 7 limestone portico';mesh.castShadow=mesh.receiveShadow=true;
+    group.add(mesh);out.lobbyStoneMaterial=material;
+  }
   const sm = new THREE.Mesh(stone.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }));
   sm.castShadow = sm.receiveShadow = true; group.add(sm);
   out.stoneMaterial = sm.material;
