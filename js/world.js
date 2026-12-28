@@ -19,6 +19,8 @@ import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './riv
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { fairchildStairFace } from './fairchild-stair-plan.mjs';
+import { drawFairchildStairHall } from './fairchild-stair-hall.js';
 import { mccormickFins } from './mccormick-fins.mjs';
 import { killianWingRelief } from './killian-wing-relief.mjs';
 import { ragonFins } from './ragon-fins.mjs';
@@ -982,6 +984,7 @@ export class World {
     }
     this.wallMat = this.facadeMats.limestone;
     const bays = [], glass = new Acc();
+    const fairchildBacking=new Acc(),fairchildGlow=new Acc(),fairchildGlass=new Acc();
     this.facadeMat = makeFacadeMaterial();
     this.trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
     this.roofMat = new THREE.MeshStandardMaterial({ map: this.groundTex.roof.map, vertexColors: true, roughness: 0.95 });
@@ -1044,6 +1047,9 @@ export class World {
           const nx = sign * (bz - az) / Math.hypot(bx - ax, bz - az);
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
+      } else if (b.ref==='36'&&Array.from({length:b.ring.length/2},(_,k)=>k).some(k=>fairchildStairFace(b,k))) {
+        t.fac.walls(b.ring,b.base,b.wallTop,fitSpec,1,0,(k,standard)=>fairchildStairFace(b,k)?null:standard);
+        drawFairchildStairHall(b,t.trim,fairchildBacking,fairchildGlow,fairchildGlass);
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
       // Killian wing relief: actual projecting profiles between the existing sash.
       // The plan is restricted to the two court-facing long mapped walls.
@@ -1229,6 +1235,21 @@ export class World {
     // Index after placing the equipment. The outer ring of a parapet
     // encloses the entire roof and would otherwise reject every unit.
     for (const rim of parapets) this.indexSolid(rim);
+    if (!fairchildBacking.empty) {
+      const inside=new THREE.Mesh(fairchildBacking.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.77,side:THREE.DoubleSide}));
+      inside.name='Fairchild stair hall silhouette';
+      inside.receiveShadow=true;
+      this.group.add(inside);
+      this.fairchildHallMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82,emissive:'#ffc992',emissiveIntensity:0});
+      const warm=new THREE.Mesh(fairchildGlow.geometry(),this.fairchildHallMat);
+      warm.name='Fairchild stair hall interior backdrop';
+      this.group.add(warm);
+      const pane=new THREE.Mesh(fairchildGlass.geometry(),new THREE.MeshStandardMaterial({
+        vertexColors:true,roughness:.27,metalness:.32,transparent:true,opacity:.27,depthWrite:false,side:THREE.DoubleSide
+      }));
+      pane.name='Fairchild stair hall closed glazing';
+      this.group.add(pane);
+    }
     if (!glass.empty) {
       this.oculus = new THREE.MeshStandardMaterial({
         color: 0x6d8f90, metalness: .33, roughness: .22, emissive: 0xffcb86, emissiveIntensity: 0,
@@ -1882,6 +1903,7 @@ export class World {
   setNight(k) {
     for (const m of Object.values(this.facadeMats)) m.emissiveIntensity = k * 2.6;
     if (this.oculus) this.oculus.emissiveIntensity = k * .46;
+    if (this.fairchildHallMat) this.fairchildHallMat.emissiveIntensity=k*.46;
     nightUniform.value = k * 2.4;
     this.lampMat.emissiveIntensity = k * 8;
     if (this.bridgeLampMat) this.bridgeLampMat.emissiveIntensity = k * 8;
