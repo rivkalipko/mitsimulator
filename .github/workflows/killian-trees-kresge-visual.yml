@@ -1,0 +1,31 @@
+name: Simulator Trees and Kresge visual
+on:
+  pull_request:
+    paths: ['tests/killian-trees-kresge-visual.py','.github/workflows/killian-trees-kresge-visual.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: bd1a6735c181fb2f340f6ec93b22193bfb24d727
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python candidate/tests/killian-trees-kresge-visual.py baseline candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: killian-trees-kresge-visual
+          path: visual
+          retention-days: 7
