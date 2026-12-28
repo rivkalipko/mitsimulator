@@ -4,6 +4,7 @@ import { Acc, addBox, hash1 } from './world.js';
 import { fixtureLanes } from './fixture-clearance.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
 import { signalState, signalUploadGate } from './signal-upload-gate.mjs';
+import { massAvePilotAt } from './mass-ave-survey.mjs';
 
 const C = (h) => new THREE.Color(h);
 const DRIVE = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified']);
@@ -175,7 +176,10 @@ export function buildStreet(scene, world) {
   for (const r of R) {
     if (DRIVE.has(r.k) && r.p.length >= 4 && hyd.length < 500) {
       const i = Math.floor((r.p.length - 2) / 4) * 2; const dx = r.p[i + 2] - r.p[i], dz = r.p[i + 3] - r.p[i + 1]; const l = Math.hypot(dx, dz); if (l < 10) continue;
-      const x = r.p[i] + dx * 0.5 + dz / l * (r.w / 2 + 0.6), z = r.p[i + 1] + dz * 0.5 - dx / l * (r.w / 2 + 0.6);
+      const cx=r.p[i]+dx*.5,cz=r.p[i+1]+dz*.5;
+      const survey=massAvePilotAt(r,cx,cz);
+      const off=(survey?(dz>0?survey.eastEdge:-survey.westEdge):r.w/2)+.6;
+      const x=cx+dz/l*off,z=cz-dx/l*off;
       if (clearBase(x, z, 0.20)) hyd.push([x, z]);
     }
     if (['footway', 'pedestrian'].includes(r.k) && r.p.length >= 4 && cans.length < 500 && hash1(r.p[0] * 0.13 + r.p[1]) < 0.3) {
