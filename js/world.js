@@ -2,6 +2,7 @@ import { bexleyLandform } from './bexley-landform.mjs';
 import { hockfieldPavers } from './hockfield-pavers.mjs';
 import { seawallPanels } from './cambridge-seawall.mjs';
 import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
+import { applyLawnDetail } from './lawn-detail.mjs';
 import { nearestBuildingInCells } from './nearest-building.mjs';
 import { wetPaving } from './rain.js';
 import { riverRainAmount, lowRiverRoughness, RAIN_RINGS } from './river-rain.mjs';
@@ -1301,6 +1302,7 @@ export class World {
     const lm = new THREE.Mesh(lawnGeometry, lawnMat); lm.receiveShadow = true; this.group.add(lm);
     this.lawnMat = lawnMat;
     this.groundSnow = { value: 0 };
+    applyLawnDetail(lawnMat, GT.grass.detail);
     applySnowCover(lawnMat, this.groundSnow);
     buildKresgeOval(this, lawnMat, (x, z) => macro(x, z, grassC, 0.32));
     const turf = new Acc(true, GT.turf.size), track = new Acc(true, GT.grass.size);

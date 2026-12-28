@@ -567,6 +567,33 @@ export function makeGround(quality) {
     }
     g.restore();
     res.grass = { map: tex(c), size: 5 };
+    // Fine neutral grass detail: shorter, randomly directed strokes and
+    // tiny soil flecks at a second physical wavelength. No vegetation
+    // silhouette or cast shadow is invented; mip filtering handles distance.
+    const D=512, [detail,dg]=cv(D);
+    dg.fillStyle='#808080';dg.fillRect(0,0,D,D);
+    seed=23173;
+    for(let i=0;i<16000;i++){
+      const x=rnd()*D,y=rnd()*D,angle=rnd()*Math.PI*2,len=rr(2.5,8.5);
+      const shade=rr(38,217)|0,alpha=rr(.25,.68),width=rr(.55,1.35);
+      dg.strokeStyle=`rgba(${shade},${shade},${shade},${alpha})`;dg.lineWidth=width;
+      tilePaint(x,y,len+2,D,(cx,cy)=>{
+        dg.beginPath();dg.moveTo(cx,cy);dg.lineTo(cx+Math.cos(angle)*len,cy+Math.sin(angle)*len);dg.stroke();
+      });
+    }
+    // Small diffuse grass clumps (4–8cm radius) support an oblique
+    // walking view where individual blades are below a pixel. Keep
+    // contrast low and wrap boundaries: never return large tile blotches.
+    for(let i=0;i<650;i++){
+      const x=rnd()*D,y=rnd()*D,r=rr(12,23),shade=rr(75,181)|0;
+      tilePaint(x,y,r,D,(cx,cy)=>{
+        const spot=dg.createRadialGradient(cx,cy,0,cx,cy,r);
+        spot.addColorStop(0,`rgba(${shade},${shade},${shade},.13)`);
+        spot.addColorStop(1,`rgba(${shade},${shade},${shade},0)`);
+        dg.fillStyle=spot;dg.fillRect(cx-r,cy-r,r*2,r*2);
+      });
+    }
+    res.grass.detail=tex(detail,{srgb:false});
   }
   // brick pavers, 3 m tile
   {
