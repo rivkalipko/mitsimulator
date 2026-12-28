@@ -567,6 +567,27 @@ export function makeGround(quality) {
     }
     g.restore();
     res.grass = { map: tex(c), size: 5 };
+    // Fine neutral grass detail: shorter, randomly directed strokes and
+    // tiny soil flecks at a second physical wavelength. No vegetation
+    // silhouette or cast shadow is invented; mip filtering handles distance.
+    const D=512, [detail,dg]=cv(D);
+    dg.fillStyle='#808080';dg.fillRect(0,0,D,D);
+    seed=23173;
+    for(let i=0;i<16000;i++){
+      const x=rnd()*D,y=rnd()*D,angle=rnd()*Math.PI*2,len=rr(2.5,8.5);
+      const shade=rr(38,217)|0,alpha=rr(.25,.68),width=rr(.55,1.35);
+      dg.strokeStyle=`rgba(${shade},${shade},${shade},${alpha})`;dg.lineWidth=width;
+      tilePaint(x,y,len+2,D,(cx,cy)=>{
+        dg.beginPath();dg.moveTo(cx,cy);dg.lineTo(cx+Math.cos(angle)*len,cy+Math.sin(angle)*len);dg.stroke();
+      });
+    }
+    // Ground-level density variation at 2–7 cm, not broad dark blotches.
+    for(let i=0;i<650;i++){
+      const x=rnd()*D,y=rnd()*D,r=rr(1.5,5.5),shade=rr(50,205)|0;
+      dg.fillStyle=`rgba(${shade},${shade},${shade},.17)`;
+      tilePaint(x,y,r,D,(cx,cy)=>{dg.beginPath();dg.arc(cx,cy,r,0,Math.PI*2);dg.fill();});
+    }
+    res.grass.detail=tex(detail,{srgb:false});
   }
   // brick pavers, 3 m tile
   {
