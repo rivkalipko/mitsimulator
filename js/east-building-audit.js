@@ -694,6 +694,12 @@ function site3Historic(b,f) {
       if(right-a<0.30)continue;
       glassPane(b,f,a,right,low,high,row===0?3:1,color(row===0?'#52635e':'#414d51'),0.028,row===0?0.81:0.53,row===0?0.37:0.10);
       if(row>0){
+        // Original factory-style sash remains visibly divided, even in the
+        // part-aware glazing pass which reduces pane depth.
+        for(const u of [a+(right-a)/3,a+2*(right-a)/3])
+          plane(b.metal,f,u-0.025,u+0.025,low+0.04,high-0.04,color('#a1a7a1'),0.052);
+        for(const y of [low+(high-low)/3,low+2*(high-low)/3])
+          plane(b.metal,f,a+0.04,right-0.04,y-0.022,y+0.022,color('#a1a7a1'),0.052);
         block(b.trim,f,(a+right)/2,low-0.075,right-a+0.20,0.15,0.13,0.071,cream);
         if(row===4)block(b.brick,f,(a+right)/2,high+0.11,right-a+0.17,0.19,0.12,0.06,brick.clone().multiplyScalar(1.12));
       }
@@ -706,8 +712,18 @@ function site3Historic(b,f) {
     const t=(611.5-f.x)/f.tx;
     if(t-3.2>f.lo&&t+3.2<f.hi){
       plane(b.wall,f,t-3.10,t+3.10,0.02,7.75,cream,0.12);
-      glassPane(b,f,t-1.58,t+1.58,0.08,4.17,3,color('#738681'),0.14,0.72,0.40);
-      glassPane(b,f,t-1.58,t+1.58,4.38,6.71,2,color('#617274'),0.14,0.54,0.32);
+      // This portal trim is 0.12m proud of the masonry wall; draw its
+      // closed glazing explicitly beyond that plane (glassPane limits
+      // depth on mapped part footprints).
+      for(const [bottom,top,cols,tint] of [[0.08,4.17,3,'#738681'],[4.38,6.71,2,'#617274']]){
+        plane(b.metal,f,t-1.73,t+1.73,bottom,top,color('#444d4e'),0.135);
+        for(let j=0;j<cols;j++){
+          const a=t-1.58+j*3.16/cols,right=t-1.58+(j+1)*3.16/cols;
+          const mid=bottom+(top-bottom)*0.72;
+          plane(b.glass,f,a+0.035,right-0.035,bottom+0.04,mid-0.035,color(tint),0.147);
+          plane(b.glass,f,a+0.035,right-0.035,mid+0.035,top-0.04,color(tint).multiplyScalar(0.90),0.147);
+        }
+      }
       for(const u of [t-2.73,t+2.73])block(b.trim,f,u,3.90,0.65,7.58,0.22,0.18,cream);
       block(b.trim,f,t,7.43,6.38,0.46,0.33,0.23,cream);
       block(b.trim,f,t,4.28,3.70,0.21,0.22,0.22,cream);
