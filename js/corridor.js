@@ -11,6 +11,7 @@ import { updateCorridorShadow } from './corridor-shadow.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
+import { hallTerrazzoTile, HALL_FLOOR_SHADER } from './hall-terrazzo.mjs';
 
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
@@ -163,28 +164,20 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
   // Polished aggregate catches the image of each long fixture at grazing
   // angles. Find the fixture along the reflected view ray on the ceiling.
   const hallFloor = floorM.clone();
-  hallFloor.roughness = .23;
+  const aggregate=hallTerrazzoTile();
+  const tile=new THREE.DataTexture(aggregate.rgba,aggregate.width,aggregate.height);
+  tile.colorSpace=THREE.SRGBColorSpace;
+  tile.wrapS=tile.wrapT=THREE.RepeatWrapping;tile.repeat.set(aggregate.repeat,aggregate.repeat);
+  tile.minFilter=THREE.LinearMipmapLinearFilter;tile.magFilter=THREE.LinearFilter;
+  tile.generateMipmaps=true;tile.anisotropy=8;tile.needsUpdate=true;
+  hallFloor.map=tile;hallFloor.roughness=.24;
   hallFloor.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec3 hallFloorPosition;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nhallFloorPosition = (modelMatrix * vec4(transformed,1.)).xyz;');
-    shader.fragmentShader = 'varying vec3 hallFloorPosition;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
-      vec3 eye = normalize(cameraPosition - hallFloorPosition);
-      vec3 bounced = vec3(-eye.x,eye.y,-eye.z);
-      float travel = 3.39 / max(.035, bounced.y);
-      vec2 hit = hallFloorPosition.xz + travel * bounced.xz;
-      float start = hit.x < 111. ? 22. : 124.;
-      float end = hit.x < 111. ? 98. : 245.;
-      float station = start+2.2+4.4*floor((hit.x-start)/4.4);
-      if(station > start && station < end-.65) {
-        vec2 miss = max(abs(hit-vec2(station,0.))-vec2(.67,.035),0.);
-        float scatter = .08 + .025 * travel;
-        vec2 blur = vec2(scatter/max(.15,eye.y),scatter);
-        float lobe = exp(-dot(miss/blur,miss/blur));
-        float grain = clamp(4.*diffuseColor.r-.15,.25,1.3);
-        outgoingLight += vec3(1.,.90,.73)*lobe*grain*(.65/(1.+.045*travel));
-      }
-      #include <opaque_fragment>`);
+    shader.fragmentShader = 'varying vec3 hallFloorPosition;\n' + shader.fragmentShader.replace('#include <opaque_fragment>',
+      HALL_FLOOR_SHADER+'\n#include <opaque_fragment>');
   };
+  hallFloor.customProgramCacheKey=()=> 'infinite-terrazzo-strip-reflection';
   // The ceiling receives more indirect light from the linear fixtures than
   // the outdoor-style hemisphere supplies to a downward-facing surface.
   const hallCeiling = ceilM.clone();
