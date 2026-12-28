@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Acc, addBox, hash1 } from './world.js';
-import { FacadeAcc, T, MAT, G } from './facade.js';
+import { FacadeAcc, T, MAT, G, makeFacadeMaterial } from './facade.js';
+import { stataFacadeFinish, STATA_FINISH } from './stata-finish.mjs';
 import { STATA_POINTS, STATA_SECTIONS, STATA_TRIANGLES, STATA_WALL_PLANES } from './stata-geometry.js';
 import { cutStataGarageWall, keepDertouzosStageClear, withinStataGaragePortal } from './central-campus-grades.js';
 import { linkOutline, buildStataPassage, cutStataPassage, isDreyfoosCanopyFace, stataDreyfoosSections, withinStataPassage } from './stata-passage.js';
@@ -98,7 +99,7 @@ const courtWalls = {
   brick: courtBrick,
   childcare: { ...courtBrick, windowFloor: 4.15 },
   plain: { ...courtBrick, winW: 0, type: T.PLAIN },
-  glass: { ...twinGlazing, winW: 0, type:T.PLAIN, wall: C('#3d5050') },
+  glass: { ...twinGlazing, winW: 0, type:T.PLAIN, mat:MAT.SMOOTH, wall: C('#3d5050') },
   silver: { ...giraffe, mat: MAT.FLATSEAM, wall: C('#b9bcb7'), frame: C('#b6b7af'), bayW: 3.3, winW: .43, windowProjection: .35 },
   kiva: { ...ochre, mat: MAT.FLATSEAM, wall: C('#dfb52e'), winW: 0, type: T.PLAIN },
 };
@@ -121,7 +122,7 @@ function readPoint(p, triangle, corner) {
   return p.fromArray(STATA_POINTS, STATA_TRIANGLES[triangle * 3 + corner] * 3);
 }
 
-function windowBays(ids, n, surface, trim) {
+function windowBays(ids, n, surface, trim, glazing) {
   if (surface === dark || Math.abs(n.y) > 0.55 || ids.length > 160) return;
   const flat = Math.hypot(n.x, n.z);
   const ax = n.x / flat, az = n.z / flat, ux = -az, uz = ax;
@@ -141,7 +142,8 @@ function windowBays(ids, n, surface, trim) {
   });
   const d0 = n.dot(readPoint(wallA,ids[0],0));
   const angle = Math.atan2(-uz,ux);
-  const frame = surface.frame, pane = C('#415862');
+  const frame = surface.frame;
+  const paneColors=['#5a7076','#687b82','#4c626a','#75858a'];
   const isGlass = surface === glass || surface === twinGlazing;
   const bayCount = Math.max(1,Math.round((hi-lo)/surface.bayW));
   const pitch = (hi-lo)/bayCount;
@@ -154,9 +156,9 @@ function windowBays(ids, n, surface, trim) {
     const distance = (d0 - n.y * y) / flat;
     return [ux*u + ax*distance + n.x*inset, y+n.y*inset, uz*u + az*distance + n.z*inset];
   };
-  const rectangle = (a, b, low, high, inset, color) => {
+  const rectangle = (a, b, low, high, inset, color, target=trim) => {
     const A=atFace(a,low,inset),B=atFace(b,low,inset),C=atFace(b,high,inset),D=atFace(a,high,inset);
-    for(const p of [A,C,B,A,D,C]) trim.v(...p,n.x,n.y,n.z,color);
+    for(const p of [A,C,B,A,D,C]) target.v(...p,n.x,n.y,n.z,color);
   };
   const frameReturns = (left, right, low, high) => {
     const corners = [[left,low],[right,low],[right,high],[left,high]];
@@ -179,17 +181,18 @@ function windowBays(ids, n, surface, trim) {
         const p = atFace(u+x,y+z,0);
         return inside(u+x,y+z) && !withinStataGaragePortal(...p) && !withinStataPassage(...p) && !withinStataComptonStairs(...p);
       })) continue;
+      const pane=C(paneColors[Math.min(paneColors.length-1,Math.floor(hash1(k*3.7+y*7.9+d0)*paneColors.length))]);
       if(boxWindow && y >= 4.8){
         const [x,,z]=atFace(u,y,0);
         // Carry the frame back to the inclined wall across the full height of the bay.
         const projection = surface.windowProjection ?? (surface === giraffe ? .49 : surface === eastFold ? .38 + .14 * hash1(k + y) : .27);
         addBox(trim, x+ax*(projection-.38)/2, y, z+az*(projection-.38)/2, 2*halfWidth, 2*halfHeight, projection+.38, angle, frame);
-        addBox(trim, x+ax*(projection+.016), y, z+az*(projection+.016), 2*halfWidth-.12, 2*halfHeight-.12, .028, angle, pane);
+        addBox(glazing, x+ax*(projection+.016), y, z+az*(projection+.016), 2*halfWidth-.12, 2*halfHeight-.12, .028, angle, pane);
         addBox(trim, x+ax*(projection+.035), y, z+az*(projection+.035), .043, 2*halfHeight-.11, .033, angle, frame);
       } else {
         rectangle(u-halfWidth,u+halfWidth,y-halfHeight,y+halfHeight,.017,frame);
         frameReturns(u-halfWidth,u+halfWidth,y-halfHeight,y+halfHeight);
-        rectangle(u-halfWidth+.056,u+halfWidth-.056,y-halfHeight+.053,y+halfHeight-.053,.024,pane);
+        rectangle(u-halfWidth+.056,u+halfWidth-.056,y-halfHeight+.053,y+halfHeight-.053,.024,pane,glazing);
         if(surface.mcols>1)rectangle(u-.026,u+.026,y-halfHeight+.052,y+halfHeight-.052,.035,frame);
         if(isGlass)rectangle(u-halfWidth,u+halfWidth,y-.023,y+.023,.035,frame);
       }
@@ -203,7 +206,7 @@ export function buildStataBuilding(world) {
 
   const group = new THREE.Group();
   group.name = 'Stata Center surveyed exterior';
-  const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc();
+  const walls = new FacadeAcc(), terrain = new Acc(), trim = new Acc(), glazing = new Acc();
   const silverRoof = C('#a8abad'), paleRoof = C('#bfc1bb'), concrete = C('#8e8b7e'), soffit = C('#777976');
   // Paired boundary edges from the Cambridge mesh. Reuse the survey vertices
   // so the missing panels meet the tilted façades and terrace exactly.
@@ -241,7 +244,7 @@ export function buildStataBuilding(world) {
         stataVassarBrickFaces.has(plane) || dreyfoosBrick.has(ids[0]) ? brick : wallMaterial(x, y, z, wallFront)
     );
     const seed = 8.4 * hash1(Math.floor(x / 14) + Math.floor(z / 14) * 71);
-    if (y > .55 && !isDreyfoosCanopyFace(ids[0]) && !amphitheaterRetainingFaces.has(plane)) windowBays(ids,wallFront,surface,trim);
+    if (y > .55 && !isDreyfoosCanopyFace(ids[0]) && !amphitheaterRetainingFaces.has(plane)) windowBays(ids,wallFront,surface,trim,glazing);
     const s = { ...surface, seed, type:T.PLAIN };
     for (const id of ids) skins[id] = s;
   }
@@ -292,9 +295,10 @@ export function buildStataBuilding(world) {
       Math.atan2(a.z-b.z,b.x-a.x),flashing);
   }
   for (const [acc, name, mat] of [
-    [walls, 'Surveyed brick and aluminum façades', world.facadeMat],
+    [walls, 'Surveyed brick and aluminum façades', stataFacadeFinish(world.facadeMat,makeFacadeMaterial)],
     [terrain, 'Surveyed roofs, terraces and soffits', new THREE.MeshStandardMaterial({ vertexColors:true, roughness:0.78, metalness:0.13 })],
-    [trim, 'Fitted storefront glazing and window frames', new THREE.MeshStandardMaterial({ vertexColors:true, roughness:0.43, metalness:0.22 })],
+    [trim, 'Fitted storefront window frames', new THREE.MeshStandardMaterial({ vertexColors:true, roughness:0.43, metalness:0.22 })],
+    [glazing, 'Fitted storefront and bay glazing', new THREE.MeshStandardMaterial({ vertexColors:true, ...STATA_FINISH.glass })],
   ]) {
     if (acc.empty) continue;
     const mesh = new THREE.Mesh(acc.geometry(), mat);
