@@ -518,6 +518,10 @@ export function makeGround(quality) {
     g.fillStyle = '#b9b5ad'; g.fillRect(0, 0, S, S); h.fillStyle = '#808080'; h.fillRect(0, 0, S, S);
     speckle(g, S, S, 30000, ['#a19d95', '#cbc7bf', '#8f8b84'], [1, 2], 0.35);
     blotches(g, S, S, 50, 'rgba(70,65,60,1)', [10, 80], 0.08);
+    // The unclassified land plane keeps the aggregate but not surveyed slab joints.
+    const [fallback, fg] = cv(S / 2);
+    fg.drawImage(c, 0, 0, S / 2, S / 2);
+    res.concreteFallback = { map: tex(fallback), size: 6 };
     const n = 4, step = S / n;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '0,0,0'},${rr(0.0, 0.05)})`; g.fillRect(i * step, j * step, step, step); }
     sidewalkDetails(g, h, S);
