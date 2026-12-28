@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { hash1 } from './world.js';
 import { makeLeafTexture, makeTwigTexture, makeBarkTexture } from './textures.js';
 import { fixtureLanes } from './fixture-clearance.js';
+import { matureAllee, matureBranchPlan } from './mature-tree-form.mjs';
 
 export const windTime = { value: 0 };
 // sun direction (toward the sun) and colour for leaf translucency; main.js keeps these current
@@ -72,7 +73,7 @@ function quad(arr, c, rx, ry, size, center, colorFn) {
     const col = colorFn(p); arr.col.push(col, col, col);
   }
 }
-function crownGeometry(seed, { rx, ry, clusters, perCluster, size, cy }) {
+function crownGeometry(seed, { rx, ry, clusters, perCluster, size, cy, mature=false }) {
   let s = seed; const R = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
   const save = Math.random; Math.random = R;
   const arr = { pos: [], nor: [], uv: [], col: [] };
@@ -82,6 +83,9 @@ function crownGeometry(seed, { rx, ry, clusters, perCluster, size, cy }) {
     const cc = new THREE.Vector3(Math.cos(a) * Math.cos(el) * rx * rr, cy + Math.sin(el) * ry * rr, Math.sin(a) * Math.cos(el) * rx * rr);
     for (let i = 0; i < perCluster; i++) {
       const p = cc.clone().add(new THREE.Vector3((R() - 0.5) * rx * 0.8, (R() - 0.5) * ry * 0.7, (R() - 0.5) * rx * 0.8));
+      // Redistribute some existing cards inside the crown, leaving soft
+      // outer lobes and less of the uniform cotton-ball ring.
+      if(mature&&i%4===0)p.lerp(center,.36);
       quad(arr, p, rx, ry, size * (0.75 + R() * 0.5), center, (q) => {
         const up = (q.y - (cy - ry)) / (2 * ry); const outk = Math.min(1, q.clone().sub(center).length() / rx);
         return Math.min(1, 0.42 + 0.38 * up + 0.32 * outk);
@@ -144,6 +148,46 @@ function trunkGeometry(seed, h, bare, twigs) {
       spray.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
       twigs.push(spray.translate(to2.x, to2.y, to2.z));
     }
+  }
+  return mergeGeos(geos);
+}
+
+// Swept rings share vertices and normals along each curved tube, avoiding
+// the sharp elbow seams of independent straight cylinders.
+function curvedLimb(points,sides=8){
+  const path=points.map(p=>new THREE.Vector3(...p.slice(0,3)));
+  const vertices=[],uv=[],indices=[];
+  const arc=[0];
+  for(let j=1;j<path.length;j++)arc.push(arc[j-1]+path[j].distanceTo(path[j-1]));
+  for(let j=0;j<path.length;j++){
+    const tangent=path[Math.min(j+1,path.length-1)].clone().sub(path[Math.max(0,j-1)]).normalize();
+    const axis=Math.abs(tangent.z)<.9?new THREE.Vector3(0,0,1):new THREE.Vector3(1,0,0);
+    const u=new THREE.Vector3().crossVectors(tangent,axis).normalize(),v=new THREE.Vector3().crossVectors(tangent,u).normalize();
+    for(let k=0;k<=sides;k++){
+      const a=k/sides*Math.PI*2,r=points[j][3];
+      const p=path[j].clone().addScaledVector(u,Math.cos(a)*r).addScaledVector(v,Math.sin(a)*r);
+      vertices.push(...p);uv.push(k/sides,arc[j]*.3);
+    }
+    if(j)for(let k=0;k<sides;k++){
+      const a=(j-1)*(sides+1)+k,b=j*(sides+1)+k;
+      indices.push(a,a+1,b,b,a+1,b+1);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(indices);g.computeVertexNormals();
+  return g;
+}
+function matureTrunkGeometry(seed,h,bare,twigs){
+  const plan=matureBranchPlan(seed,h,bare);
+  const geos=[curvedLimb(plan.trunk,10),...plan.branches.map(p=>curvedLimb(p,6))];
+  if(bare)for(const {from,to,angle} of plan.tips){
+    const a=new THREE.Vector3(...from.slice(0,3)),b=new THREE.Vector3(...to.slice(0,3));
+    const spray=new THREE.PlaneGeometry(3.25,3.55);
+    spray.translate(0,1.72,0);spray.rotateY(angle);
+    spray.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),b.clone().sub(a).normalize()));
+    twigs.push(spray.translate(...b));
   }
   return mergeGeos(geos);
 }
@@ -244,13 +288,13 @@ export class Trees {
     windify(barkMat, 0.02, 'tree');
     const pal = SEASON_LEAVES[season].map((c) => new THREE.Color(c));
     // assign trees to variants
-    const groups = variants.map(() => []); const bare = []; const conifers = [];
+    const groups = variants.map(() => []), matureGroups=variants.map(()=>[]); const bare = [], matureBare=[]; const conifers = [];
     for (let i = 0; i < n; i++) {
       if (T[i * 2] === null) continue;
       const h = hash1(i * 4.7);
       if (h < 0.08) conifers.push(i);
-      else if (hash1(i * 9.3) < bareShare) bare.push(i);
-      else groups[Math.floor(hash1(i * 2.9) * variants.length)].push(i);
+      else if (hash1(i * 9.3) < bareShare) (matureAllee(T[i*2],T[i*2+1])?matureBare:bare).push(i);
+      else (matureAllee(T[i*2],T[i*2+1])?matureGroups:groups)[Math.floor(hash1(i * 2.9) * variants.length)].push(i);
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
     const scale = new Float32Array(n);
@@ -306,6 +350,15 @@ export class Trees {
       place(trunk, list, v.h);
       register(crown); register(trunk);
     });
+    variants.forEach((v,k)=>{
+      const list=matureGroups[k];if(!list.length)return;
+      const crown=new THREE.InstancedMesh(crownGeometry(100+k*31,{...v,mature:true}),leafMat,list.length);
+      crown.name='Mature Killian allee canopy';crown.customDepthMaterial=depthMat;crown.castShadow=crown.receiveShadow=true;
+      place(crown,list,0,(i,c)=>c.copy(pal[crownColorIndex(i,pal.length)]).multiplyScalar(.85+hash1(i*8.1)*.3));
+      const trunk=new THREE.InstancedMesh(matureTrunkGeometry(200+k,v.h,false),barkMat,list.length);
+      trunk.name='Mature Killian allee trunk and limbs';trunk.castShadow=trunk.receiveShadow=true;
+      place(trunk,list,v.h);register(crown);register(trunk);
+    });
     if (bare.length) {
       const twigs = [];
       const bm = new THREE.InstancedMesh(trunkGeometry(300, 4.4, true, twigs), barkMat, bare.length); bm.castShadow = true;
@@ -316,6 +369,16 @@ export class Trees {
       tips.castShadow = true;
       place(tips, bare);
       register(tips);
+    }
+    if(matureBare.length){
+      const twigs=[];
+      const trunk=new THREE.InstancedMesh(matureTrunkGeometry(300,4.4,true,twigs),barkMat,matureBare.length);
+      trunk.name='Mature Killian allee winter limbs';trunk.castShadow=trunk.receiveShadow=true;
+      place(trunk,matureBare,4.4);register(trunk);
+      const twigMat=new THREE.MeshStandardMaterial({map:makeTwigTexture(),alphaTest:.31,side:THREE.DoubleSide,roughness:.95});
+      windify(twigMat,.02,'branch');
+      const tips=new THREE.InstancedMesh(mergeGeos(twigs),twigMat,matureBare.length);
+      tips.name='Mature Killian allee winter twigs';tips.castShadow=true;place(tips,matureBare);register(tips);
     }
     if (conifers.length) {
       const tiers = [0, 1, 2, 3, 4].map((k) => crownGeometry(600 + k, { rx: 2.5 - k * 0.45, ry: 0.9, clusters: 6 - k, perCluster: 6, size: 1.7, cy: 2.4 + k * 1.55 }));
@@ -328,7 +391,7 @@ export class Trees {
       const tr = new THREE.InstancedMesh(trunkGeometry(500, 2.2, false), barkMat, conifers.length); place(tr, conifers, 2.2);
       register(mesh); register(tr);
     }
-    if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...bare], T);
+    if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...matureGroups.flat(), ...bare, ...matureBare], T);
   }
 
   updateGroundCover(x, z, quality) {
