@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DOME_RINGS, domeRing, domeCoffers } from './lobby-dome-relief.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LOBBY_FRIEZE, LOBBY_FRIEZE_Y, LOBBY_FRIEZE_HEIGHT, paintLobbyFrieze } from './lobby-frieze.mjs';
+import { GALLERY_WASH_GLSL } from './lobby-gallery-wash.mjs';
 
 const stone = color => new THREE.MeshStandardMaterial({ color, roughness: .65 });
 const TAU = Math.PI * 2;
@@ -330,25 +331,41 @@ function dome(b, rim, glazing, frieze) {
   }
 }
 
+// The restored concealed gallery wash is modeled in the existing stone
+// materials, without adding a point light or fixture geometry. Only material
+// clones used in this one lobby receive it; rails/glass/floor and Lobby10
+// retain their original materials and all original physics.
+function galleryLit(material) {
+  const m=material.clone();
+  m.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 vLobbyGalleryPoint; varying vec3 vLobbyGalleryNormal;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvLobbyGalleryPoint=(modelMatrix*vec4(transformed,1.)).xyz;\nvLobbyGalleryNormal=normalize(mat3(modelMatrix)*normal);');
+    shader.fragmentShader='varying vec3 vLobbyGalleryPoint; varying vec3 vLobbyGalleryNormal;\n'+shader.fragmentShader
+      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+GALLERY_WASH_GLSL);
+  };
+  m.customProgramCacheKey=()=> 'lobby7-concealed-gallery-wash-'+(m.map?'textured':'solid');
+  return m;
+}
+
 export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,lightM,W,H}) {
   const marble=lobbyFloor(), slabs=travertine(), stoneWall=stone('#d8c6ac'), trim=stone('#e6d5b9'), bronze=stone('#334138');
   const recess=stone('#9e805c'), rail=galleryRail(), dark=stone('#453e31');
   const panel=(mat,w,h,x,y,z,ry=0)=>add(new THREE.PlaneGeometry(w,h),mat,x,y,z,ry,0,false);
   // Leave the center of both end walls open up to the existing corridor lintel.
   // A window or portal has real stone jambs and an overhead lintel.
-  function wallWithBays(at, alongX, lower, upper, height, bays, openingHeight, dir) {
+  function wallWithBays(at, alongX, lower, upper, height, bays, openingHeight, dir, finish=slabs) {
     const wall=alongX?wallX:wallZ;
     let left=lower;
     for(const [lo,hi] of bays) {
-      wall(left,lo,at,dir,height,slabs);
+      wall(left,lo,at,dir,height,finish);
       const geo=new THREE.PlaneGeometry(hi-lo,height-openingHeight);
       const uv=geo.attributes.uv;
       for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*(hi-lo)/3.9,uv.getY(i)*(height-openingHeight)/3.9);
       const mid=(lo+hi)/2,ry=alongX?(dir>0?0:Math.PI):dir*Math.PI/2;
-      add(geo,slabs,alongX?mid:at,(height+openingHeight)/2,alongX?at:mid,ry,0,false);
+      add(geo,finish,alongX?mid:at,(height+openingHeight)/2,alongX?at:mid,ry,0,false);
       left=hi;
     }
-    wall(left,upper,at,dir,height,slabs);
+    wall(left,upper,at,dir,height,finish);
   }
   function windowBay(b, mat, x, z, w, h, west) {
     const ry=west?Math.PI/2:Math.PI, dx=west?.032:0, dz=west?0:-.032;
@@ -364,6 +381,7 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
   }
   {
     const b=new Masonry(scene);
+    const gallerySlabs=galleryLit(slabs),galleryTrim=galleryLit(trim),galleryRecess=galleryLit(recess);
     floor(-12,22,-11,11,0,marble);ceil(-12,22,-11,11,21);
     const sideDoor=art(192,384,(g,w,h)=>{
       g.fillStyle='#36463b';g.fillRect(0,0,w,h);
@@ -381,7 +399,7 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
     });
     for(const side of [-1,1]) {
       const z=side*11,angle=side>0?Math.PI:0,doorXs=[-5.45,15.45],width=1.78,h=3.5;
-      wallWithBays(z,true,-12,22,21,doorXs.map(x=>[x-width/2,x+width/2]),h,-side);
+      wallWithBays(z,true,-12,22,21,doorXs.map(x=>[x-width/2,x+width/2]),h,-side,gallerySlabs);
       for(const x of doorXs) {
         for(const edge of [-1,1])b.box(trim,x+edge*(width/2+.055),h/2,z+side*.16,.13,h,.40);
         b.box(trim,x,h+.07,z+side*.16,width+.24,.14,.40);
@@ -402,7 +420,7 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
       face(trim,plinthWidth-.08,.09,plinthDepth-.06,1.235,plinthDepth-.06);
       face(trim,plinthWidth,.09,plinthDepth,plinthHeight-.045,plinthDepth);
     }
-    wallWithBays(22,false,-11,11,21,[[-W/2,W/2]],H,-1);
+    wallWithBays(22,false,-11,11,21,[[-W/2,W/2]],H,-1,gallerySlabs);
     const { x: westX, centers } = lobby7Doorway;
     wallWithBays(westX,false,-11,11,21,centers.map(z=>[z-westBayWidth/2,z+westBayWidth/2]),westBayHeight,1);
     const doorGlass=glasswork(false);
@@ -421,20 +439,20 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
     for(const zSign of [-1,1]) {
       const z=zSign*11, rot=zSign>0?Math.PI:0;
       for(const y of [4.94,9.49]) {
-        b.box(recess,5,y+1.43,z-zSign*.03,30,2.9,.06);
-        for(const x of [-10,-5,0,5,10,15,20]) b.box(trim,x,y+2.1,z-zSign*.62,.43,4.2,1.25);
-        b.box(trim,5,y+4.09,z-zSign*.72,31,.26,1.44);
-        b.box(trim,5,y-.09,z-zSign*.72,31,.27,1.45);
+        b.box(galleryRecess,5,y+1.43,z-zSign*.03,30,2.9,.06);
+        for(const x of [-10,-5,0,5,10,15,20]) b.box(galleryTrim,x,y+2.1,z-zSign*.62,.43,4.2,1.25);
+        b.box(galleryTrim,5,y+4.09,z-zSign*.72,31,.26,1.44);
+        b.box(galleryTrim,5,y-.09,z-zSign*.72,31,.27,1.45);
         b.box(bronze,5,y+.05,z-zSign*1.42,31,.21,.12);
         b.box(bronze,5,y+1.13,z-zSign*1.42,31,.10,.13);
         for(const x of [-7.5,-2.5,2.5,7.5,12.5,17.5]) panel(rail,5,1.05,x,y+.59,z-zSign*1.44,rot);
       }
     }
     for(const y of [4.94,9.49]) {
-      b.box(recess,21.95,y+1.44,0,.09,2.9,18.9);
-      for(const z of [-9.45,-3.15,3.15,9.45]) b.box(trim,21.40,y+2.04,z,1.20,4.08,.45);
-      b.box(trim,21.32,y+4.09,0,1.38,.26,19.3);
-      b.box(trim,21.32,y-.11,0,1.38,.27,19.3);
+      b.box(galleryRecess,21.95,y+1.44,0,.09,2.9,18.9);
+      for(const z of [-9.45,-3.15,3.15,9.45]) b.box(galleryTrim,21.40,y+2.04,z,1.20,4.08,.45);
+      b.box(galleryTrim,21.32,y+4.09,0,1.38,.26,19.3);
+      b.box(galleryTrim,21.32,y-.11,0,1.38,.27,19.3);
       for(const z of [-6.4,0,6.4]) panel(rail,6.4,1.05,20.62,y+.58,z,-Math.PI/2);
       b.box(bronze,20.62,y+.04,0,.12,.20,19.3);
       b.box(bronze,20.62,y+1.12,0,.11,.10,19.3);
