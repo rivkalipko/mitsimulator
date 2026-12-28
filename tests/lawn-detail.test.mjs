@@ -7,8 +7,11 @@ test('world detail fades by distance and projected footprint to avoid far shimme
   assert.equal(lawnDetailFade(2,.01),1);
   assert.equal(lawnDetailFade(LAWN_DETAIL_FAR,.01),0);
   assert.equal(lawnDetailFade(2,.14),0);
-  assert.ok(lawnDetailFade((LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2,.06)>0);
-  assert.ok(lawnDetailFade((LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2,.04)<.5);
+  const mid=(LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2;
+  assert.equal(lawnDetailFade(mid,.04),.5);
+  assert.ok(lawnDetailFade(mid,.06)>0);
+  assert.ok(lawnDetailFade(mid,.06)<.5);
+  assert.equal(lawnDetailFade(mid,.13),0);
   assert.notEqual(5/LAWN_DETAIL_SIZE,Math.round(5/LAWN_DETAIL_SIZE));
 });
 test('material hooks compose with snow and earlier shaders; only one explicit mip gradient sample',()=>{
@@ -24,6 +27,7 @@ test('material hooks compose with snow and earlier shaders; only one explicit mi
   assert.equal((shader.fragmentShader.match(/textureGrad\(/g)||[]).length,1);
   assert.ok(shader.fragmentShader.indexOf('textureGrad')<shader.fragmentShader.indexOf('if (uGroundSnow'));
   assert.ok(shader.fragmentShader.indexOf('dFdx')<shader.fragmentShader.indexOf('if(lawnDetailFade'));
+  assert.match(shader.fragmentShader,/smoothstep\(\.04,\.13,lawnFoot\)/);
   assert.match(shader.vertexShader,/modelMatrix\*vec4\(transformed,1.0\)/);
 });
 test('only existing lawn material attaches fine detail, preserving terrain and wet response',()=>{
