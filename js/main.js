@@ -1,3 +1,4 @@
+import { DEMOS, breakerDemoNear, demoReading, drawBreakerDemo } from './breaker-demo.mjs';
 import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
@@ -1089,6 +1090,8 @@ function findInteraction() {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
     if (landmarks.lobby10 && !flight && !photo && lobby10InteriorDoorNear(player)) return { key: 'E', text: 'Exit Memorial Lobby to Killian Court', act: () => leaveCorridor('lobby10') };
+    const exhibit = !run && !flight && !photo && breakerDemoNear(player);
+    if (exhibit) return { key:'E', text:'Explore '+exhibit.tab.toLowerCase(), act:()=>openPanel('breaker',exhibit.tab) };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
     if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = pickDialogue(near, { inside: true, activity: !!run }); } };
     return null;
@@ -1995,9 +1998,9 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
+  const tabs = { breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
-  $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
+  $('panelTitle').textContent = { breaker:'Breakerspace · 8-102', settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
   $('panel').hidden = false; renderPanel();
   panelFocus.enter();
@@ -2027,7 +2030,17 @@ const fmtT = s => s ? formatRunTime(s) : '—';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const body = $('panelBody'), foot = $('panelFoot'); foot.innerHTML = '';
-  if (panelKind === 'settings') {
+  if (panelKind === 'breaker') {
+    const demo=DEMOS.find(d=>d.tab===panelTab)||DEMOS[0];
+    body.innerHTML=`<h3>${demo.title}</h3><p>${demo.summary}</p><canvas id="breakerDemoCanvas" width="640" height="350" role="img" aria-label="Illustrative ${demo.title} diagram" style="width:100%;height:auto;border-radius:8px;background:#20282b"></canvas>
+      <label class="row"><span>${demo.control}</span><input id="breakerDemoRange" type="range" min="${demo.min}" max="${demo.max}" step="${demo.step}" value="${demo.default}"></label>
+      <p id="breakerDemoReading" aria-live="polite" style="font-size:13px;margin:0"></p><p class="muted" style="font-size:12px">Illustrative simulation only, not real instrument data or training. <a href="https://dmse.mit.edu/education/dmse-breakerspace/" target="_blank" rel="noopener noreferrer">MIT DMSE Breakerspace</a></p>`;
+    const view=$('breakerDemoCanvas'),slider=$('breakerDemoRange'),reading=$('breakerDemoReading');
+    const paint=()=>{drawBreakerDemo(view.getContext('2d'),view.width,view.height,demo.id,slider.value);reading.textContent=demoReading(demo.id,slider.value);};
+    slider.addEventListener('input',paint);paint();
+    foot.innerHTML='<button class="btn primary" id="breakerReturn">Return to corridor</button>';
+    $('breakerReturn').onclick=closeOverlays;
+  } else if (panelKind === 'settings') {
     if (panelTab === 'Controls') {
       body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
         <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>
