@@ -1,6 +1,7 @@
 // Ambient life: flocks of birds wheeling over campus and squirrels hopping across the lawns near the player.
 import * as THREE from 'three';
 import { hash1, STEP } from './world.js';
+import { uploadInstancePrefix } from './instance-prefix-upload.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -32,6 +33,7 @@ export class Birds {
     mat.customProgramCacheKey = () => 'birds-v1';
     this.n = flocks * perFlock;
     this.mesh = new THREE.InstancedMesh(g, mat, this.n); this.mesh.frustumCulled = false; this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.name = 'Ambient bird flocks';
     scene.add(this.mesh);
     this.flocks = [];
     for (let f = 0; f < flocks; f++) {
@@ -54,12 +56,16 @@ export class Birds {
         const vx = (tx - b.x), vy = (ty - b.y), vz = (tz - b.z);
         const k = Math.min(1, dt * 1.5); b.x += vx * k; b.y += vy * k; b.z += vz * k;
         const l = Math.hypot(vx, vz); if (l > 0.05) { b.hx += (vx / l - b.hx) * Math.min(1, dt * 3); b.hz += (vz / l - b.hz) * Math.min(1, dt * 3); }
+        // Keep every flight state update above, including the heading, while
+        // the flock is hidden at night. The next visible frame rewrites all
+        // instance matrices from current state, with no dawn discontinuity.
+        if(!this.mesh.visible)continue;
         const yaw = Math.atan2(b.hx, b.hz), bank = Math.max(-0.6, Math.min(0.6, -(b.hx * vz - b.hz * vx) * 0.05));
         this.q.setFromEuler(this.e.set(Math.max(-0.4, Math.min(0.4, -vy * 0.05)), yaw, bank, 'YXZ'));
         this.m.compose(this.p.set(b.x, b.y, b.z), this.q, this.s); this.mesh.setMatrixAt(i++, this.m);
       }
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    if(this.mesh.visible)this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -91,6 +97,7 @@ export class Squirrels {
   constructor(scene, world, count = 22) {
     this.world = world; this.list = []; this.probeCursor = 0;
     this.mesh = new THREE.InstancedMesh(squirrelGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), count);
+    this.mesh.name = 'Ambient squirrels'; this.mesh.count=0;
     this.mesh.castShadow = true; this.mesh.frustumCulled = false; this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(this.mesh);
     for (let i = 0; i < count; i++) this.list.push({ x: 0, z: 0, y: 0, h: 0, state: 'sit', t: 0, hop: 0, from: null, to: null, alive: false, retry: 0, fleeRetry: 0 });
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(); this.p = new THREE.Vector3(); this.s = new THREE.Vector3(1.25, 1.25, 1.25);
@@ -182,6 +189,6 @@ export class Squirrels {
       this.m.compose(this.p.set(s.x, ground + s.y + 0.02, s.z), this.q, this.s); this.mesh.setMatrixAt(i++, this.m);
     }
     this.probeCursor = count ? (start + SQUIRREL_PROBE_BUDGET) % count : 0;
-    this.mesh.count = i; this.mesh.instanceMatrix.needsUpdate = true;
+    uploadInstancePrefix(this.mesh,i);
   }
 }
