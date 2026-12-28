@@ -1094,9 +1094,10 @@ function findInteraction() {
   if (player.riding) return { key: 'E', text: 'Get off the bike', act: dismount };
   if (!run && !flight && !photo && !player.swimming && player.onGround && lobby10ExteriorDoorNear(player,landmarks.lobby10))
     return { key: 'E', text: 'Enter Memorial Lobby from Killian Court', act: () => enterCorridor('lobby10') };
-  const transfer = !run && world.bcsAtrium?.interaction(player);
+  const transfer = !run && !flight && !photo && !player.swimming && player.onGround && world.bcsAtrium?.interaction(player);
   if (transfer) return { key: 'E', text: transfer.text, act: () => {
     const { x, z, heading, level, pitch } = transfer.to;
+    world.bcsAtrium.guideTarget=transfer.guideTarget;
     teleport(x, z, heading, false, level);
     player.wall = null;
     cam.yaw = heading + Math.PI; cam.pitch = pitch ?? .1;
