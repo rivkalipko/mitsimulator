@@ -1,0 +1,31 @@
+name: Simulator Mass Ave midblock route audit (experimental)
+on:
+  pull_request:
+    paths: ['tests/mass-ave-midblock-runtime.py','.github/workflows/mass-ave-midblock-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: bd1a6735c181fb2f340f6ec93b22193bfb24d727
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python candidate/tests/mass-ave-midblock-runtime.py baseline candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mass-ave-midblock-runtime
+          path: visual
+          retention-days: 7
