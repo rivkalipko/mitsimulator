@@ -3,18 +3,13 @@ import * as THREE from 'three';
 import { Acc, addBox, hash1 } from './world.js';
 import { fixtureLanes } from './fixture-clearance.js';
 import { haydenEntranceBlocksFixture } from './hayden-north-approach.js';
+import { signalState, signalUploadGate } from './signal-upload-gate.mjs';
 
 const C = (h) => new THREE.Color(h);
 const DRIVE = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified']);
 const MAJOR = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
 const signalKey = (x, z) => Math.round(x / 2) + ',' + Math.round(z / 2);
 
-// Each direction gets 11 seconds of green, three of amber and one of
-// all-red clearance. Lamps and approaching vehicles read the same clock.
-function signalState(t, phase) {
-  const cycle = (t + phase) % 30;
-  return cycle < 11 ? 'green' : cycle < 14 ? 'amber' : 'red';
-}
 
 function segInter(ax, az, bx, bz, cx, cz, dx, dz) {
   const r1x = bx - ax, r1z = bz - az, r2x = dx - cx, r2z = dz - cz;
@@ -172,7 +167,7 @@ export function buildStreet(scene, world) {
   const lights = { red: new THREE.InstancedMesh(lampG, mk(0xff4439), heads.length), amber: new THREE.InstancedMesh(lampG, mk(0xffa243), heads.length), green: new THREE.InstancedMesh(lampG, mk(0x3dff8a), heads.length) };
   const offMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.4 });
   const off = new THREE.InstancedMesh(lampG, offMat, heads.length * 2);
-  for (const im of [...Object.values(lights), off]) { im.count = 0; im.frustumCulled = false; im.layers.set(1); group.add(im); }
+  for (const [state, im] of Object.entries({...lights, off})) { im.name = `Traffic signal lenses: ${state}`; im.count = 0; im.frustumCulled = false; im.layers.set(1); group.add(im); }
   // ---------------- hydrants and trash cans
   const hydG = (() => { const parts = [new THREE.CylinderGeometry(0.13, 0.15, 0.55, 10), new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.CylinderGeometry(0.05, 0.05, 0.36, 8)]; parts[0].translate(0, 0.28, 0); parts[1].translate(0, 0.55, 0); parts[2].rotateZ(Math.PI / 2); parts[2].translate(0, 0.38, 0); return parts; })();
   const canG = new THREE.CylinderGeometry(0.3, 0.27, 0.95, 12); canG.translate(0, 0.475, 0);
@@ -209,6 +204,9 @@ export function buildStreet(scene, world) {
   for (const im of [...hm, cm]) { im.castShadow = false; im.computeBoundingSphere(); im.layers.set(1); group.add(im); }
 
   const q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+  const signalUpload = signalUploadGate(heads);
+  const lenses = ['red', 'amber', 'green'];
+  const ys = { red: 4.85, amber: 4.55, green: 4.25 };
   return {
     group, crossings: crossings.length, signals: signals.length,
     signalState,
@@ -231,11 +229,12 @@ export function buildStreet(scene, world) {
       return stops;
     },
     update(t) {
+      const states = signalUpload(t);
+      if (!states) return;
       let nr = 0, na = 0, ng = 0, no = 0;
-      for (const s of heads) {
-        const state = signalState(t, s.phase);
-        const ys = { red: 4.85, amber: 4.55, green: 4.25 };
-        for (const c of ['red', 'amber', 'green']) {
+      for (let i=0;i<heads.length;i++) {
+        const s=heads[i], state=states[i];
+        for (const c of lenses) {
           m4.compose(p.set(s.lx, s.y + ys[c], s.lz), q, sc);
           if (c === state) { const im = lights[c]; const idx = c === 'red' ? nr++ : c === 'amber' ? na++ : ng++; im.setMatrixAt(idx, m4); }
           else off.setMatrixAt(no++, m4);
