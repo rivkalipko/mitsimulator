@@ -29,3 +29,12 @@ test('mapped footways retain slab relief, custom pavements and wet response',()=
   assert.match(world,/\[hockfield, hockfieldMat\], \[bricks, brickMat\]/);
   assert.match(world,/wetMaterials = \[groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat\]/);
 });
+test('grass macroscopic variations are subtle and all authored edges wrap in a consistent quality scale',()=>{
+  const grass=texture.slice(texture.indexOf('// Grass, 5 m repeat'),texture.indexOf('// brick pavers, 3 m tile'));
+  assert.match(grass,/const R=1024, scale=S\/R/);
+  assert.match(grass,/g\.scale\(scale,scale\)/);
+  assert.match(grass,/tilePaint\(x,y,r,R/);
+  assert.match(grass,/tilePaint\(x,y,l\+3,R/);
+  assert.doesNotMatch(grass,/blotches\(/);
+  assert.match(grass,/\.075/);assert.match(grass,/\.05/);
+});

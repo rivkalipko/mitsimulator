@@ -538,18 +538,34 @@ export function makeGround(quality) {
     asphaltDetails(g, h, S);
     res.asphalt = { map: tex(c), normalMap: tex(heightToNormal(hc, S / 2, 1.2), { srgb: false }), size: 10 };
   }
-  // grass, 5 m tile
+  // Grass, 5 m repeat. Paint the identical periodic pattern at both
+  // resolutions, wrapping every gradient and blade across the tile edge.
+  // Broader color variation already comes from the lawn's world-space tint.
   {
     seed = 23; const [c, g] = cv(S);
+    const R=1024, scale=S/R;
     g.fillStyle = '#869655'; g.fillRect(0, 0, S, S);
-    blotches(g, S, S, 70, 'rgba(60,80,30,1)', [30, 120], 0.18);
-    blotches(g, S, S, 50, 'rgba(150,140,80,1)', [20, 90], 0.12);
-    for (let i = 0; i < 26000; i++) {
-      const x = rnd() * S, y = rnd() * S, l = rr(3, 9);
-      g.strokeStyle = ['#5d7038', '#7f9150', '#4c5e2c', '#8f9a5c', '#6b7d40', '#a09a62'][(rnd() * 6) | 0]; g.globalAlpha = rr(0.25, 0.6);
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + rr(-2, 2), y - l); g.lineWidth = rr(0.6, 1.4); g.stroke();
+    g.save();g.scale(scale,scale);
+    for(const [n,color,radii,alpha] of [[70,'rgba(60,80,30,1)',[30,120],.075],[50,'rgba(150,140,80,1)',[20,90],.05]]){
+      for(let i=0;i<n;i++){
+        const x=rnd()*R,y=rnd()*R,r=rr(...radii),opacity=alpha*rr(.4,1);
+        tilePaint(x,y,r,R,(cx,cy)=>{
+          const gr=g.createRadialGradient(cx,cy,0,cx,cy,r);
+          gr.addColorStop(0,color);gr.addColorStop(1,'rgba(0,0,0,0)');
+          g.globalAlpha=opacity;g.fillStyle=gr;g.fillRect(cx-r,cy-r,r*2,r*2);
+        });
+      }
     }
-    g.globalAlpha = 1;
+    for(let i=0;i<26000;i++){
+      const x=rnd()*R,y=rnd()*R,l=rr(3,9);
+      const color=['#5d7038','#7f9150','#4c5e2c','#8f9a5c','#6b7d40','#a09a62'][(rnd()*6)|0];
+      const opacity=rr(.25,.6),dx=rr(-2,2),width=rr(.6,1.4);
+      g.strokeStyle=color;g.globalAlpha=opacity;g.lineWidth=width;
+      tilePaint(x,y,l+3,R,(cx,cy)=>{
+        g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+dx,cy-l);g.stroke();
+      });
+    }
+    g.restore();
     res.grass = { map: tex(c), size: 5 };
   }
   // brick pavers, 3 m tile
