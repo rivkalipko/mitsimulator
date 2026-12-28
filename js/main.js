@@ -18,6 +18,7 @@ import { landingDescription, waypointArrivalDescription } from './map-entry-guid
 import { bindMapDiscovery } from './map-discovery.js';
 import { createMapTripHistory, bindMapTrips } from './map-trips.js';
 import { tourGuideRows, nearbyTourStop, groundTourVisit } from './tour-guide.js';
+import { FIELD_STOPS, fieldCount, fieldPlace, fieldStatus, answerFieldStop } from './field-guide.mjs';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -100,7 +101,8 @@ let fallbackOriginalQuality = safeGraphics ? settings.quality : null;
 if (safeGraphics) settings.quality = 'low';
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
-const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [] }, store.get('progress', {}));
+const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [], fieldGuide: {} }, store.get('progress', {}));
+if (!progress.fieldGuide || typeof progress.fieldGuide !== 'object' || Array.isArray(progress.fieldGuide)) progress.fieldGuide = {};
 const saveSettings = () => store.set('settings', fallbackOriginalQuality === null ? settings : { ...settings, quality: fallbackOriginalQuality });
 const saveProgress = () => store.set('progress', progress);
 
@@ -1253,6 +1255,7 @@ const ACH = {
   sprint: ['Infinite and beyond', 'Ran the whole Infinite Corridor in a timed sprint.'],
   mithenge: ['MIThenge', 'Watched the sunset line up with the Infinite Corridor.'],
   rats: ['Brass Rat collector', 'Found all twelve Brass Rats hidden around campus.'],
+  fieldGuide: ['Campus architecture observer', 'Answered all four on-location field guide questions.'],
 };
 
 function setupActivities() {
@@ -1991,7 +1994,7 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Achievements'], customize: [] }[kind];
+  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
@@ -2074,10 +2077,10 @@ function renderPanel() {
     } else {
       body.innerHTML = `<p style="margin:0;line-height:1.55;max-width:60ch">A walkable model of the MIT campus and its neighborhood, generated from OpenStreetMap: building footprints and heights, roads, footpaths, lawns, trees, and the Charles River. Heights come from the map where mappers recorded them, so some buildings are estimates.</p>
         <p class="muted" style="margin:0;line-height:1.55;font-size:13px">Unofficial fan project, not affiliated with or endorsed by MIT. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap contributors</a>, available under the Open Database License. ${esc(world.data.credit.split('Snapshot')[1] ? 'Snapshot' + world.data.credit.split('Snapshot')[1] : '')}.</p>
-        <div class="row"><span>Reset progress<small>Clears best times, the tour, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
+        <div class="row"><span>Reset progress<small>Clears best times, the tour, field guide, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
       $('resetBtn').onclick = (e) => {
         const b = e.currentTarget;
-        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; lastEndedRun = null; for (const id of Object.keys(recentRunResults)) delete recentRunResults[id]; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
+        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.fieldGuide = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; lastEndedRun = null; for (const id of Object.keys(recentRunResults)) delete recentRunResults[id]; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
         else { b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; }
       };
     }
@@ -2124,6 +2127,10 @@ function renderPanel() {
         ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
       ];
       body.innerHTML = acts.map(([n, id, t, d, s]) => `<div class="act"><div class="num">${n}</div><div><h3>${t}</h3><p>${d}</p><div class="best">${s}</div>${recentRunResults[id] ? `<p class="muted" style="font-size:12px;margin-top:8px" title="${esc(recentRunResults[id].msg)}"><b>Last attempt:</b> ${esc(describeRunResult(recentRunResults[id]))}${recentRunResults[id].success ? "" : `<br>${esc(recentRunResults[id].msg)}`}</p>` : ''}</div><div style="display:grid;gap:6px;justify-items:end">${id === 'rats' ? '<button class="btn small" data-hint="1">Nearby clue</button><button class="btn small" data-rat-journal="1">Open journal</button>' : ''}${id === 'tim' || id === 'rats' ? '' : `<button class="btn small primary" data-start="${id}">${['food', 'sprint', 'mithenge', 'bikeCircuit'].includes(id) ? 'Start now' : 'Go to start'}</button>`}${ACTS[id]?.start ? `<button class="btn small" data-mark="${id}">Mark on map</button>` : ''}</div></div>`).join('');
+      const fieldLink = document.createElement('button');
+      fieldLink.className = 'btn small'; fieldLink.textContent = 'Architecture field guide · ' + fieldCount(progress.fieldGuide) + '/4 stamps';
+      fieldLink.onclick = () => openPanel('missions','Field guide');
+      body.prepend(fieldLink);
       body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = nearestRatClue(rats.list, player, inside); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
       body.querySelectorAll('[data-rat-journal]').forEach(el => { el.onclick = () => openPanel('missions', 'Brass Rats'); });
       body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
@@ -2168,6 +2175,57 @@ function renderPanel() {
           hint.textContent = row.category + ' · ' + row.clue;
           button.textContent = 'Clue revealed';
           button.setAttribute('aria-label', 'Clue revealed for ring ' + row.index);
+        };
+      });
+    } else if (panelTab === 'Field guide') {
+      const directory = campusDirectory(world, landmarks, []);
+      const stateAt = stop => {
+        const place = fieldPlace(stop,directory,landmarks);
+        const anchor = stop.landmark && landmarks[stop.landmark];
+        const distance = anchor ? Math.hypot(player.x-anchor.x,player.z-anchor.z)
+          : stop.ref ? world.distToRef(stop.ref,player.x,player.z) : Infinity;
+        const status = fieldStatus(stop,player,{available:!!place,play:state==='play',inside,flight,photo,run,
+          grade:inside?NaN:world.groundSurfaceAt(player.x,player.z),distance});
+        return {place,status};
+      };
+      const count = fieldCount(progress.fieldGuide);
+      body.innerHTML = `<p style="margin:0">Explore four MIT landmarks and answer one observation question at each one. Visit on foot at ground level, then reopen this guide. Map travel is allowed; visiting alone does not earn a stamp. Untimed, optional, modeled details are approximate.</p>
+        <p style="margin:0" class="mono">${count} / ${FIELD_STOPS.length} stamps</p>
+        <progress class="tour-progress" aria-label="Field guide progress" max="${FIELD_STOPS.length}" value="${count}"></progress>
+        <div class="tour">${FIELD_STOPS.map(stop=>{
+          const {place,status}=stateAt(stop), done=progress.fieldGuide[stop.id]===true;
+          const desc = done ? stop.explanation : status==='unavailable' ? 'This landmark is unavailable in the current model.' : status==='ready' ? stop.hint : status==='ground' ? 'Stand outdoors on foot, exit other activities or flight, then reopen this guide.' : stop.hint+' Approach the landmark to unlock its question.';
+          return `<article class="tour-stop" style="display:block"><div><b tabindex="-1" id="field-${stop.id}" class="${done?'done':''}">${done?'✓':'○'} ${esc(stop.name)}</b><small>${esc(desc)}</small></div>
+          ${done ? `<a href="${esc(stop.source)}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-size:12px">MIT source</a>` : `
+          ${status==='ready' ? `<p style="margin:8px 0">${esc(stop.question)}</p><div role="group" aria-label="${esc(stop.question)}" style="display:grid;gap:6px">${stop.choices.map((choice,i)=>`<button class="btn small" style="max-width:none;white-space:normal;text-align:left" data-field-answer="${stop.id}" data-choice="${i}">${esc(choice)}</button>`).join('')}</div><p role="status" id="field-feedback-${stop.id}" class="muted"></p>`:' '}
+          ${place&&!inside&&state==='play'?`<button class="btn small" style="margin-top:8px" data-field-mark="${stop.id}" aria-label="Mark ${esc(stop.name)} on map">Mark on map</button>`:''}`}</article>`;
+        }).join('')}</div>`;
+      body.querySelectorAll('[data-field-answer]').forEach(button=>{
+        button.onclick=()=>{
+          const stop=FIELD_STOPS.find(s=>s.id===button.dataset.fieldAnswer);
+          if(!stop)return;
+          const result=answerFieldStop(progress.fieldGuide,stop,Number(button.dataset.choice),stateAt(stop).status);
+          if(result==='retry'||result==='locked'){
+            const message=$('field-feedback-'+stop.id);
+            if(message)message.textContent=result==='retry'?'Not quite. Look again or try another answer.':'Move to the landmark on foot to answer.';
+            return;
+          }
+          if(result==='stamped'||result==='complete'){
+            saveProgress();
+            if(result==='complete')unlock('fieldGuide');
+            else toast('Field guide stamp',stop.name+' · '+fieldCount(progress.fieldGuide)+' of '+FIELD_STOPS.length);
+            renderPanel(); $('field-'+stop.id)?.focus();
+          }
+        };
+      });
+      body.querySelectorAll('[data-field-mark]').forEach(button=>{
+        button.onclick=()=>{
+          const stop=FIELD_STOPS.find(s=>s.id===button.dataset.fieldMark);
+          if(!stop||inside||state!=='play')return;
+          const place=stateAt(stop).place;
+          if(!place)return;
+          closeOverlays();openMap();
+          if(!$('mapView').hidden)selectDestination(place.x,place.z,place);
         };
       });
     } else {
