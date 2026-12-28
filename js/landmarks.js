@@ -4,6 +4,7 @@ import { Acc, addBox, addWalls, addFlatPoly, offsetRing, ringArea, pip, hash1 } 
 import { FacadeAcc, T as FT, MAT as FMAT } from './facade.js';
 import { textTexture } from './textures.js';
 import { limestoneTile, limestoneUV } from './lobby-limestone.mjs';
+import { lobby7BaseRings, lobby7ShaftRings, lobby7ShaftNormal } from './lobby7-column-profile.mjs';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
@@ -62,20 +63,38 @@ function cylAlong(acc, x, y, z, r, len, ax, az, col, seg = 16) {
   }
 }
 // fluted Ionic column with entasis, Attic base, volute capital and abacus
-function ionicColumn(acc, world, F, t, d, y0, h, r) {
+function ionicColumn(acc, world, F, t, d, y0, h, r, detailed = false) {
   const [x, z] = F.at(t, d);
   const seg = 48;
   const ring = (yy, rad, flute) => { const a = []; for (let i = 0; i < seg; i++) { const q = (i / seg) * TAU; const rr = rad * (flute && i % 2 ? 0.93 : 1); a.push([x + Math.cos(q) * rr, yy, z + Math.sin(q) * rr]); } return a; };
   const band = (y1, r1, y2, r2, col, flute = false) => { const A = ring(y1, r1, flute), B = ring(y2, r2, flute); for (let i = 0; i < seg; i++) { const j = (i + 1) % seg; acc.tri(...A[i], ...B[j], ...A[j], col); acc.tri(...A[i], ...B[i], ...B[j], col); } };
   const baseH = 0.75, capH = 1.05, shaftH = h - baseH - capH;
   solidFacadeBox(acc, world, F, t, d, y0 + 0.17, r * 2.7, 0.34, r * 2.7, STONE_D);
-  band(y0 + 0.34, r * 1.28, y0 + 0.5, r * 1.24, STONE); band(y0 + 0.5, r * 1.24, y0 + 0.56, r * 1.12, STONE_D);
-  band(y0 + 0.56, r * 1.12, y0 + 0.66, r * 1.16, STONE); band(y0 + 0.66, r * 1.16, y0 + baseH, r * 1.02, STONE);
-  const N = 10;
-  for (let k = 0; k < N; k++) {
-    const a = k / N, b = (k + 1) / N;
-    const ra = r * (1 - 0.13 * Math.pow(a, 1.4)), rb = r * (1 - 0.13 * Math.pow(b, 1.4));
-    band(y0 + baseH + shaftH * a, ra, y0 + baseH + shaftH * b, rb, STONE, true);
+  if (detailed) {
+    const draw = (rings) => {
+      const n = rings[0].length;
+      const normal = rings.map((ring,k)=>ring.map((p,i)=>lobby7ShaftNormal(rings,k,i, r)));
+      const emit = (k,i) => {
+        const p=rings[k][i], N=normal[k][i];
+        acc.v(x+p[0]*r,y0+p[1],z+p[2]*r,N[0],N[1],N[2],STONE);
+      };
+      for(let k=0;k<rings.length-1;k++) for(let i=0;i<n;i++) {
+        const j=(i+1)%n;
+        emit(k,i); emit(k+1,j); emit(k,j);
+        emit(k,i); emit(k+1,i); emit(k+1,j);
+      }
+    };
+    draw(lobby7BaseRings(world.quality));
+    draw(lobby7ShaftRings(h,world.quality));
+  } else {
+    band(y0 + 0.34, r * 1.28, y0 + 0.5, r * 1.24, STONE); band(y0 + 0.5, r * 1.24, y0 + 0.56, r * 1.12, STONE_D);
+    band(y0 + 0.56, r * 1.12, y0 + 0.66, r * 1.16, STONE); band(y0 + 0.66, r * 1.16, y0 + baseH, r * 1.02, STONE);
+    const N = 10;
+    for (let k = 0; k < N; k++) {
+      const a = k / N, b = (k + 1) / N;
+      const ra = r * (1 - 0.13 * Math.pow(a, 1.4)), rb = r * (1 - 0.13 * Math.pow(b, 1.4));
+      band(y0 + baseH + shaftH * a, ra, y0 + baseH + shaftH * b, rb, STONE, true);
+    }
   }
   const top = y0 + baseH + shaftH, rt = r * 0.87;
   const solidCylinder = (base, top, radius) => {
@@ -700,7 +719,7 @@ export function buildLandmarks(scene, world) {
         fpoint(F, t, station(nSteps - 1), tread(nSteps - 1) + 0.88), 0.042, rail);
     }
     const y0 = stH, colH = 12.4;
-    for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(lobbyStone, world, F, t, 2.0, y0, colH, 0.72);
+    for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(lobbyStone, world, F, t, 2.0, y0, colH, 0.72, true);
     for (const s of [-1, 1]) solid(s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE);
     const ey = y0 + colH, ed = 3.45;
     solid(0, ed / 2, ey + 0.6, 25.0, 1.2, ed, STONE_D);
