@@ -15,7 +15,7 @@ test('Stata-only facade material hook preserves shared base and reuses a single 
  const make=()=>{made++;return {onBeforeCompile(shader){shader.uniforms.previous={value:true}},customProgramCacheKey:()=> 'base'};};
  const mat=stataFacadeFinish(base,make);
  assert.equal(stataFacadeFinish(base,make),mat);assert.equal(made,1);
- const shader={uniforms:{},fragmentShader:'// ---------------- window geometry'};
+ const shader={uniforms:{},fragmentShader:'  // ---------------- window geometry'};
  mat.onBeforeCompile(shader);
  assert.equal(shader.uniforms.previous.value,true);
  assert.match(shader.fragmentShader,/if \(fmat == 3.0 \|\| fmat == 7.0\)/);
