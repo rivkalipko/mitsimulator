@@ -15,9 +15,9 @@ def run(p):
     vis(p,'#title',100000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
     log('W20 excluded: active custom WEST_SITE_REFS renderer suppresses generic change; focus MIThenge in this diagnostic.')
     # Set ordinary clock to a known fixed mode through real settings first.
-    p.locator('#btnSettings').click(timeout=30000);vis(p,'#set-time')
+    p.locator('#btnSettings').click(timeout=30000);vis(p,'#panel');p.get_by_role('tab',name='Display').click(timeout=20000);vis(p,'#set-time')
     p.locator('#set-time').select_option('noon',timeout=15000)
-    p.keyboard.press('Escape');hid(p,'#panel')
+    p.locator('#panelClose').click(timeout=30000);hid(p,'#panel')
     p.wait_for_function("() => document.querySelector('#clock').textContent.includes('12:30')",timeout=25000)
     clock=p.locator('#clock').inner_text(timeout=10000);weather=p.locator('#weather').inner_text(timeout=10000)
     before=p.evaluate("() => ({clock:__sim.gameMinutes,settings:JSON.stringify(__sim.settings)})")
