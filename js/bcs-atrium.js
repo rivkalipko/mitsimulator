@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, hash1, pip } from './world.js';
+import { BRAIN_VIEW, brainNodes } from './bcs-anamorph.mjs';
 import { textTexture } from './textures.js';
 import { drawAtriumMap, atriumMapLevel, atriumMapHeading } from './bcs-atrium-map.mjs';
 
@@ -422,6 +423,56 @@ export function buildAtrium(world, parent, vault, opening) {
     tree(14.5*side,9.8,0);
     tree(14.6*side,9.6,gallery);
   }
+
+  // An original educational interpretation of the anamorphic principle
+  // documented in Building 46: individual neuron-like gold forms align
+  // from a marked viewpoint. This is not a copy of the actual artwork.
+  // All forms hang in the open central void, clear of the ground and gallery.
+  const neurons=new Acc();
+  const wirePositions=[];
+  function branch(a,b,r,tone){
+    const axis=new THREE.Vector3(...b).sub(new THREE.Vector3(...a)).normalize();
+    const t=new THREE.Vector3(0,Math.abs(axis.y)>.95?0:1,Math.abs(axis.y)>.95?1:0);
+    const u=new THREE.Vector3().crossVectors(axis,t).normalize(),v=new THREE.Vector3().crossVectors(axis,u);
+    const end=(p,i,scale)=>new THREE.Vector3(...p).addScaledVector(u,r*scale*Math.cos(i*Math.PI/3)).addScaledVector(v,r*scale*Math.sin(i*Math.PI/3)).toArray();
+    for(let i=0;i<6;i++)neurons.quad(end(a,i,1),end(a,i+1,1),end(b,i+1,.48),end(b,i,.48),color(tone));
+  }
+  for(const node of brainNodes()) {
+    const {x,y,z,radius:r,azimuth}=node,p=[x,y,z];
+    // Faceted central body and branching processes, all in one static batch.
+    for(let i=0;i<8;i++){
+      const a=i*Math.PI/4,b=(i+1)*Math.PI/4;
+      const a0=[x+r*Math.cos(a),y,z+r*Math.sin(a)],b0=[x+r*Math.cos(b),y,z+r*Math.sin(b)];
+      neurons.tri(x,y+r*1.24,z,...a0,...b0,color('#e9bf70'));
+      neurons.tri(x,y-r*1.1,z,...b0,...a0,color('#ac7333'));
+    }
+    for(let j=0;j<5;j++){
+      const a=azimuth+j*Math.PI*2/5;
+      const tip=[x+2.25*r*Math.cos(a),y+r*Math.sin(a*2),z+2.25*r*Math.sin(a)];
+      branch(p,tip,r*.21,'#c8954a');
+      for(const side of [-1,1]){
+        const f=a+side*.48;
+        branch(tip,[tip[0]+1.1*r*Math.cos(f),tip[1]+side*.67*r,tip[2]+1.1*r*Math.sin(f)],r*.11,'#d4a454');
+      }
+    }
+    wirePositions.push(x,y+r,z,x,24.78,z);
+  }
+  const installation=new THREE.Mesh(neurons.geometry(),atriumMaterial(light));
+  installation.name='Building 46 schematic anamorphic neuroscience installation';root.add(installation);
+  const wireGeometry=new THREE.BufferGeometry();
+  wireGeometry.setAttribute('position',new THREE.Float32BufferAttribute(wirePositions,3));
+  root.add(new THREE.LineSegments(wireGeometry,new THREE.LineBasicMaterial({color:'#b7b2a3',transparent:true,opacity:.20,depthWrite:false})));
+  const mark=document.createElement('canvas');mark.width=512;mark.height=512;
+  const ink=mark.getContext('2d');
+  ink.fillStyle='#35494b';ink.beginPath();ink.arc(256,256,234,0,Math.PI*2);ink.fill();
+  ink.lineWidth=6;ink.strokeStyle='#e3d0a7';ink.beginPath();ink.arc(256,256,218,0,Math.PI*2);ink.stroke();
+  ink.fillStyle='#e3d0a7';ink.textAlign='center';ink.font='bold 40px Arial';
+  ink.fillText('LOOK UP',256,196);ink.font='25px Arial';ink.fillText('NEURON OPTICS',256,233);
+  ink.fillText('Stand here',256,312);ink.font='20px Arial';ink.fillText('SIMULATOR VIEWPOINT',256,345);
+  ink.beginPath();ink.moveTo(256,252);ink.lineTo(243,275);ink.lineTo(269,275);ink.fill();
+  const markMap=new THREE.CanvasTexture(mark);markMap.colorSpace=THREE.SRGBColorSpace;
+  const marker=new THREE.Mesh(new THREE.PlaneGeometry(1.6,1.6),new THREE.MeshBasicMaterial({map:markMap,transparent:true,alphaTest:.4,depthWrite:false}));
+  marker.rotation.x=-Math.PI/2;marker.position.set(BRAIN_VIEW.x,.017,BRAIN_VIEW.z);root.add(marker);
 
   const contact = new THREE.Mesh(shade.geometry(),new THREE.MeshBasicMaterial({
     vertexColors:true, blending:THREE.MultiplyBlending, transparent:true, depthWrite:false, fog:false

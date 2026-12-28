@@ -20,6 +20,7 @@ import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { mccormickFins } from './mccormick-fins.mjs';
+import { ragonFins } from './ragon-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
 import { domeTier } from './rotunda.js';
@@ -1047,6 +1048,26 @@ export class World {
       if (b.ref === 'W4' && !src.streetFacade) {
         for (const fin of mccormickFins(b.ring, b.base, b.wallTop, s.bayW))
           addBox(t.trim, fin.x, fin.y, fin.z, fin.width, fin.height, fin.depth, fin.yaw, s.wall);
+      }
+      // The Ragon Institute's sculpted aluminum sunscreens sit above
+      // pedestrian level. They share the existing trim tile and leave collision untouched.
+      if (b.ref === 'N20' && !src.streetFacade) {
+        const shade = C('#d1d0c8');
+        for (const fin of ragonFins(b.ring, b.base, b.wallTop, s.bayW)) {
+          const rings = fin.sections;
+          for (let k=0;k<rings.length-1;k++) {
+            const a=rings[k], upper=rings[k+1];
+            for(let i=0;i<a.length;i++){
+              const j=(i+1)%a.length;
+              t.trim.quad(a[i],upper[i],upper[j],a[j],shade);
+            }
+          }
+          const bottom=rings[0], cap=rings.at(-1);
+          for(let j=1;j<cap.length-1;j++){
+            t.trim.tri(...cap[0],...cap[j+1],...cap[j],shade);
+            t.trim.tri(...bottom[0],...bottom[j],...bottom[j+1],shade);
+          }
+        }
       }
       if (boston && s.ground === FG.HOUSE && b.base < 0.5 && b.wallTop > 7 && b.wallTop < 26) this.addBows(t, b, s, i, bays);
       for (const h of b.holes) t.fac.walls(h, b.base, b.wallTop, s, -1);
