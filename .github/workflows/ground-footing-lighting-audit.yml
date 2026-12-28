@@ -1,0 +1,27 @@
+name: Simulator ground footing visual audit
+on:
+  pull_request:
+    paths: ['tests/ground-footing-lighting-audit.py','.github/workflows/ground-footing-lighting-audit.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python candidate/tests/ground-footing-lighting-audit.py candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ground-footing-lighting-audit
+          path: visual
+          retention-days: 7
