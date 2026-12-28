@@ -8,7 +8,7 @@ def vis(p,s,t=45000):p.locator(s).wait_for(state='visible',timeout=t)
 def hid(p,s,t=45000):p.locator(s).wait_for(state='hidden',timeout=t)
 def frame(p):
     return p.evaluate("() => new Promise(r=>{let n=0;const f=()=>++n>=2?r():requestAnimationFrame(f);requestAnimationFrame(f)})")
-def capture(p,version+'-'+label,out):
+def capture(p,label,out):
     frame(p)
     img=p.screenshot(timeout=60000)
     file=out/(label+'.png');file.write_bytes(img)
