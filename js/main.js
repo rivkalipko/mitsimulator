@@ -28,6 +28,7 @@ import { setClouds } from './cloudshadow.js';
 import * as THREE from 'three';
 import { World, WATER_Y, STEP, SMOOT, hash1 } from './world.js';
 import { resolvePrecipitation } from './rain.js';
+import { createHengePreview, advanceHengePreview, previewNow, HENGE_VIEW_X } from './mithenge-preview.mjs';
 import { Sky, cambridgeNow, seasonFor, weatherFor, tempAt, sunPosition } from './sky.js';
 import { leafSun } from './nature.js';
 import { Birds, Squirrels } from './ambient.js';
@@ -985,8 +986,10 @@ function updateTim(dt) {
 // ------------------------------------------------------------------ interactions
 let interactTarget = null;
 const pickDialogue = createDialoguePicker(LINES);
+let mithengePreview = null;
 function setInside(v) {
   if (v) stowHarpoon();
+  else mithengePreview = null;
   inside = v;
   (v ? corridor.scene : scene).add(person.root);
   R3.setScene(v ? corridor.scene : scene);
@@ -997,7 +1000,7 @@ const corridorStarts = {
   lobby10: LOBBY10_INTERIOR_START,
   east: [CORRIDOR_LEN + 1, 0, -Math.PI / 2],
   sprint: [0.6, 0, Math.PI / 2],
-  mithenge: [150, 1.15, -Math.PI / 2],
+  mithenge: [HENGE_VIEW_X, 0, -Math.PI / 2],
 };
 function walkThroughLobby7(pos) {
   // The capsule reaches a solid facade before its center reaches the sill.
@@ -1049,6 +1052,7 @@ function exitInterior() {
   setInside(false);
 }
 function enterCorridor(where = 'lobby7') {
+  if (where !== 'mithenge') mithengePreview = null;
   const start = corridorStarts[where];
   if (!start) return;
   if (player.riding) dismount();
@@ -1071,17 +1075,12 @@ function leaveCorridor(where) {
   } else if (e) { const s = findOpenSpot(e.x + e.ux * 9, e.z + e.uz * 9); teleport(s.x, s.z, Math.atan2(e.ux, e.uz)); cam.yaw = player.heading + Math.PI; }
 }
 function watchMIThenge() {
+  const preview = createHengePreview(now.y, sunPosition);
+  if (!preview) { toast('MIThenge', 'The approximate solar model could not find a preview window.'); return; }
   closeOverlays();
-  now.doy = 316; // November 12
-  let best = 16 * 60, bestA = -2;
-  for (let m = 14 * 60; m < 17.5 * 60; m += 0.5) {
-    const s = sunPosition(m, now.doy, now.dst); if (s.elev < 0.5) continue;
-    const hl = Math.hypot(s.dir.x, s.dir.z); const a = (s.dir.x / hl) * -0.898 + (s.dir.z / hl) * 0.44;
-    if (a > bestA) { bestA = a; best = m; }
-  }
-  settings.time = 'live'; gameMinutes = best - 2.5;
-  enterCorridor('mithenge'); cam.pitch = 0.05;
-  toast('MIThenge', 'November 12, just before sunset. Face west down the corridor and wait for it.', 7);
+  enterCorridor('mithenge'); cam.pitch = 0.015;
+  mithengePreview = preview; updateClock();
+  toast('MIThenge preview', 'Face west from Building 8. The real view is on the third floor; this one-level scene is a schematic simulation. Never stare at the real sun.', 9);
 }
 function findInteraction() {
   if (inside) {
@@ -1630,8 +1629,8 @@ function fmtClock(min) {
 let weatherOverride = null;
 function weatherKind() { if (weatherOverride) return weatherOverride; return resolvePrecipitation(weather.kind, settings.snow, settings.rain); }
 function updateClock() {
-  $('clock').textContent = fmtClock(gameMinutes);
-  $('weather').textContent = `${weatherKind()} · ${tempAt(weather, gameMinutes)}°F`;
+  $('clock').textContent = mithengePreview ? 'Preview · '+fmtClock(mithengePreview.clock) : fmtClock(gameMinutes);
+  $('weather').textContent = mithengePreview ? 'Clear sky · simulated November' : `${weatherKind()} · ${tempAt(weather, gameMinutes)}°F`;
 }
 
 // ------------------------------------------------------------------ minimap & big map
@@ -2058,7 +2057,7 @@ function renderPanel() {
         if (normalURL) history.replaceState(history.state, '', normalURL);
         settings.qualityChosen = true; saveSettings(); applyQuality();
       };
-      $('set-time').onchange = (e) => { settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
+      $('set-time').onchange = (e) => { mithengePreview = null; settings.time = e.target.value; saveSettings(); gameMinutes = startMinutes(); updateClock(); };
       $('set-night').value = String(settings.nightBrightness);
       $('set-night').onchange = (e) => { settings.nightBrightness = +e.target.value; saveSettings(); };
       $('set-snow').onchange = (e) => { settings.snow = e.target.value; saveSettings(); updateClock(); };
@@ -2120,7 +2119,7 @@ function renderPanel() {
         ['03', 'food', 'Free Food Run', 'Someone just posted to the free food list. Get there before it is gone, then the next post goes up somewhere else. Five in a row wins.', `Best <b>${fmtT(b.food)}</b>${b.foodMax ? ` · most grabbed ${b.foodMax}` : ''}`],
         ['08', 'bikeCircuit', 'Campus Bike Circuit', 'Ride west to east through Simmons Hall, the Student Center, Stata and the Media Lab. Mount your bike at the first marker to begin the timer. All four checkpoints require riding; use the map for navigation, not instant travel.', `Best <b>${fmtT(b.bikeCircuit)}</b>`],
         ['05', 'sprint', 'Infinite Sprint', 'Run the whole Infinite Corridor, Lobby 7 to Building 8: 251 meters of terrazzo. Dodge the students.', `Best <b>${fmtT(b.sprint)}</b>`],
-        ['06', 'mithenge', 'Watch MIThenge', 'Twice a year the setting sun lines up exactly with the Infinite Corridor. This jumps the clock to November 12 just before sunset and puts you in the hallway.', progress.ach.mithenge ? '<b>Seen it</b>' : 'Not seen yet'],
+        ['06', 'mithenge', 'Watch MIThenge', 'Twice a year the setting sun aligns with MIT’s third-floor corridor. Try a short clear-sky simulation from the Building 8 end; your normal clock resumes on exit.', progress.ach.mithenge ? '<b>Seen it</b>' : 'Not seen yet'],
         ['07', 'rats', 'Brass Rats', 'Class rings are hidden around campus, mostly on rooftops. Climb, explore, and collect them all. Open the Brass Rats journal for optional clues.', `<b>${rats.count}</b> of ${rats.total} found`],
         ['04', 'tim', 'Find Tim', 'Tim the Beaver is wandering around the Main Group. Find him and say hi.', progress.ach.tim ? '<b>Found</b>' : 'Not found yet'],
       ];
@@ -2446,7 +2445,9 @@ function renderScene(dt, view) {
   if (flight) skyFocus.set(camera.position.x, Math.min(32, camera.position.y), camera.position.z);
   else if (view === 'play' || view === 'customize') skyFocus.set(player.x, player.y, player.z);
   else skyFocus.set(world.greatDome?.cx || 0, 0, world.greatDome?.cz || 0);
-  const { night } = sky.update(gameMinutes, now, weatherKind(), settings.snow, skyFocus, camera, dt);
+  const sceneMinutes=mithengePreview?.clock ?? gameMinutes;
+  const sceneNow=previewNow(mithengePreview,now), sceneWeather=mithengePreview?'Clear':weatherKind();
+  const { night } = sky.update(sceneMinutes, sceneNow, sceneWeather, mithengePreview?'off':settings.snow, skyFocus, camera, dt);
   if (inside || world.bcsAtrium?.contains(camera.position)) sky.rain.visible = false;
   if (world.bcsAtrium?.contains(camera.position)) {
     sky.snow.visible = false;
@@ -2457,7 +2458,7 @@ function renderScene(dt, view) {
     sky.hemi.intensity = 1.84 - .24 * night;
   }
   world.setNight(night); nightLevel = night;
-  setWindowTime(gameMinutes);
+  setWindowTime(sceneMinutes);
   lighting.update(inside ? 0 : night, inside ? null : sky.lightDir);
   if (!inside) {
     const amb = flight ? camera.position : view === 'play' ? player : { x: camera.position.x, z: camera.position.z, y: 0 };
@@ -2468,7 +2469,7 @@ function renderScene(dt, view) {
     boats.update(dt, time);
     if (view === 'play') geese.update(dt, player, flight ? null : sfx);
     birds?.update(dt, time, amb, night); squirrels?.update(dt, amb);
-  } else { corridor.update(dt, time, player, sunPosition(gameMinutes, now.doy, now.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
+  } else { corridor.update(dt, time, player, sunPosition(sceneMinutes, sceneNow.doy, sceneNow.dst)); if (corridor.mithenge > 0.5 && state === 'play') unlock('mithenge'); }
   updateTim(dt);
   animateMarkers(time, view);
   const harpoonVisible = state === 'play' && harpoon.equipped;
@@ -2502,7 +2503,7 @@ function renderScene(dt, view) {
     R3.setSun(sd, inside ? 0 : low * facing * 0.85, _c3a.setRGB(1.0, 0.8 + 0.12 * THREE.MathUtils.smoothstep(e, 2, 20), 0.55 + 0.2 * THREE.MathUtils.smoothstep(e, 2, 20)));
   }
   windTime.value = time;
-  if (inside) corridor.windows.update(renderer, scene, landmarks, gameMinutes, weatherKind());
+  if (inside) corridor.windows.update(renderer, scene, landmarks, sceneMinutes, sceneWeather);
   R3.setScene(inside ? corridor.scene : scene);
   if (state === 'play') {
     audioT -= dt;
@@ -2542,6 +2543,7 @@ function loop(t) {
     perf.t = 0; perf.frames = 0; fpsAcc = 0; fpsN = 0;
   }
   sceneElapsed = Math.min(0.1, sceneElapsed + dt);
+  if (mithengePreview) mithengePreview = advanceHengePreview(mithengePreview,dt);
   if (settings.time === 'live') gameMinutes += dt / 60;
   else if (settings.time === 'cycle') gameMinutes += dt;
   if (state === 'play' && !flight && !overlay) {

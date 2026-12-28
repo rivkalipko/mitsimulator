@@ -2,6 +2,7 @@
 // per-piece colour/material refine them; everything else gets plausible variety from its type and location.
 import * as THREE from 'three';
 import { ashdownFacade } from './ashdown-facade.mjs';
+import { strattonFacade } from './stratton-facade.mjs';
 import { T, MAT, G } from './facade.js';
 
 const C = (h) => new THREE.Color(h);
@@ -201,6 +202,24 @@ export function specFor(src, b, i, ctx) {
       bayW: 0.94, floorH: b.wallTop - b.base, winW: 1, winH: 1,
       tint: 1, mcols: 1, mrows: 2, frame: '#737f79', wall: '#52665e',
       ground: G.SAME }, b, h3, i, true);
+  }
+  if (ref === 'W20') {
+    const tier = strattonFacade(src);
+    if (tier) {
+      const {role,...shape} = tier;
+      const glazed = role==='double-height' || role==='vestibule';
+      const upperRibbon = role==='upper-ribbon';
+      // Retain existing cornice, parapet and ground-floor policy (including
+      // its lobby) so no solid roof or pedestrian envelope changes.
+      const type = glazed?T.CURTAIN:upperRibbon?T.RIBBON:role==='service'?T.PLAIN:T.DEEP;
+      const mat = glazed?MAT.METAL:MAT.CONCRETE;
+      const result=finish({...MIT.W20,...shape,type,mat},b,h3,i,true);
+      // The documented clerestory directly above the heavy mass is not a
+      // generic blank low penthouse. Its complete single ribbon fits the
+      // surveyed 18.5–21 m wall interval, unlike typical clipped openings.
+      if(upperRibbon)return {...result,type:T.RIBBON,mat:MAT.CONCRETE};
+      return result;
+    }
   }
   if (ref === 'NW35') {
     const { role, ...wing } = ashdownFacade(src);
