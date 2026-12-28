@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ashdownAuditPlan } from './ashdown-facade.mjs';
 import { Acc, addBox, addFlatPoly, addWalls, clipHalf, gableFor, hash1, offsetRing, ringArea } from './world.js';
 import { campusBrickMaterial, exposedFaces } from './west-campus-buildings.js';
 import { BROWN_BUILDING, buildBrownBuilding, prepareBrownBuilding } from './north-vassar-brown.js';
@@ -477,25 +478,25 @@ function inward(f, corners) {
 
 function ashdown(s, f, src) {
   const courtyard = inward(f, [[-788,101],[-724,75]]);
-  const units = f.part.top - f.part.base;
-  if (src.mat === 'glass') {
+  const open = courtyard && f.L > 3.0 && f.low < .5;
+  const plan = ashdownAuditPlan(src, f.part.base, f.part.top, open);
+  if (plan.role === 'glass') {
     panel(s.skin,f,f.lo,f.hi,f.low,f.high,.01,C('#677374'));
-    glass(s,f,.06,f.L-.06,f.low+.10,f.high-.10,Math.max(1,Math.round(f.L/1.19)),Math.max(1,Math.round(units/2.86)),C('#54747c'),palette.silver,true);
+    glass(s,f,.06,f.L-.06,f.low+.10,f.high-.10,Math.max(1,Math.round(f.L/1.19)),plan.glassRows,C('#54747c'),palette.silver,true);
     return;
   }
-  if (src.mat === 'metal') {
-    metal(s, f, C(courtyard ? '#b8bfc1' : '#aeb7b8'), 1.25, false);
-    for (let u = Math.floor(f.lo / 1.23) * 1.23; u < f.hi; u += 1.23) panel(s.trim,f,u,u+.021,f.low,f.high,0.027,C('#9ea9ab'));
-    for (let y = 3.54; y < f.high; y += 3.11) stripe(s,f,y,y+.034,C('#929c9f'),.023);
+  if (plan.role === 'aluminum') {
+    metal(s, f, C(plan.wall).multiplyScalar(courtyard?1:.95), 1.25, false);
+    for (let u = Math.floor(f.lo / 1.23) * 1.23; u < f.hi; u += 1.23) panel(s.trim,f,u,u+.021,f.low,f.high,0.027,C('#aeb6b9'));
+    for (const y of plan.seamRows) stripe(s,f,y,y+.034,C('#a7afb1'),.023);
   } else brick(s, f, '#935d4b');
-  if (f.part.base > 10 || units < 4.45) return;
-  const open = courtyard && f.L > 3.0 && f.low < .5;
+  if (plan.rooftop) return;
   stripe(s,f,0,.28,palette.bottom);
-  if (open) glass(s,f,.12,f.L-.12,.49,Math.min(3.54,f.high), Math.max(1,Math.round(f.L/1.31)),2,C('#62766d'),C('#b6b7ab'),true);
-  punches(s, f, open ? [5.13,8.28,11.4,14.44,17.14] : [2.25,5.13,8.28,11.4,14.44,17.14], {
-    spacing:src.mat==='metal'?2.9:3.34,width:1.42,height:1.64,cols:2,rows:2,surround:C('#a4aca9'),
+  if (open) glass(s,f,.12,f.L-.12,.49,Math.min(plan.groundHead,f.high), Math.max(1,Math.round(f.L/1.31)),2,C('#62766d'),C('#b6b7ab'),true);
+  punches(s, f, plan.rows, {
+    spacing:plan.role==='aluminum'?2.9:3.34,width:1.42,height:1.64,cols:2,rows:2,surround:C(plan.frame),
   });
-  cap(s,f,f.part.top-.12,src.mat==='metal'?palette.silver:C('#967b6a'),.14);
+  cap(s,f,f.part.top-.12,plan.role==='aluminum'?palette.silver:C('#967b6a'),.14);
 }
 
 function townhouse(s, f) {
