@@ -1436,7 +1436,8 @@ export class World {
     apronMesh.name='Hockfield Court Koch-facing paved promenade';
     apronMesh.receiveShadow=true;this.group.add(apronMesh);
     this.roadMat = roadMat;
-    this.wetMaterials = [groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat, apronMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetMaterials = [groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetMaterials.push({material:apronMat,roughness:apronMat.roughness,asphalt:false});
     this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
