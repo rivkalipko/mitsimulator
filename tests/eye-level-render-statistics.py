@@ -17,14 +17,11 @@ def capture(p,label,out):
     for i in range(0,len(enc),3000):log('VISUAL '+label+' '+str(i//3000)+' '+enc[i:i+3000])
     log('SHOT '+label+' '+str(p.evaluate("() => ({player:[__sim.player.x,__sim.player.y,__sim.player.z],camera:__sim.camera.position.toArray(),yaw:__sim.cam.yaw,pitch:__sim.cam.pitch,quality:__sim.settings.quality,clock:__sim.gameMinutes})")))
 def run(p,url,out):
-    p.goto(url+'/?safe-graphics=1&debug&release=5c5951aa',wait_until='domcontentloaded',timeout=45000)
-    vis(p,'#title',100000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
+    p.add_init_script("localStorage.setItem('mitsim:settings',JSON.stringify({quality:'medium',qualityChosen:true,time:'noon',rain:'off',snow:'off',sound:false}))")
+    p.goto(url+'/?debug',wait_until='domcontentloaded',timeout=45000)
+    vis(p,'#title',180000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
     log('PUBLIC ACTUAL PLAY '+p.locator('#hud').inner_text()[:160])
-    p.locator('#btnSettings').click(timeout=30000);vis(p,'#panel');p.get_by_role('tab',name='Display').click(timeout=25000)
-    p.locator('#set-time').select_option('noon',timeout=20000)
-    p.locator('#set-rain').select_option('off',timeout=20000);p.locator('#set-snow').select_option('off',timeout=20000)
-    p.locator('#set-quality').select_option('medium',timeout=30000)
-    p.locator('#panelClose').click(timeout=60000);hid(p,'#panel')
+    assert p.evaluate("()=>__sim.world.quality==='medium'&&__sim.settings.quality==='medium'")
     p.keyboard.press('v');p.keyboard.press('x')
     def stats():
       return p.evaluate("""async()=>{const s=__sim,r=s.renderer,c=s.camera;const scene=s.scene??s.world.group.parent;
@@ -35,7 +32,7 @@ def run(p,url,out):
           let n=Math.min(g.index?.count??g.attributes.position.count,g.drawRange.count)/3*(o.isInstancedMesh?o.count:1);
           let key=o.name||o.parent?.name||'unnamed';rows.push({name:key,tri:Math.round(n),instances:o.count??1,shadow:o.castShadow,cull:o.frustumCulled,static:!o.isSkinnedMesh});
           let t=totals[key]??={n:0,tri:0};t.n++;t.tri+=n;
-        });return {render:{...r.info.render},memory:{...r.info.memory},topTriangles:rows.sort((a,b)=>b.tri-a.tri).slice(0,20),topGroups:Object.entries(totals).sort((a,b)=>b[1].n-a[1].n).slice(0,12),visibleCandidateCount:rows.length};
+        });return {render:{...r.info.render},memory:{...r.info.memory},worldQuality:s.world.quality,topTriangles:rows.sort((a,b)=>b.tri-a.tri).slice(0,20),topGroups:Object.entries(totals).sort((a,b)=>b[1].n-a[1].n).slice(0,12),visibleCandidateCount:rows.length};
       }""")
     frame(p);log('RENDER SPAWN '+str(stats()));capture(p,'perf-killian',out)
     p.locator('#btnMap').click(timeout=45000);vis(p,'#mapView')
