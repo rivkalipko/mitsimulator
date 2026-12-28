@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Acc, addBox, addFlatPoly, hash1, pip, projectedHeight } from './world.js';
 import { FacadeAcc, G, MAT, T } from './facade.js';
+import { STATA_FINISH } from './stata-finish.mjs';
 import { STATA_POINTS } from './stata-geometry.js';
 import { buildDreyfoosBays, dreyfoosBaySections } from './stata-dreyfoos-bays.js';
 
@@ -426,7 +427,7 @@ export function buildStataPassage(world) {
   addMesh(walls,'Board-formed returns and concrete soffit', { roughness:.86 });
   addMesh(sheets,'Folded metal entrance canopies and cantilevered bays', { roughness:.46, metalness:.27, side:THREE.DoubleSide });
   addMesh(canopySoffit,'Continuous rear canopy soffit', { roughness:.68, metalness:.18, side:THREE.DoubleSide });
-  addMesh(glazing,'Dreyfoos lobby and corridor glazing', { roughness:.32, metalness:.19 });
+  addMesh(glazing,'Dreyfoos lobby and corridor glazing', STATA_FINISH.glass);
   addMesh(trim,'Canopy framing, mullions and door hardware', { roughness:.57, metalness:.19 });
   addMesh(lights,'Recessed canopy lights', { emissive:0xffe3a0, emissiveIntensity:.31 }, false);
   finish();

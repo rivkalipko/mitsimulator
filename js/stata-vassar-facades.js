@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loftSection } from './stata-profiles.js';
-import { FacadeAcc, MAT, T } from './facade.js';
+import { FacadeAcc, MAT, T, makeFacadeMaterial } from './facade.js';
+import { stataFacadeFinish, STATA_FINISH } from './stata-finish.mjs';
 import { Acc, addBox } from './world.js';
 import { STATA_POINTS, STATA_WALL_PLANES } from './stata-geometry.js';
 
@@ -115,7 +116,7 @@ export function twinShells() {
   return shells;
 }
 
-function buildTwins(clad, caps, trim) {
+function buildTwins(clad, caps, trim, glazing) {
   const segments = twinSegments;
   for (const twin of twinCladding) {
     const { profile } = twin;
@@ -147,13 +148,13 @@ function buildTwins(clad, caps, trim) {
         const p = shellPoint(twin, section, angle);
         const outward = new THREE.Vector3(Math.cos(angle) / section[1], 0, Math.sin(angle) / section[2]).normalize();
         const yaw = Math.atan2(outward.x, outward.z), w = 1.29, h = 1.67;
-        const detail = (offset, width, height, depth, color) => {
-          addBox(trim, p.x + outward.x * offset, p.y, p.z + outward.z * offset, width, height, depth, yaw, color);
+        const detail = (offset, width, height, depth, color, target=trim) => {
+          addBox(target, p.x + outward.x * offset, p.y, p.z + outward.z * offset, width, height, depth, yaw, color);
         };
         detail(projection * .5 - .23, w, h, projection + .46, returnMetal);
         detail(projection + .009, w - .064, h - .064, .028, frame);
         detail(projection + .026, w - .15, h - .15, .025, seal);
-        detail(projection + .039, w - .204, h - .205, .023, glass[(row + i * 3) % glass.length]);
+        detail(projection + .039, w - .204, h - .205, .023, glass[(row + i * 3) % glass.length],glazing);
         detail(projection + .053, .055, h - .15, .032, frame);
       }
     }
@@ -182,8 +183,8 @@ function buildWindbreak(clad, solid) {
 }
 
 export function buildStataVassarFacades(world, group) {
-  const clad = new FacadeAcc(), caps = new Acc(), trim = new Acc();
-  buildTwins(clad, caps, trim);
+  const clad = new FacadeAcc(), caps = new Acc(), trim = new Acc(), glazing = new Acc();
+  buildTwins(clad, caps, trim, glazing);
   // The curved lower Twin pulls away from the straight edge of surveyed
   // terrace 1505. Close the exposed reveal up to the wall on that terrace.
   clad.quad([110.674,5.686,-246.851], [109.96,5.686,-247.72],
@@ -196,9 +197,10 @@ export function buildStataVassarFacades(world, group) {
   }
   const windbreak = buildWindbreak(clad, caps);
   for (const [acc, name, material] of [
-    [clad, 'Twins curved stainless steel façades', world.facadeMat],
+    [clad, 'Twins curved stainless steel façades', stataFacadeFinish(world.facadeMat,makeFacadeMaterial)],
     [caps, 'Twins roof caps and windbreak', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .62, metalness: .30 })],
     [trim, 'Twins fitted window boxes', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .44, metalness: .19 })],
+    [glazing, 'Twins fitted glazing', new THREE.MeshStandardMaterial({vertexColors:true,...STATA_FINISH.glass})],
   ]) {
     const mesh = new THREE.Mesh(acc.geometry(), material);
     mesh.name = name;
