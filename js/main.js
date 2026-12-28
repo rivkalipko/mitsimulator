@@ -2144,39 +2144,6 @@ function renderPanel() {
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
       else addRetryButton(foot, body);
-    } else if (panelTab === 'Campus tour') {
-      const journal = tourGuideRows(TOUR, progress.tour, campusDirectory(world, landmarks, CUSTOM_AREAS()), inside);
-      const nearby = nearbyTourStop(journal, player);
-      body.innerHTML = `<p style="margin:0">Explore in any order. Stops check off as you reach them. <span class="mono">${journal.count} / ${journal.total}</span></p>
-        <progress class="tour-progress" aria-label="Campus tour progress" max="${journal.total}" value="${journal.count}"></progress>
-        ${inside ? '<p class="muted">Leave the corridor to mark an outdoor destination.</p>' : ''}
-        ${nearby ? `<p class="muted"><b>Nearby unfinished stop:</b> ${esc(nearby.row.name)} · ${Math.round(nearby.distance)} m direct to approach <button class="btn small" data-tour-mark="${esc(nearby.row.id)}" aria-label="${esc(nearby.row.button + ': ' + nearby.row.name)}">${nearby.row.button}</button></p>` : ''}
-        <div class="tour">${journal.rows.map(row => `<article class="tour-stop"><div><b class="${row.done ? 'done' : ''}">${row.done ? '✓' : '○'} ${esc(row.name)}</b><small>${row.done ? 'Visited · ' : ''}${esc(row.hint)}</small></div><button class="btn small" data-tour-mark="${esc(row.id)}" aria-label="${esc(row.button + ': ' + row.name)}" ${row.canMark ? '' : 'disabled'}>${row.button}</button></article>`).join('')}</div>`;
-      body.querySelectorAll('[data-tour-mark]').forEach(button => {
-        button.onclick = () => {
-          const row = journal.rows.find(item => item.id === button.dataset.tourMark);
-          if (!row?.canMark || inside || state !== 'play') return;
-          const place = row.place;
-          closeOverlays();
-          openMap();
-          if (!$('mapView').hidden) selectDestination(place.x, place.z, place);
-        };
-      });
-    } else if (panelTab === 'Brass Rats') {
-      const rows = ratJournal(rats.list);
-      body.innerHTML = `<p style="margin:0">Collect hidden rings while exploring. Clues are optional; they never teleport you. <span class="mono">${rats.count} / ${rats.total}</span></p>
-        <progress class="tour-progress" aria-label="Brass Rat collection progress" max="${Math.max(1, rats.total)}" value="${rats.count}"></progress>
-        <div class="tour">${rows.map(row => `<article class="tour-stop"><div><b class="${row.found ? 'done' : ''}">${row.found ? '✓ Found' : '○ Hidden'} · Ring ${row.index}</b><small>${esc(row.category)}${row.found ? ' · ' + esc(row.clue) : ''}</small></div>${row.found ? '' : `<button class="btn small" data-rat-clue="${esc(row.id)}" aria-label="Reveal clue for ring ${row.index}">Reveal clue</button>`}</article>`).join('')}</div>`;
-      body.querySelectorAll('[data-rat-clue]').forEach(button => {
-        button.onclick = () => {
-          const row = rows.find(item => item.id === button.dataset.ratClue);
-          if (!row || row.found) return;
-          const hint = button.parentElement.querySelector('small');
-          hint.textContent = row.category + ' · ' + row.clue;
-          button.textContent = 'Clue revealed';
-          button.setAttribute('aria-label', 'Clue revealed for ring ' + row.index);
-        };
-      });
     } else if (panelTab === 'Field guide') {
       const directory = campusDirectory(world, landmarks, []);
       const stateAt = stop => {
@@ -2226,6 +2193,39 @@ function renderPanel() {
           if(!place)return;
           closeOverlays();openMap();
           if(!$('mapView').hidden)selectDestination(place.x,place.z,place);
+        };
+      });
+    } else if (panelTab === 'Campus tour') {
+      const journal = tourGuideRows(TOUR, progress.tour, campusDirectory(world, landmarks, CUSTOM_AREAS()), inside);
+      const nearby = nearbyTourStop(journal, player);
+      body.innerHTML = `<p style="margin:0">Explore in any order. Stops check off as you reach them. <span class="mono">${journal.count} / ${journal.total}</span></p>
+        <progress class="tour-progress" aria-label="Campus tour progress" max="${journal.total}" value="${journal.count}"></progress>
+        ${inside ? '<p class="muted">Leave the corridor to mark an outdoor destination.</p>' : ''}
+        ${nearby ? `<p class="muted"><b>Nearby unfinished stop:</b> ${esc(nearby.row.name)} · ${Math.round(nearby.distance)} m direct to approach <button class="btn small" data-tour-mark="${esc(nearby.row.id)}" aria-label="${esc(nearby.row.button + ': ' + nearby.row.name)}">${nearby.row.button}</button></p>` : ''}
+        <div class="tour">${journal.rows.map(row => `<article class="tour-stop"><div><b class="${row.done ? 'done' : ''}">${row.done ? '✓' : '○'} ${esc(row.name)}</b><small>${row.done ? 'Visited · ' : ''}${esc(row.hint)}</small></div><button class="btn small" data-tour-mark="${esc(row.id)}" aria-label="${esc(row.button + ': ' + row.name)}" ${row.canMark ? '' : 'disabled'}>${row.button}</button></article>`).join('')}</div>`;
+      body.querySelectorAll('[data-tour-mark]').forEach(button => {
+        button.onclick = () => {
+          const row = journal.rows.find(item => item.id === button.dataset.tourMark);
+          if (!row?.canMark || inside || state !== 'play') return;
+          const place = row.place;
+          closeOverlays();
+          openMap();
+          if (!$('mapView').hidden) selectDestination(place.x, place.z, place);
+        };
+      });
+    } else if (panelTab === 'Brass Rats') {
+      const rows = ratJournal(rats.list);
+      body.innerHTML = `<p style="margin:0">Collect hidden rings while exploring. Clues are optional; they never teleport you. <span class="mono">${rats.count} / ${rats.total}</span></p>
+        <progress class="tour-progress" aria-label="Brass Rat collection progress" max="${Math.max(1, rats.total)}" value="${rats.count}"></progress>
+        <div class="tour">${rows.map(row => `<article class="tour-stop"><div><b class="${row.found ? 'done' : ''}">${row.found ? '✓ Found' : '○ Hidden'} · Ring ${row.index}</b><small>${esc(row.category)}${row.found ? ' · ' + esc(row.clue) : ''}</small></div>${row.found ? '' : `<button class="btn small" data-rat-clue="${esc(row.id)}" aria-label="Reveal clue for ring ${row.index}">Reveal clue</button>`}</article>`).join('')}</div>`;
+      body.querySelectorAll('[data-rat-clue]').forEach(button => {
+        button.onclick = () => {
+          const row = rows.find(item => item.id === button.dataset.ratClue);
+          if (!row || row.found) return;
+          const hint = button.parentElement.querySelector('small');
+          hint.textContent = row.category + ' · ' + row.clue;
+          button.textContent = 'Clue revealed';
+          button.setAttribute('aria-label', 'Clue revealed for ring ' + row.index);
         };
       });
     } else {
