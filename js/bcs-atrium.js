@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, hash1, pip } from './world.js';
+import { atriumLiftNear, atriumExitNear } from './bcs-atrium-navigation.mjs';
 import { BRAIN_VIEW, brainNodes } from './bcs-anamorph.mjs';
 import { textTexture } from './textures.js';
 import { drawAtriumMap, atriumMapLevel, atriumMapHeading } from './bcs-atrium-map.mjs';
@@ -24,10 +25,11 @@ function destination(x, z, y, yaw, pitch) {
 }
 function access() {
   const hall = destination(2, 6.6, 0, Math.PI+.28, -.18);
-  const lookout = destination(-9, -6.6, gallery, .63, .13);
-  const lobby = destination(-9, -9, 0, .44, .02);
+  const lookout = destination(-9, -8.95, gallery, .63, .13);
+  const lobby = destination(-9, -8.95, 0, .44, .02);
   return {
     room,
+    guideTarget:'lift',
     contains(p) {
       return p.y >= atriumLevel-.08 && p.y < 35.28 && pip(p.x,p.z,room);
     },
@@ -36,19 +38,19 @@ function access() {
     },
     drawMinimap(g,w,h,p) {
       const [x,y,z]=local([p.x,p.y,p.z]);
-      drawAtriumMap(g,w,h,{x,y,z,heading:atriumMapHeading(p.heading,theta)});
+      drawAtriumMap(g,w,h,{x,y,z,heading:atriumMapHeading(p.heading,theta),guideTarget:this.guideTarget});
     },
     interaction(p) {
       const door = this.entrance;
-      if (Math.abs(p.y-door.level)<.7 && Math.hypot(p.x-door.x,p.z-door.z)<3.35)
-        return { text:'Enter the Building 46 atrium', to:hall, title:'Building 46 · Atrium', hint:'Stairs and elevator to your left. Exit behind you.' };
+      if (door && Math.abs(p.y-door.level)<.7 && Math.hypot(p.x-door.x,p.z-door.z)<3.35)
+        return { text:'Enter the Building 46 atrium', to:hall, guideTarget:'lift', title:'Building 46 · Atrium', hint:'Follow the minimap’s dashed line to the lift. E at the lift takes you to Floor 4.' };
       if (!this.contains(p)) return;
       const [x,y,z] = local([p.x,p.y,p.z]);
-      if (y<1 && z>8 && Math.abs(x)<3.4)
-        return { text:'Exit to Vassar Street', to:door, title:'Vassar Street', hint:'Picower Institute entrance' };
-      if (Math.abs(x+9)<2.3 && z < -9.65) {
-        if (y < 1) return { text:'Take the elevator to Floor 4', to:lookout, title:'Atrium gallery', hint:'The elevator behind you returns to Floor 3.' };
-        if (Math.abs(y-gallery)<1) return { text:'Return to Floor 3', to:lobby, title:'Atrium', hint:'The Vassar Street exit is across the hall.' };
+      if (atriumExitNear(x,y,z))
+        return { text:'Exit to Vassar Street', to:door, guideTarget:'lift', title:'Vassar Street', hint:'Picower Institute entrance' };
+      if (atriumLiftNear(x,y,z)) {
+        if (y < 1) return { text:'Take the elevator to Floor 4', to:lookout, guideTarget:'lift', title:'Atrium gallery', hint:'Press E in the lift lobby to return to Floor 3.' };
+        if (Math.abs(y-gallery)<1) return { text:'Return to Floor 3', to:lobby, guideTarget:'exit', title:'Atrium', hint:'The green exit marker is toward Vassar Street.' };
       }
     },
 
