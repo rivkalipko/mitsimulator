@@ -19,18 +19,21 @@ export function createPhotoCapture(canvas, urls, report) {
     report('pending', null);
     return true;
   }
-  function afterRender() {
+  function afterRender(frameMetadata) {
     if (!pending) return;
     pending = false;
     busy = true;
     const token = generation;
+    let metadata;
+    try { metadata = frameMetadata?.(); } catch { /* normal photo still works */ }
     function done(blob) {
       if (token !== generation) return;
       busy = false;
       if (!blob) { report('error', null); return; }
       try {
         url = urls.createObjectURL(blob);
-        report('ready', url);
+        if (metadata === undefined) report('ready', url);
+        else report('ready', url, metadata);
       } catch { report('error', null); }
     }
     try { canvas.toBlob(done, 'image/png'); }
