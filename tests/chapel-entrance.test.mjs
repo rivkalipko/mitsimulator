@@ -21,9 +21,11 @@ const three = new SyntheticModule(['Color','SRGBColorSpace'], function() {
 });
 const module = new SourceTextModule(readFileSync(new URL('../js/specs.js', import.meta.url),'utf8'));
 const ashdown = new SourceTextModule(readFileSync(new URL('../js/ashdown-facade.mjs', import.meta.url),'utf8'));
+const stratton = new SourceTextModule(readFileSync(new URL('../js/stratton-facade.mjs', import.meta.url),'utf8'));
 await module.link(specifier => {
   if (specifier === 'three') return three;
   if (specifier === './ashdown-facade.mjs') return ashdown;
+  if (specifier === './stratton-facade.mjs') return stratton;
   if (specifier === './facade.js') return facade;
   throw new Error('Unexpected spec module: '+specifier);
 });
@@ -58,4 +60,20 @@ test('actual chapel drum remains clinker brick with low arcade, identical trim',
   const g=specFor(v,geometry(v),0,ctx);
   assert.equal(s.parapet,g.parapet);
   assert.equal(s.cornice,g.cornice);
+});
+
+test('actual generic selector uses W20 mapped glass and concrete treatments without modifying part geometry',()=>{
+  const rows=data.B.filter(b=>b.ref==='W20');
+  const specs=rows.map(p=>{
+    const b={...geometry(p),base:p.m??0},before={...b};
+    const s=specFor(p,b,1,ctx);
+    assert.deepEqual(b,before);
+    assert.equal(s.parapet,.9);
+    assert.equal(s.cornice,.3);
+    return s;
+  });
+  assert.deepEqual(specs.map(s=>s.type),[T.DEEP,T.CURTAIN,T.RIBBON,T.CURTAIN,T.DEEP,T.PLAIN,T.PLAIN]);
+  assert.deepEqual(specs.map(s=>s.mat),[MAT.CONCRETE,MAT.METAL,MAT.CONCRETE,MAT.METAL,MAT.CONCRETE,MAT.SMOOTH,MAT.SMOOTH]);
+  assert.equal(specs[1].ground,G.LOBBY);
+  assert.equal(specs[2].ground,G.SAME);
 });
