@@ -108,7 +108,7 @@ export function campusLighting(world, landmarks, trees, renderer) {
   const gd = world.greatDome;
   const architectural = new Set();
   if (gd && landmarks.courtFrame && landmarks.massAveFrame) {
-    for (const m of [world.facadeMat, world.trimMat, landmarks.stoneMaterial, landmarks.lobbyStoneMaterial]) if(m)architectural.add(m);
+    for (const m of [world.facadeMat, world.trimMat, landmarks.stoneMaterial, landmarks.lobbyStoneMaterial, landmarks.lobbyStairMaterial]) if(m)architectural.add(m);
     uniforms.uDome = { value: new THREE.Vector4(gd.cx, gd.cz, gd.wallTop, landmarks.courtWidth / 2 + 3) };
     uniforms.uCourt = { value: landmarks.courtFrame };
     uniforms.uMassAve = { value: landmarks.massAveFrame };
