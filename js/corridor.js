@@ -11,6 +11,8 @@ import { updateCorridorShadow } from './corridor-shadow.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
+import { UAC_FRONTAGE, isUacFrontage } from './uac-frontage-layout.mjs';
+import { buildUacFrontage } from './uac-frontage.js';
 
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
@@ -209,10 +211,12 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
       const rot=s>0?Math.PI:0;
       // The display cabinets occupy shallow recesses in the wall. Give the
       // glass an actual back, sill and shelves visible between the mullions.
-      const cases = a<100 ? [] : s<0 ? [[152,159],[206,215]] : [[206,215]];
+      const advising = isUacFrontage(a,b,s);
+      const cases = advising ? [[UAC_FRONTAGE.left,UAC_FRONTAGE.right]] : a<100 ? [] : s<0 ? [[152,159],[206,215]] : [[206,215]];
       let start=a;
       for (const [left,right] of cases) {
         wallX(start,left,z,-s);
+        if(advising) { buildUacFrontage(scene,{floor,ceil,wallX,add}); start=right; continue; }
         const width=right-left, center=(right+left)/2, museum=left<180;
         box(back,center,H/2,face(-.55),width,H,.05);
         for (const edge of [left,right]) box(enamel,edge,H/2,face(-.275),.08,H,.58);
