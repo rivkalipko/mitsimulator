@@ -1,5 +1,6 @@
 import { bexleyLandform } from './bexley-landform.mjs';
 import { hockfieldPavers } from './hockfield-pavers.mjs';
+import { HOCKFIELD_NORTH_APRON, HOCKFIELD_NORTH_LEVEL } from './hockfield-north-apron.mjs';
 import { seawallPanels } from './cambridge-seawall.mjs';
 import { applySnowCover, snowCoverAfter } from './snow-cover.mjs';
 import { nearestBuildingInCells } from './nearest-building.mjs';
@@ -1419,8 +1420,23 @@ export class World {
       if (a === walks) mesh.name = 'Mapped concrete footways';
       mesh.receiveShadow = true; this.group.add(mesh);
     }
+    // Fill the broad Koch-facing paved promenade omitted by narrow centerline
+    // ribbons. Keep the exact existing footway height; a dedicated low-normal
+    // material avoids making the photographed flat gray paving look embossed.
+    const northApron=new Acc(true,GT.hockfieldPavers.size);
+    addFlatPoly(northApron,HOCKFIELD_NORTH_APRON,null,HOCKFIELD_NORTH_LEVEL,C('#f1efeb'));
+    const apronGeometry=northApron.geometry();
+    this.lawnPlacement.addGround(apronGeometry,true);
+    const apronMat=new THREE.MeshStandardMaterial({
+      map:GT.hockfieldPavers.map,normalMap:GT.hockfieldPavers.normalMap,
+      normalScale:new THREE.Vector2(.2,.2),vertexColors:true,roughness:.92,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-9,
+    });
+    const apronMesh=new THREE.Mesh(apronGeometry,apronMat);
+    apronMesh.name='Hockfield Court Koch-facing paved promenade';
+    apronMesh.receiveShadow=true;this.group.add(apronMesh);
     this.roadMat = roadMat;
-    this.wetMaterials = [groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetMaterials = [groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat, apronMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
     this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
@@ -1789,6 +1805,7 @@ export class World {
       if(survey){g.fillStyle=g.strokeStyle;for(const tri of massAveStripTriangles(survey,p=>p.westEdge,p=>p.eastEdge))poly(tri);continue;}
       g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke();
     }
+    g.fillStyle='#f1ede6';poly(HOCKFIELD_NORTH_APRON);g.fill();
     drawHarvardBridgeMap(g, this.bridge, BRIDGE_DECK, BRIDGE_WALK, BRIDGE_CURB);
     this.site?.drawMap(g);
     g.strokeStyle = '#a09788'; g.lineWidth = 1.8; g.beginPath();
