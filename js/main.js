@@ -1,3 +1,4 @@
+import { CORRIDOR_STOPS, corridorGuideStep, corridorStop, drawCorridorMap } from './corridor-map.mjs';
 import { DEMOS, breakerDemoNear, demoReading, drawBreakerDemo } from './breaker-demo.mjs';
 import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
@@ -177,7 +178,7 @@ let nightLevel = 0; const _v3a = new THREE.Vector3(), _c3a = new THREE.Color();
 const player = { x: 0, y: 0, z: 0, vx: 0, vz: 0, vy: 0, heading: Math.PI, onGround: true, climbing: false, swimming: false, gliding: false, riding: false, jumps: 0, wall: null, wallT: -1, speed: 0, airT: 0, climbStartY: 0 };
 const cam = { yaw: 0, pitch: -0.115, dist: 6.5, cur: 6.5, fp: false, followForward: false, lastLook: -10, presets: [6.5, 11, 3.6] };
 let spawn = { x: 0, z: 0, heading: Math.PI }, killian = { x: 0, z: 0 }, axis = { x: 0.218, z: 0.976 };
-let waypoint = null;
+let waypoint = null, corridorGuide = null;
 
 // ------------------------------------------------------------------ boot
 function setLoad(fraction, text) {
@@ -993,7 +994,7 @@ const pickDialogue = createDialoguePicker(LINES);
 let mithengePreview = null;
 function setInside(v) {
   if (v) stowHarpoon();
-  else mithengePreview = null;
+  else { mithengePreview = null; corridorGuide = null; }
   inside = v;
   (v ? corridor.scene : scene).add(person.root);
   R3.setScene(v ? corridor.scene : scene);
@@ -1645,13 +1646,7 @@ function updateClock() {
 function drawMinimap() {
   const g = miniContext, W = miniCanvas.width, H = miniCanvas.height;
   if (inside) {
-    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#e8e2d4'; g.fillRect(0, 0, W, H);
-    const sx = (W - 20) / (CORRIDOR_LEN + 20), ox = 10 + 12 * sx, cy = H / 2;
-    g.fillStyle = '#b9ae96'; g.fillRect(ox, cy - 4, CORRIDOR_LEN * sx, 8);
-    g.fillRect(ox - 12 * sx, cy - 11 * sx * 1.6, 34 * sx, 22 * sx * 1.6); g.fillRect(ox + 98 * sx, cy - 6 * sx * 1.6, 26 * sx, 20 * sx * 1.6);
-    g.fillStyle = '#16181c'; g.font = `600 ${10 * W / 176}px "IBM Plex Sans", sans-serif`; g.textAlign = 'center';
-    g.fillText('Lobby 7', ox + 5 * sx, cy - 26 * W / 176); g.fillText('Lobby 10', ox + 111 * sx, cy + 30 * W / 176); g.fillText('Bldg 8', ox + CORRIDOR_LEN * sx - 6, cy - 14 * W / 176);
-    g.fillStyle = '#a31f34'; g.beginPath(); g.arc(ox + player.x * sx, cy + player.z * sx * 1.6, 5 * W / 176, 0, TAU); g.fill();
+    drawCorridorMap(g,W,H,player,timedTravelLocked(run)?null:corridorGuide,true);
     return;
   }
   if (world.bcsAtrium?.contains(player)) {
@@ -1727,7 +1722,11 @@ function selectDestination(x, z, place) {
 }
 function openMap() {
   if (state !== 'play' || !$('mapView').hidden) return;
-  if (inside) { toast('Map', 'The campus map is for outdoors. Head out through Lobby 7, Memorial Lobby, or the Building 8 doors.'); return; }
+  if (inside) {
+    if (timedTravelLocked(run)) { toast('Indoor map', 'The indoor map is unavailable during timed activities.'); return; }
+    if (flight || photo) { toast('Indoor map', 'Return to normal walking mode to use the indoor map.'); return; }
+    openPanel('corridorMap'); return;
+  }
   stowHarpoon();
   document.exitPointerLock?.();
   mapFocus.remember();
@@ -1961,6 +1960,16 @@ let wpMarker = null;
 // own position: the student remains standing where flight started.
 function updateWaypointGuide() {
   const walkGuide = $('waypointGuide'), flyGuide = $('flightWaypointGuide');
+  if(inside&&corridorGuide&&!photo&&!overlayOpen()&&state==='play'&&!timedTravelLocked(run)){
+    const route=corridorGuideStep(player,corridorGuide);
+    const bearing=route&&waypointBearing(player,route.next,cam.yaw);
+    walkGuide.hidden=!bearing;flyGuide.hidden=true;
+    if(!bearing)return;
+    const arrow=walkGuide.querySelector('.wp-arrow');arrow.hidden=route.metres<2;arrow.style.transform='rotate('+bearing.angle+'rad)';
+    walkGuide.querySelector('.wp-name').textContent=route.target.name;
+    walkGuide.querySelector('.wp-detail').textContent=route.metres<2?'At destination · '+route.target.detail:waypointDistance(route.metres)+' modeled walk · '+(bearing.near?'Continue to bend':bearing.direction);
+    return;
+  }
   const view = waypoint && !inside && !photo && !overlayOpen() && state === 'play';
   walkGuide.hidden = !(view && !flight);
   flyGuide.hidden = !(view && flight);
@@ -1999,9 +2008,9 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Passport', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
+  const tabs = { corridorMap:[], breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Passport', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
-  $('panelTitle').textContent = { breaker:'Breakerspace · 8-102', settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
+  $('panelTitle').textContent = { corridorMap:'Infinite Corridor map', breaker:'Breakerspace · 8-102', settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
   $('panel').hidden = false; renderPanel();
   panelFocus.enter();
@@ -2031,7 +2040,21 @@ const fmtT = s => s ? formatRunTime(s) : '—';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const body = $('panelBody'), foot = $('panelFoot'); foot.innerHTML = '';
-  if (panelKind === 'breaker') {
+  if (panelKind === 'corridorMap') {
+    body.innerHTML='<p>Choose a modeled destination. Follow the marked route on your minimap; no instant travel.</p><canvas id="corridorMapCanvas" width="720" height="320" role="img" aria-label="Schematic map of the Infinite Corridor buildings 7, 3, 10, 4 and 8" style="width:100%;height:auto;border-radius:8px"></canvas><div id="corridorMapStops"></div><p class="muted" style="font-size:12px">Game layout only, not a real-world safety or accessibility map. <a href="https://web.mit.edu/planning/www/mithenge.html" target="_blank" rel="noopener noreferrer">MIT Infinite Corridor</a></p>';
+    const view=$('corridorMapCanvas');drawCorridorMap(view.getContext('2d'),view.width,view.height,player,corridorGuide);
+    $('corridorMapStops').innerHTML=CORRIDOR_STOPS.map(stop=>{
+      const route=corridorGuideStep(player,stop.id);
+      return `<div class="row"><span>${stop.name}<small>${stop.detail} · ${route?Math.round(route.metres)+' m modeled walk':'No clear modeled route from here'}</small></span><button class="btn small ${corridorGuide===stop.id?'primary':''}" data-corridor-stop="${stop.id}" ${route?'':'disabled'}>${corridorGuide===stop.id?'Marked':'Mark'}</button></div>`;
+    }).join('');
+    $('corridorMapStops').querySelectorAll('[data-corridor-stop]').forEach(btn=>btn.onclick=()=>{
+      if (!inside || timedTravelLocked(run)) return;
+      corridorGuide=btn.dataset.corridorStop;closeOverlays();toast('Indoor route',corridorStop(corridorGuide).name+' marked on minimap.');
+    });
+    foot.innerHTML='<button class="btn" id="corridorMapClear">Clear mark</button><button class="btn primary" id="corridorMapReturn">Return to corridor</button>';
+    $('corridorMapClear').onclick=()=>{corridorGuide=null;renderPanel();$('corridorMapClear').focus();};
+    $('corridorMapReturn').onclick=closeOverlays;
+  } else if (panelKind === 'breaker') {
     const demo=DEMOS.find(d=>d.tab===panelTab)||DEMOS[0];
     body.innerHTML=`<h3>${demo.title}</h3><p>${demo.summary}</p><canvas id="breakerDemoCanvas" width="640" height="350" role="img" aria-label="Illustrative ${demo.title} diagram" style="width:100%;height:auto;border-radius:8px;background:#20282b"></canvas>
       <label class="row"><span>${demo.control}</span><input id="breakerDemoRange" type="range" min="${demo.min}" max="${demo.max}" step="${demo.step}" value="${demo.default}"></label>
