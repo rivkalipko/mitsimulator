@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { STATA_FINISH } from './stata-finish.mjs';
 import { Acc, hash1 } from './world.js';
 import { STATA_POINTS, STATA_TRIANGLES, STATA_WALL_PLANES } from './stata-geometry.js';
 
@@ -123,7 +124,7 @@ export function buildStataEastFacades(group) {
   for (const plane of [...collierGlass, ...hockfieldGlass]) curtainWall(plane, glazing, trim);
   foldedCanopies(roof, trim);
   const layers = [
-    ['Collier and Hockfield curtain walls', glazing, { roughness: .31, metalness: .19 }],
+    ['Collier and Hockfield curtain walls', glazing, STATA_FINISH.glass],
     ['Collier and Hockfield doors and mullions', trim, { roughness: .46, metalness: .30 }],
     ['Folded Collier and Hockfield entrance canopies', roof, { roughness: .51, metalness: .31 }],
   ];

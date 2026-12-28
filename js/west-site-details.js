@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addWalls, hash1, pip } from './world.js';
 import { campusBrickMaterial, exposedFaces, openingFitsFace } from './west-campus-buildings.js';
 import { textTexture } from './textures.js';
+import { STRATTON_STEP_LEVEL, strattonFrontStep, strattonStepTones, strattonStepCourses, strattonStoneUV, strattonStoneTile } from './stratton-step-surfaces.mjs';
 
 const westgateStopRef = 'Tang/Westgate Shuttle Stop';
 export const WEST_SITE_REFS = ['W20', 'W51', westgateStopRef];
@@ -103,27 +104,43 @@ function glazing(acc,m,f,u0,u1,y0,y1,count,v,intermediate=0,baseTint=glass) {
   for(const [low,high] of [[y0,y0+0.045],[y1-0.045,y1]]) box(m,f,u0+0.037,u1-0.037,v-0.042,v+0.020,low,high,metal);
 }
 
+// Stone tread and riser geometry is deliberately separate from tiled
+// plaza concrete. In-plane texture coordinates are assigned once at mesh
+// creation; the tops retain the exact existing walk-surface elevations.
+function studStep(m,f,u0,u1,v0,v1,base,y,k) {
+  const {tread,riser}=strattonStepTones(k);
+  const tones={tread:color('#bdb8b0').multiplyScalar(tread),riser:color('#b2aea6').multiplyScalar(riser)};
+  const ring=rect(f,u0,u1,v0,v1);
+  addWalls(m.studStone,ring,base,y,tones.riser,1);
+  addFlatPoly(m.studStone,ring,null,y,tones.tread);
+  // Restrained segment joints, tiny enough not to change collision or
+  // pedestrian support. Avoid dark cross-wise tiled grid at every tread.
+  const joints=strattonStepCourses(u0,u1);
+  for(let i=1;i<joints.length;i++) {
+    const c=joints[i].a;
+    addFlatPoly(m.studStone,rect(f,c-.003,c+.003,v0+.008,v1-.008),null,y+.0007,tones.riser);
+  }
+  return ring;
+}
+
 function studFront(world,m) {
   // The broad forecourt reaches the glass ground floor in six shallow granite treads.
-  const land=0.96;
+  const land=STRATTON_STEP_LEVEL;
   const inner=rect(stud,0.65,79.85,-4.65,3.14);
   slab(m.ground,inner,0.015,land,paving);
   walkable(world,inner,land);
   for(let k=0;k<6;k++) {
-    const start=3.14+k*0.52,y=land-0.145*(k+1);
-    const r=rect(stud,0.65,79.85,start,start+0.52);
-    slab(m.ground,r,0.015,y,k%3===2?granite:paving);
+    const start=3.14+k*0.52,y=strattonFrontStep(land,k);
+    const r=studStep(m,stud,.65,79.85,start,start+.52,.015,y,k);
     walkable(world,r,y);
-    if(k<5) box(m.trim,stud,0.67,79.83,start+0.42,start+0.454,y-0.007,y+0.004,granite);
   }
   const stairApron=rect(stud,22.8,60.0,3.14,5.04);
   slab(m.ground,stairApron,0.016,land,paving); walkable(world,stairApron,land);
   // Continue the broad steps around the projecting apron. Otherwise the
   // first step down crosses four risers at once at the foot of each flight.
   for (let k=0; k<6; k++) {
-    const v=5.04+k*.42, ring=rect(stud,22.45,60.43,v,v+.42);
-    const y=land-.145*(k+1);
-    slab(m.ground,ring,.015,y,k%3===2?granite:paving);
+    const v=5.04+k*.42, y=strattonFrontStep(land,k);
+    const ring=studStep(m,stud,22.45,60.43,v,v+.42,.015,y,k);
     walkable(world,ring,y);
   }
   const ramp=rect(stud,-3.26,0.65,-4.65,6.26);
@@ -147,9 +164,8 @@ function studFront(world,m) {
     slab(m.ground,sideLand,0.02,land,paving); walkable(world,sideLand,land);
   }
   for(let k=0;k<6;k++) {
-    const end=-2.04-k*0.49,y=land-0.145*(k+1);
-    const ring=rect(east,0.9,47.35,end-0.49,end);
-    slab(m.ground,ring,0.016,y,paving); walkable(world,ring,y);
+    const end=-2.04-k*.49,y=strattonFrontStep(land,k);
+    const ring=studStep(m,east,.9,47.35,end-.49,end,.016,y,k); walkable(world,ring,y);
   }
 
   // Twin stair flights reach the glass stair lobby and the connecting second-level terrace.
@@ -205,8 +221,8 @@ function stratton(world,m,group) {
   const canopy=parts.find(p=>p.base>9&&p.base<12&&p.area>3000);
   const body=parts.find(p=>p.base<1&&p.area>2500);
   const spine=parts.find(p=>p.base<1&&p.area<80&&p.top>8);
-  const lobbyGlass=color('#404b51');
-  const ribbonGlass=color('#3c4a55');
+  const lobbyGlass=color('#5b6466');
+  const ribbonGlass=color('#4b575a');
   const fasciaTop=3.41, upperRecess=-0.20;
   for(const f of exposedFaces(world,parts,'W20')) {
     const {part:p,lo,hi,low,high}=f;
@@ -215,7 +231,7 @@ function stratton(world,m,group) {
         panel(m.stone,f,lo,hi,low,Math.min(high,1.44),concrete);
         const a=lo+0.12,b=hi-0.12,y0=Math.max(low,1.44),y1=Math.min(high,2.79);
         panel(m.stone,f,lo,hi,y0,y1,concreteJoint,-0.064);
-        glazing(m.glass,m.trim,f,a,b,y0,y1,Math.max(1,Math.round((b-a)/2.6)),0.003,0,lobbyGlass);
+        glazing(m.studGlass,m.trim,f,a,b,y0,y1,Math.max(1,Math.round((b-a)/2.6)),0.003,0,lobbyGlass);
         // The terrace cuts this face at 3.20 m, within the fascia rather than at its top.
         panel(m.stone,f,lo,hi,Math.max(low,2.79),Math.min(high,fasciaTop),paleConcrete);
         if(high>=fasciaTop) m.stone.quad(point(f,lo,0,fasciaTop),point(f,hi,0,fasciaTop),
@@ -229,7 +245,7 @@ function stratton(world,m,group) {
           const a=lo+i*spacing,b=a+spacing;
           box(m.stone,f,a,a+Math.min(0.64,spacing*0.34),-0.42,0.10,b0,b1,paleConcrete);
           const l=a+Math.min(.67,spacing*.38),r=b-(i===count-1?0.35:0.03);
-          glazing(m.glass,m.trim,f,l,r,b0,b1,Math.max(1,Math.round((r-l)/2.32)),-0.12,6.02,lobbyGlass);
+          glazing(m.studGlass,m.trim,f,l,r,b0,b1,Math.max(1,Math.round((r-l)/2.32)),-0.12,6.02,lobbyGlass);
           if(i===count-1) box(m.stone,f,Math.max(a,b-.36),b,-0.42,0.10,b0,b1,concrete);
         }
       }
@@ -238,7 +254,7 @@ function stratton(world,m,group) {
       panel(m.stone,f,lo,hi,low,Math.min(high,seamLow),paleConcrete);
       const y0=Math.max(low,seamLow),y1=Math.min(high,seamHigh);
       panel(m.stone,f,lo,hi,y0,y1,concreteJoint,-0.12);
-      glazing(m.glass,m.trim,f,lo+0.04,hi-0.04,y0,y1,Math.max(1,Math.round((hi-lo)/2.96)),-0.056,0,ribbonGlass);
+      glazing(m.studGlass,m.trim,f,lo+0.04,hi-0.04,y0,y1,Math.max(1,Math.round((hi-lo)/2.96)),-0.056,0,ribbonGlass);
       const panelLow=Math.max(low,seamHigh);
       panel(m.stone,f,lo,hi,panelLow,high,concreteJoint,-0.028);
       const count=Math.max(1,Math.round((hi-lo)/1.34)),stride=(hi-lo)/count;
@@ -261,7 +277,7 @@ function stratton(world,m,group) {
       for(const [bottom,top,pitch,transom] of [[1.28,3.17,1.80,0],[4.10,10.46,1.76,7.14]]) {
         const y0=Math.max(low,bottom),y1=Math.min(high,top);
         panel(m.stone,f,lo,hi,y0,y1,concreteJoint,-0.06);
-        glazing(m.glass,m.trim,f,lo+0.055,hi-0.055,y0,y1,Math.max(1,Math.round((hi-lo)/pitch)),0.004,transom);
+        glazing(m.studGlass,m.trim,f,lo+0.055,hi-0.055,y0,y1,Math.max(1,Math.round((hi-lo)/pitch)),0.004,transom);
       }
       panel(m.stone,f,lo,hi,Math.max(low,10.46),high,concrete);
     } else if(p.base>16) {
@@ -271,7 +287,7 @@ function stratton(world,m,group) {
       if(low<3.2) {
         panel(m.stone,f,lo,hi,low,Math.min(high,1.30),concrete);
         panel(m.stone,f,lo,hi,Math.max(low,1.30),Math.min(high,3.20),concreteJoint,-0.06);
-        glazing(m.glass,m.trim,f,lo+0.11,hi-0.10,Math.max(low,1.30),Math.min(high,3.20),Math.max(1,Math.round((hi-lo)/1.93)),0.003);
+        glazing(m.studGlass,m.trim,f,lo+0.11,hi-0.10,Math.max(low,1.30),Math.min(high,3.20),Math.max(1,Math.round((hi-lo)/1.93)),0.003);
       }
       panel(m.stone,f,lo,hi,Math.max(low,3.20),high,concrete);
     }
@@ -506,16 +522,26 @@ function westgateShuttle(world,m) {
 export function buildWestSiteDetails(world) {
   const group=new THREE.Group();group.name='Stratton, Burton-Conner and Westgate site details';
   if(!WEST_SITE_REFS.some(ref=>world.byRef.has(ref)))return;
-  const m={stone:new Acc(),trim:new Acc(),glass:new Acc(),porterGlass:new Acc(),brick:new Acc(true),
+  const m={stone:new Acc(),trim:new Acc(),glass:new Acc(),studGlass:new Acc(),studStone:new Acc(),porterGlass:new Acc(),brick:new Acc(true),
     roof:new Acc(true,world.groundTex.roof.size),ground:new Acc(true,3.9),
     asphalt:new Acc(true,world.groundTex.asphalt?.size??4),markings:new Acc()};
   stratton(world,m,group);
   burtonConner(world,m);
   westgateShuttle(world,m);
+  const size=world.quality==='low'?128:256;
+  const stepTexture=m.studStone.empty?null:new THREE.DataTexture(strattonStoneTile(size),size,size,THREE.RGBAFormat);
+  if(stepTexture){
+    stepTexture.colorSpace=THREE.SRGBColorSpace;
+    stepTexture.wrapS=stepTexture.wrapT=THREE.RepeatWrapping;
+    stepTexture.magFilter=THREE.LinearFilter;stepTexture.minFilter=THREE.LinearMipmapLinearFilter;
+    stepTexture.generateMipmaps=true;stepTexture.needsUpdate=true;
+  }
   for(const [key,name,material] of [
     ['stone','Formed concrete, terrace slabs and sash lintels',new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.86})],
     ['trim','Railing, glazing frames and service grilles',new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.70,metalness:0.13})],
-    ['glass','Fitted student center and Burton-Conner glazing',new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.33,metalness:0.29})],
+    ['studStone','Stratton front stair stone',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,map:stepTexture})],
+    ['studGlass','Stratton reflective glazing',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.19,metalness:.31,envMapIntensity:1.08})],
+    ['glass','Fitted Burton-Conner glazing',new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.33,metalness:0.29})],
     ['porterGlass','Porter Room and shuttle shelter clear glass',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.26,
       metalness:.19,transparent:true,opacity:.39,depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true})],
     ['brick','Burton-Conner masonry and Porter Room support',campusBrickMaterial()],
@@ -525,7 +551,9 @@ export function buildWestSiteDetails(world) {
     ['markings','Burton-Conner curb parking stripes',new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82})],
   ]) {
     if(m[key].empty)continue;
-    const mesh=new THREE.Mesh(m[key].geometry(),material);mesh.name=name;
+    const geometry=m[key].geometry();
+    if(key==='studStone')geometry.setAttribute('uv',new THREE.Float32BufferAttribute(strattonStoneUV(m[key].pos,m[key].nor),2));
+    const mesh=new THREE.Mesh(geometry,material);mesh.name=name;
     mesh.castShadow=key==='stone'||key==='trim'||key==='brick'||key==='roof';mesh.receiveShadow=true;group.add(mesh);
   }
   world.group.add(group);
