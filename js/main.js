@@ -6,7 +6,7 @@ import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVer
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
 import { walkingHeight } from './footpaths.js';
-import { previewWalkingRoute } from './walking-route.mjs';
+import { previewWalkingRoute, addShortMappedWalks } from './walking-route.mjs';
 import { bindPanelTabs } from './panel-tabs.js';
 import { bikeDrive, bikeRecovery, bikeWheelSpeed } from './bike-recovery.js';
 import { startupRetryURL, clearStartupRetryURL } from './startup-retry.mjs';
@@ -1914,7 +1914,9 @@ function drawBigMap() {
     if (!waypoint || timedTravelLocked(run) || flight || player.swimming || player.climbing) return;
     if (routeRequested) clearRoutePreview();
     else {
-      routeRequested = true; mapRoute = previewWalkingRoute(world.walkPaths,player,waypoint,routeConnector);
+      routeRequested = true;
+      const mappedWalks = addShortMappedWalks(world.walkPaths,world.data.R,player,waypoint,routeConnector);
+      mapRoute = previewWalkingRoute(mappedWalks,player,waypoint,routeConnector);
       if(mapRoute) {
         const xs=mapRoute.points.map(p=>p.x),zs=mapRoute.points.map(p=>p.z);
         const x0=Math.min(...xs),x1=Math.max(...xs),z0=Math.min(...zs),z1=Math.max(...zs);
