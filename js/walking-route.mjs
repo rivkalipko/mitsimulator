@@ -26,77 +26,6 @@ export function previewWalkingRoute(paths, origin, target, canConnect, maxConnec
       edge(ns[end?ns.length-1:0],pathNodes[j][je?pathNodes[j].length-1:0]);
     }
   }
-  // The crowd graph connects only matching endpoints. Paths can also meet
-  // at an interior crossing or terminate beside another path, and may be
-  // split artificially after grade/obstacle screening. Connect these only
-  // after checking the local join with the same walking collision predicate.
-  // Index only segments in a bounded corridor around this query.
-  const margin=65, minX=Math.min(origin.x,target.x)-margin,maxX=Math.max(origin.x,target.x)+margin;
-  const minZ=Math.min(origin.z,target.z)-margin,maxZ=Math.max(origin.z,target.z)+margin;
-  const bins=new Map(), segs=[], byStart=new Map(), junctions=new Map(), cell=12, limit=2;
-  const key=(x,z)=>x+','+z;
-  function binsFor(a,b,pad,fn) {
-    const x0=Math.floor((Math.min(a.x,b.x)-pad)/cell),x1=Math.floor((Math.max(a.x,b.x)+pad)/cell);
-    const z0=Math.floor((Math.min(a.z,b.z)-pad)/cell),z1=Math.floor((Math.max(a.z,b.z)+pad)/cell);
-    for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++)fn(key(x,z));
-  }
-  function projection(p,a,b) {
-    const dx=b.x-a.x,dz=b.z-a.z,s=dx*dx+dz*dz;
-    if(!s)return a;
-    const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/s));
-    return {x:a.x+t*dx,z:a.z+t*dz};
-  }
-  for(let pi=0;pi<pathNodes.length;pi++) {
-    const ns=pathNodes[pi];
-    for(let i=1;i<ns.length;i++){
-      const a=points[ns[i-1]],b=points[ns[i]];
-      if(Math.max(a.x,b.x)<minX||Math.min(a.x,b.x)>maxX||Math.max(a.z,b.z)<minZ||Math.min(a.z,b.z)>maxZ)continue;
-      const segment={a:ns[i-1],b:ns[i],pi,id:segs.length};
-      segs.push(segment);byStart.set(segment.a,segment);binsFor(a,b,limit,k=>{if(!bins.has(k))bins.set(k,[]);bins.get(k).push(segment);});
-    }
-  }
-  function split(seg,p) {
-    if(dist(p,points[seg.a])<1e-5)return seg.a;
-    if(dist(p,points[seg.b])<1e-5)return seg.b;
-    const previous=junctions.get(seg.id)||[];
-    for(const n of previous)if(dist(p,points[n])<1e-5)return n;
-    const n=node(p);edge(n,seg.a);edge(n,seg.b);
-    for(const other of previous)edge(n,other);
-    previous.push(n);junctions.set(seg.id,previous);
-    return n;
-  }
-  // Nearest possible joins first so the bounded work goes to exact
-  // crossings instead of numerous longer, redundant parallel joins.
-  const candidates=[], seen=new Set();let comparisons=0;
-  for(const seg of segs){
-    const a=points[seg.a],b=points[seg.b],near=new Set();
-    binsFor(a,b,0,k=>{for(const other of bins.get(k)||[])if(other.pi!==seg.pi&&other.id>seg.id)near.add(other);});
-    for(const other of near){
-      if(++comparisons>20000)break;
-      const c=points[other.a],d=points[other.b], pairs=[];
-      // Interior intersection of nonparallel line segments.
-      const ux=b.x-a.x,uz=b.z-a.z,vx=d.x-c.x,vz=d.z-c.z,det=ux*vz-uz*vx;
-      if(Math.abs(det)>1e-8){
-        const rx=c.x-a.x,rz=c.z-a.z,t=(rx*vz-rz*vx)/det,u=(rx*uz-rz*ux)/det;
-        if(t>=0&&t<=1&&u>=0&&u<=1){const p={x:a.x+t*ux,z:a.z+t*uz};pairs.push([p,p]);}
-      }
-      // Endpoint-to-segment junctions cover T-junctions, tiny digitizing
-      // gaps, and collinear pieces without guessing an unmapped shortcut.
-      for(const p of [a,b])pairs.push([p,projection(p,c,d)]);
-      for(const q of [c,d])pairs.push([projection(q,a,b),q]);
-      let best=null;
-      for(const [p,q] of pairs){const gap=dist(p,q);if(gap<=limit&&(!best||gap<best.gap))best={seg,other,p,q,gap};}
-      if(!best)continue;
-      const k=seg.id+','+other.id;if(seen.has(k))continue;seen.add(k);candidates.push(best);
-      if(candidates.length>=6000)break;
-    }
-    if(candidates.length>=6000||comparisons>20000)break;
-  }
-  candidates.sort((a,b)=>a.gap-b.gap);
-  for(const c of candidates.slice(0,480)){
-    if(!canConnect(c.p,c.q))continue;
-    edge(split(c.seg,c.p),split(c.other,c.q));
-  }
   const start=node({x:origin.x,z:origin.z}), finish=node({x:target.x,z:target.z});
   // A player may be between vertices. Project onto nearby segments; each
   // projected point splits a validated segment and joins both endpoints.
@@ -117,8 +46,6 @@ export function previewWalkingRoute(paths, origin, target, canConnect, maxConnec
       if(!canConnect(p,c.q))continue;
       const n=node(c.q);edge(sid,n);edge(n,c.a);edge(n,c.b);
       for(const other of projections)if(other.a===c.a&&other.b===c.b)edge(other.n,n);
-      const segment=byStart.get(c.a);
-      if(segment)for(const n2 of junctions.get(segment.id)||[])edge(n,n2);
       projections.push({...c,n});
       if(++connected>=6)break;
     }
