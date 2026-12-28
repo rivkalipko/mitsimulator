@@ -1,4 +1,5 @@
 import { applySnowCover } from './snow-cover.mjs';
+import { uploadInstancePrefix } from './instance-prefix-upload.mjs';
 // Trees (instanced leaf-card crowns with wind) and a field of grass tufts that follows the player.
 import * as THREE from 'three';
 import { hash1 } from './world.js';
@@ -439,9 +440,7 @@ class GroundCover {
         count++;
       }
     }
-    this.mesh.count = count;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.instanceColor.needsUpdate = true;
+    uploadInstancePrefix(this.mesh,count);
   }
 }
 
@@ -476,6 +475,9 @@ export class GrassField {
     if (world.groundSnow) applySnowCover(mat, world.groundSnow);
     this.mesh = new THREE.InstancedMesh(g, mat, count);
     this.mesh.name = 'Grass tufts';
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.setColorAt(0,base);
+    this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.count = 0; this.mesh.layers.set(1);
     this.colors = [base.clone().multiplyScalar(.94), base.clone().multiplyScalar(1.09), base.lerp(new THREE.Color('#988c44'), season === 'winter' ? .32 : .15)];
     scene.add(this.mesh);
@@ -517,7 +519,6 @@ export class GrassField {
       m.compose(p.set(x, grade - .016, z), q, s.set(sc, height, sc));
       this.mesh.setMatrixAt(n, m); this.mesh.setColorAt(n, this.colors[(h * 3) | 0]); n++;
     }
-    this.mesh.count = n;
-    this.mesh.instanceMatrix.needsUpdate = true; if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    uploadInstancePrefix(this.mesh,n);
   }
 }

@@ -1,3 +1,4 @@
+import { DEMOS, breakerDemoNear, demoReading, drawBreakerDemo } from './breaker-demo.mjs';
 import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
@@ -19,6 +20,7 @@ import { bindMapDiscovery } from './map-discovery.js';
 import { createMapTripHistory, bindMapTrips } from './map-trips.js';
 import { tourGuideRows, nearbyTourStop, groundTourVisit } from './tour-guide.js';
 import { FIELD_STOPS, fieldCount, fieldPlace, fieldStatus, answerFieldStop } from './field-guide.mjs';
+import { campusPassport, PASSPORT_TIMED } from './campus-passport.mjs';
 import { streetLabelSegments, placeStreetLabels } from './street-map-labels.js';
 import { bindMapKeyboard } from './map-keyboard.js';
 import { createMapFocus } from './map-focus.js';
@@ -1089,6 +1091,8 @@ function findInteraction() {
     if (player.x < -9) return { key: 'E', text: 'Go out onto Mass Ave', act: () => leaveCorridor('lobby7') };
     if (player.x > CORRIDOR_LEN + 1) return { key: 'E', text: 'Go out by Building 8', act: () => leaveCorridor('east') };
     if (landmarks.lobby10 && !flight && !photo && lobby10InteriorDoorNear(player)) return { key: 'E', text: 'Exit Memorial Lobby to Killian Court', act: () => leaveCorridor('lobby10') };
+    const exhibit = !run && !flight && !photo && breakerDemoNear(player);
+    if (exhibit) return { key:'E', text:'Explore '+exhibit.tab.toLowerCase(), act:()=>openPanel('breaker',exhibit.tab) };
     const near = corridor.npcs.find((n) => Math.hypot(n.x - player.x, n.z - player.z) < 2.2);
     if (near) return { key: 'E', text: `Talk to ${near.name}`, act: () => { near.talkT = 5; near.bubble = pickDialogue(near, { inside: true, activity: !!run }); } };
     return null;
@@ -1995,9 +1999,9 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
+  const tabs = { breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Passport', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
-  $('panelTitle').textContent = { settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
+  $('panelTitle').textContent = { breaker:'Breakerspace · 8-102', settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
   $('panel').hidden = false; renderPanel();
   panelFocus.enter();
@@ -2027,7 +2031,17 @@ const fmtT = s => s ? formatRunTime(s) : '—';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const body = $('panelBody'), foot = $('panelFoot'); foot.innerHTML = '';
-  if (panelKind === 'settings') {
+  if (panelKind === 'breaker') {
+    const demo=DEMOS.find(d=>d.tab===panelTab)||DEMOS[0];
+    body.innerHTML=`<h3>${demo.title}</h3><p>${demo.summary}</p><canvas id="breakerDemoCanvas" width="640" height="350" role="img" aria-label="Illustrative ${demo.title} diagram" style="width:100%;height:auto;border-radius:8px;background:#20282b"></canvas>
+      <label class="row"><span>${demo.control}</span><input id="breakerDemoRange" type="range" min="${demo.min}" max="${demo.max}" step="${demo.step}" value="${demo.default}"></label>
+      <p id="breakerDemoReading" aria-live="polite" style="font-size:13px;margin:0"></p><p class="muted" style="font-size:12px">Illustrative simulation only, not real instrument data or training. <a href="https://dmse.mit.edu/education/dmse-breakerspace/" target="_blank" rel="noopener noreferrer">MIT DMSE Breakerspace</a></p>`;
+    const view=$('breakerDemoCanvas'),slider=$('breakerDemoRange'),reading=$('breakerDemoReading');
+    const paint=()=>{drawBreakerDemo(view.getContext('2d'),view.width,view.height,demo.id,slider.value);reading.textContent=demoReading(demo.id,slider.value);};
+    slider.addEventListener('input',paint);paint();
+    foot.innerHTML='<button class="btn primary" id="breakerReturn">Return to corridor</button>';
+    $('breakerReturn').onclick=closeOverlays;
+  } else if (panelKind === 'settings') {
     if (panelTab === 'Controls') {
       body.innerHTML = `<div class="keys">${KEYMAP.map(([a, k]) => `<div class="row"><span>${a}</span><kbd>${k}</kbd></div>`).join('')}</div>
         <p class="muted" style="margin:0;font-size:13px">On a phone: drag the left side to walk, drag the right side to look, and use the round buttons.</p>
@@ -2132,6 +2146,10 @@ function renderPanel() {
       fieldLink.className = 'btn small'; fieldLink.textContent = 'Architecture field guide · ' + fieldCount(progress.fieldGuide) + '/4 stamps';
       fieldLink.onclick = () => openPanel('missions','Field guide');
       body.prepend(fieldLink);
+      const passportLink = document.createElement('button');
+      passportLink.className = 'btn small primary'; passportLink.textContent = 'Campus Passport · see your next goal';
+      passportLink.onclick = () => openPanel('missions','Passport');
+      body.prepend(passportLink);
       body.querySelectorAll('[data-hint]').forEach((el) => { el.onclick = () => { const h = nearestRatClue(rats.list, player, inside); closeOverlays(); toast('Brass Rat hint', h ? `Try looking ${h}.` : 'You found them all.'); }; });
       body.querySelectorAll('[data-rat-journal]').forEach(el => { el.onclick = () => openPanel('missions', 'Brass Rats'); });
       body.querySelectorAll('[data-start]').forEach((el) => { el.onclick = () => {
@@ -2145,6 +2163,20 @@ function renderPanel() {
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
       else addRetryButton(foot, body);
+    } else if (panelTab === 'Passport') {
+      const passport = campusPassport({progress,tour:TOUR,fieldCount:fieldCount(progress.fieldGuide),fieldTotal:FIELD_STOPS.length,
+        fieldNext:FIELD_STOPS.find(stop=>progress.fieldGuide[stop.id]!==true)?.name,
+        rats:rats.list,timed:PASSPORT_TIMED.filter(([id])=>ACTS[id])});
+      const next = passport.next;
+      body.innerHTML = `<p style="margin:0">Your campus passport pulls together progress from the activities and journals you already use. No extra score or reset: the titles follow your existing progress.</p>
+        <div class="tour-stop" style="display:block"><div><small>Current title</small><b>${esc(passport.title)}</b></div>
+        ${passport.nextLevel?`<p>Next title: <b>${esc(passport.nextLevel.title)}</b></p>`:'<p>All passport milestones reached.</p>'}
+        ${next?`<p class="muted">Suggested next goal: ${esc(next.next||next.title)} · ${next.count}/${next.target} for the next title</p><button class="btn small primary" style="max-width:none" data-passport-tab="${esc(next.tab)}">Open ${esc(next.tab)}</button>`:''}</div>
+        <div class="tour">${passport.rows.map(row=>`<article class="tour-stop"><div style="flex:1"><b class="${row.done?'done':''}">${row.done?'✓':'○'} ${esc(row.title)}</b><small>${row.available?`${row.count} / ${row.total} ${esc(row.unit)}`:'Unavailable in this model'}</small>${row.available?`<progress class="tour-progress" aria-label="${esc(row.title)} progress" max="${row.total}" value="${row.count}"></progress>`:''}</div><button class="btn small" data-passport-tab="${esc(row.tab)}" aria-label="Open ${esc(row.title)}">Open</button></article>`).join('')}</div>
+        <div class="tour">${passport.levels.map(level=>`<article class="tour-stop" style="display:block"><div><b class="${level.met?'done':''}">${level.met?'✓':'○'} ${esc(level.title)}</b><small>${level.goals.map(g=>`${g.met?'✓ ':'○ '}${esc(g.title)}: ${g.available?`${Math.min(g.count,g.target)}/${g.target}`:'unavailable'}`).join(' · ')}</small></div></article>`).join('')}</div>`;
+      body.querySelectorAll('[data-passport-tab]').forEach(button=>{
+        button.onclick=()=>openPanel('missions',button.dataset.passportTab);
+      });
     } else if (panelTab === 'Field guide') {
       const directory = campusDirectory(world, landmarks, []);
       const stateAt = stop => {
