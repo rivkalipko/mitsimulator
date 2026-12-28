@@ -1,3 +1,4 @@
+import { massAveTrafficOffset } from './mass-ave-survey.mjs';
 // Cars on the streets and boats on the Charles.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -257,7 +258,9 @@ export class Traffic {
     group.add(wheels);
     this.scene.add(group);
   }
-  laneOffset(road, x, dx, bike = false) {
+  laneOffset(road, x, dx, bike = false, z = NaN, dz = NaN) {
+    const surveyed = massAveTrafficOffset(road,x,z,dz,bike);
+    if (surveyed !== null) return surveyed;
     // The surveyed north fence of Amherst Alley occupies the center of
     // the default westbound lane. Both directions share the clear strip
     // south of the fence, tapering back into the usual lanes at each end.
@@ -281,8 +284,8 @@ export class Traffic {
         const x = road.p[2*i] + dx * along, z = road.p[2*i+1] + dz * along;
         if (road.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z)) continue;
         for (const dir of [-1, 1]) {
-          const offset = dir * this.laneOffset(road, x, dx * dir);
-          const curb = dir * this.laneOffset(road, x, dx * dir, true);
+          const offset = dir * this.laneOffset(road, x, dx * dir, false, z, dz * dir);
+          const curb = dir * this.laneOffset(road, x, dx * dir, true, z, dz * dir);
           if (road.driveable && this.world.solidAt(x - dz * offset, road.y + 0.75, z + dx * offset)?.ring) road.driveable = false;
           if (road.bikeable && this.world.solidAt(x - dz * curb, road.y + 0.70, z + dx * curb)?.ring) road.bikeable = false;
           if (!road.driveable && !road.bikeable) return;
@@ -335,7 +338,7 @@ export class Traffic {
     const bridge = r.name === 'Massachusetts Avenue' && this.world.bridge?.onDeck(x, z) ? this.world.bridge : null;
     // Wide streets have a dashed lane divider at w / 4. Use the middle
     // of the inner lane, continuing into the single bridge through lane.
-    const lane = bridge ? 1.77 : this.laneOffset(r, x, dx);
+    const lane = bridge ? 1.77 : this.laneOffset(r, x, dx, false, z, dz);
     out.x = x - dz * lane; out.z = z + dx * lane;
     out.y = (bridge || r.underpass)?.roadHeightAt(out.x, out.z) ?? r.y;
     out.hx = dx; out.hz = dz;

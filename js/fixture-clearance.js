@@ -1,4 +1,5 @@
 import { addRibbon, pip } from './world.js';
+import { massAveRoadSections, massAveStripTriangles } from './mass-ave-survey.mjs';
 
 const CELL = 16;
 const PEDESTRIAN = new Set(['footway', 'pedestrian', 'path']);
@@ -89,10 +90,13 @@ function laneIndex(roads) {
     const walk = PEDESTRIAN.has(road.k);
     const width = walk ? Math.min(road.w, 1.5) : road.w;
     // Read the actual mesh triangles, including widened corners and cut ends.
-    addRibbon({ ftri(ax, az, bx, bz, cx, cz) {
+    const survey = massAveRoadSections(road);
+    const collector = { ftri(ax, az, bx, bz, cx, cz) {
       const ring = [ax, az, bx, bz, cx, cz], bounds = footprintBounds(ring);
       insert({ road, ring, bounds, walk });
-    } }, road.p, width, 0, null);
+    } };
+    if(survey) for(const tri of massAveStripTriangles(survey,p=>p.westEdge,p=>p.eastEdge)) collector.ftri(...tri);
+    else addRibbon(collector, road.p, width, 0, null);
     // Leave a clear 1.5 m corridor through path ends and the inside of
     // tight corners as well as along the straight part of each ribbon.
     if (walk) for (let i = 0; i < road.p.length; i += 2) {
