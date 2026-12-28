@@ -8,6 +8,7 @@ import { killianSashBays, killianGlassSurface, KILLIAN_GRID_NEAR, KILLIAN_GRID_F
 import { lobby7BaseRings, lobby7ShaftRings, lobby7ShaftNormal } from './lobby7-column-profile.mjs';
 import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
+import { lavoisierPortal } from './lavoisier-portal.mjs';
 import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
 import { kresgeCopperPlan, kresgeCopperUV, kresgeCopperSize, drawKresgeCopper } from './kresge-copper.js';
 import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
@@ -672,6 +673,71 @@ export function buildLandmarks(scene, world) {
         fbox(stone,FF,0,.14,face.top-3.50,face.w,.18,.28,STONE_L);
         ink(face,upperY,face.w-.38,2.46,.083,true);
         ink(face,lowerY,face.w-.34,1.37,.147,false);
+        // Reconstruct only the photographed Lavoisier entrance below
+        // its untouched historical name tablet. The mapped step path
+        // establishes the landing and toe; no building access is invented.
+        const entrance=lavoisierPortal(face,world.data.R);
+        if(entrance) {
+          const p=entrance, grade=Math.max(0,world.gradeAt(...FF.at(0,p.toe)));
+          const y0=grade+p.threshold, colTop=y0+p.columnH;
+          const solid=(...shape)=>solidFacadeBox(stone,world,FF,...shape);
+          const cream=C('#cfc6b3'), shade=C('#b4aa96'), pale=C('#dfd7c6');
+          const sash=C('#414a46'), bronze=C('#45423a'), rail=C('#66635b');
+          // Mask the fictitious repeated giant-order windows only on this
+          // facade. Small offsets avoid coplanar procedural wall triangles.
+          fbox(stone,FF,0,.075,p.facadeTop/2,p.facadeW,p.facadeTop,.150,cream);
+          for(const t of [-p.facadeW/2+.76,p.facadeW/2-.76]) {
+            fbox(stone,FF,t,.16,(p.facadeTop+.9)/2,1.15,p.facadeTop-.9,.32,cream);
+            for(const [y,h,w,d] of [[.42,.25,1.43,.43],[.73,.20,1.34,.40],[p.facadeTop-.20,.24,1.42,.42]])
+              fbox(stone,FF,t,d/2,y,w,h,d,pale);
+          }
+          fbox(stone,FF,0,.17,.34,p.facadeW,.28,.34,shade);
+          fbox(stone,FF,0,.13,.52,p.facadeW,.14,.26,pale);
+          // Supported landing and six risers, all sharing the existing
+          // building walk-surface/collision index. The front toe matches
+          // the surveyed route rather than expanding across the walkway.
+          solid(0,p.landing/2,y0/2,p.width,y0,p.landing,shade,true);
+          const going=(p.toe-p.landing)/(p.steps-1);
+          for(let k=1;k<p.steps;k++) {
+            const top=grade+p.threshold*(1-k/p.steps);
+            solid(0,p.landing+(k-.5)*going,top/2,p.width,top,going,k%2?cream:shade,true);
+          }
+          // Rail profiles closely follow the stairs. They stay outside the
+          // center path and stop before the evidence-supported toe.
+          for(const t of [-2.95,2.95]) {
+            const start=fpoint(FF,t,p.landing-.28,y0+.92);
+            const finish=fpoint(FF,t,p.toe-.06,grade+.92);
+            beamBetween(stone,start,finish,.026,rail);
+            world.addRail(start[0],start[2],finish[0],finish[2],grade,y0+.92,.052);
+            for(const f of [0,.45,.9]) {
+              const d=THREE.MathUtils.lerp(p.landing-.28,p.toe-.06,f),y=THREE.MathUtils.lerp(y0,grade,f);
+              fbox(stone,FF,t,d,y+.46,.047,.92,.047,rail);
+              world.addPost(...FF.at(t,d),y,y+.92,.026);
+            }
+          }
+          for (const t of p.columns) ionicColumn(stone,world,FF,t,p.columnDepth,y0,p.columnH,p.radius);
+          // Rectangular projecting Ionic entablature with dentil strip.
+          const hoodDepth=2.03;
+          solid(0,hoodDepth/2,colTop+.25,p.hoodW,.50,hoodDepth,cream);
+          solid(0,(hoodDepth+.16)/2,colTop+.64,p.hoodW+.12,.28,hoodDepth+.16,shade);
+          for (let t=-p.hoodW/2+.13;t<p.hoodW/2;t+=.28) fbox(stone,FF,t,hoodDepth+.11,colTop+.62,.135,.15,.15,pale);
+          solid(0,(hoodDepth+.39)/2,colTop+.86,p.hoodW+.48,.22,hoodDepth+.39,pale);
+          solid(0,(hoodDepth+.30)/2,colTop+1.06,p.hoodW+.32,.18,hoodDepth+.30,cream);
+          // Glazing rises behind the two shafts; closed glazed double
+          // leaves below and a separate small attic sash above the canopy.
+          entranceSash(stone,centralWindows,FF,0,.166,y0+2.75,colTop-.12,p.glazingW,4,8,true);
+          fbox(stone,FF,0,.164,y0+1.32,2.35,2.64,.13,bronze);
+          for(const t of [-.59,.59]) {
+            entranceSash(stone,centralWindows,FF,t,.272,y0+.60,y0+2.46,.93,1,3,true);
+            fbox(stone,FF,t,.32,y0+.29,.93,.45,.07,bronze);
+          }
+          fbox(stone,FF,0,.32,y0+1.25,.10,2.52,.09,sash);
+          for(const t of [-.12,.12]) fbox(stone,FF,t,.36,y0+1.17,.047,.29,.083,C('#a89571'));
+          fbox(stone,FF,0,.19,y0+2.68,2.55,.18,.22,shade);
+          entranceSash(stone,centralWindows,FF,0,.156,colTop+1.43,colTop+3.32,2.25,3,2);
+          // Retain the original solid building wall; visual portal only.
+        }
+
       }
       const m=new THREE.Mesh(textAcc.geometry(),new THREE.MeshStandardMaterial({
         map:texture, transparent:true, depthWrite:false,roughness:.9,
