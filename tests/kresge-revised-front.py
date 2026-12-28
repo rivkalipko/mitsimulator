@@ -19,7 +19,7 @@ def capture(p,label,out):
 def run(p,url,out,version):
     p.goto(url+'/?safe-graphics=1&debug&release=a58e450d',wait_until='domcontentloaded',timeout=45000)
     vis(p,'#title',100000);p.locator('#btnPlay').click(timeout=30000);vis(p,'#hud');hid(p,'#loading')
-    log('PUBLIC ACTUAL PLAY '+p.locator('#hud').inner_text()[:160])
+    log(version+' ACTUAL PLAY '+p.locator('#hud').inner_text()[:160])
     p.locator('#btnSettings').click(timeout=30000);vis(p,'#panel');p.get_by_role('tab',name='Display').click(timeout=25000)
     p.locator('#set-time').select_option('noon',timeout=20000)
     p.locator('#set-rain').select_option('off',timeout=20000);p.locator('#set-snow').select_option('off',timeout=20000)
@@ -34,9 +34,9 @@ def run(p,url,out,version):
     # Explicit developer camera only. Actual gameplay position remains normal map arrival.
     for xyz,look,label in [([-207,1.6,150.5],[-223.95,4.2,158.2],'kresge-front'),([-180,1.6,138.4],[-223.95,7.0,158.2],'kresge-front-wide')]:
         h=p.evaluate("(a)=>{const w=__sim.world;return {ground:w.groundSurfaceAt(a[0],a[2]),solid:w.solidAt(a[0],a[1],a[2])};}",xyz)
-        log('DIAGNOSTIC CAMERA '+label+' '+str(h))
+        log(version+' DIAGNOSTIC CAMERA '+label+' '+str(h))
         p.evaluate("(a)=>__sim.shotCam(...a)",xyz+look)
-        capture(p,label,out)
+        capture(p,version+'-'+label,out)
     data=p.evaluate("""() => {const m=__sim.scene.getObjectByName('Kresge fitted reflective curtain wall'),p=m&&__sim.renderer.properties.get(m.material);return m&&{positions:m.geometry.attributes.position.count,rough:m.material.roughness,metal:m.material.metalness,env:m.material.envMapIntensity,program:!!p.currentProgram};}""")
     log('ACTIVE KRESGE '+str(data))
     p.evaluate("()=>__sim.shotCam()")
