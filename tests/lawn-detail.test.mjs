@@ -6,8 +6,8 @@ import {applySnowCover} from '../js/snow-cover.mjs';
 test('world detail fades by distance and projected footprint to avoid far shimmer',()=>{
   assert.equal(lawnDetailFade(2,.01),1);
   assert.equal(lawnDetailFade(LAWN_DETAIL_FAR,.01),0);
-  assert.equal(lawnDetailFade(2,.11),0);
-  assert.ok(lawnDetailFade((LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2,.04)>0);
+  assert.equal(lawnDetailFade(2,.14),0);
+  assert.ok(lawnDetailFade((LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2,.06)>0);
   assert.ok(lawnDetailFade((LAWN_DETAIL_NEAR+LAWN_DETAIL_FAR)/2,.04)<.5);
   assert.notEqual(5/LAWN_DETAIL_SIZE,Math.round(5/LAWN_DETAIL_SIZE));
 });
