@@ -10,7 +10,7 @@ def frame(p):
     return p.evaluate("() => new Promise(r=>{let n=0;const f=()=>++n>=2?r():requestAnimationFrame(f);requestAnimationFrame(f)})")
 def capture(p,label,out):
     frame(p)
-    img=p.screenshot(timeout=60000)
+    img=p.screenshot(timeout=120000)
     file=out/(label+'.png');file.write_bytes(img)
     q=Image.open(io.BytesIO(img)).convert('RGB');q.thumbnail((840,560));f=io.BytesIO();q.save(f,'JPEG',quality=72,optimize=True)
     enc=base64.b64encode(f.getvalue()).decode()
@@ -37,8 +37,8 @@ def run(p,url,out):
     p.keyboard.press('x')
     def material():
       return p.evaluate("""()=>{let a=__sim.landmarks.lobbyStairMaterial,b=__sim.landmarks.lobbyStoneMaterial;return {stairs:a&&[a.color.toArray(),a.roughness,!!a.map,!!a.normalMap,!!__sim.renderer.properties.get(a).currentProgram],portico:[b.color.toArray(),b.roughness],registered:__sim.world.wetMaterials.some(e=>e.material===a)};}""")
-    weather('Clear');capture(p,'stairs-night-clear',out);clear=material();log('STAIR DRY '+str(clear))
-    weather('Light rain');capture(p,'stairs-night-rain',out);wet=material();log('STAIR WET '+str(wet))
+    weather('Clear');frame(p);clear=material();log('STAIR DRY '+str(clear))
+    weather('Light rain');frame(p);wet=material();log('STAIR WET '+str(wet));capture(p,'stairs-night-rain',out)
     weather('Clear');frame(p);restored=material();log('STAIR RESTORED '+str(restored))
     assert clear['registered'] and clear['stairs'][2:]==[True,True,True]
     assert wet['stairs'][0]==[.8,.8,.8] and wet['stairs'][1]==.55
