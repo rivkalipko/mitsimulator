@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { loftSection } from './stata-profiles.js';
 import { Acc } from './world.js';
-import { FacadeAcc, G, MAT, T } from './facade.js';
+import { FacadeAcc, G, MAT, T, makeFacadeMaterial } from './facade.js';
+import { stataFacadeFinish, STATA_FINISH } from './stata-finish.mjs';
 
 const color = value => new THREE.Color(value);
 const { lerp } = THREE.MathUtils;
@@ -130,8 +131,8 @@ export function buildDreyfoosBays(world, group, point) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   };
-  add(skin,'Dreyfoos sloped stainless-steel bays',world.facadeMat);
+  add(skin,'Dreyfoos sloped stainless-steel bays',stataFacadeFinish(world.facadeMat,makeFacadeMaterial));
   add(metal,'Dreyfoos projecting window surrounds',new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.46, metalness:.27 }));
-  add(glass,'Dreyfoos windows and stair glazing',new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.29, metalness:.16 }));
+  add(glass,'Dreyfoos windows and stair glazing',new THREE.MeshStandardMaterial({ vertexColors:true, ...STATA_FINISH.glass }));
   return shells;
 }
