@@ -7,7 +7,7 @@
 // visual representation against the original solid building, not an interior.
 export const FAIRCHILD_STAIR_WALL = [20.8,-208.6,23,-203.4];
 export function fairchildStairFace(building,k){
-  if(building.ref!=='36'||Math.abs(building.wallTop-33.7)>0.05)return false;
+  if(building.ref!=='36'||Math.abs(building.wallTop-32.25)>0.05)return false;
   const p=building.ring,i=k*2,j=(i+2)%p.length;
   return Math.hypot(p[i]-20.8,p[i+1]+208.6)<0.015&&Math.hypot(p[j]-23,p[j+1]+203.4)<0.015;
 }
