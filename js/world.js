@@ -1642,8 +1642,17 @@ export class World {
       return poles;
     });
     const poleSlots = lampPoleSlots(poleBatches, roadLamps);
-    const caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
-    const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
+    // Reuse the pole partition for the layer-1 fixture details too. No
+    // geometry, matrix, light field, collision or per-frame updates change.
+    const details = poleBatches.map(indices => {
+      const caps = new THREE.InstancedMesh(capG, metal, indices.length);
+      const bases = new THREE.InstancedMesh(baseG, metal, indices.length);
+      const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, indices.length);
+      caps.name = 'Streetlamp caps'; bases.name = 'Streetlamp bases'; bulbs.name = 'Streetlamp bulbs';
+      caps.castShadow = bases.castShadow = true;
+      for (const im of [caps, bases, bulbs]) im.layers.set(1);
+      return [caps, bases, bulbs];
+    });
     const m = new THREE.Matrix4();
     for (let i = 0; i < roadLamps; i++) {
       const x = pts[i * 2], z = pts[i * 2 + 1], grade = this.gradeAt(x, z);
@@ -1653,12 +1662,11 @@ export class World {
       m.makeTranslation(x, grade, z);
       const [batch, slot] = poleSlots[i];
       poleMeshes[batch].setMatrixAt(slot, m);
-      caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+      for (const im of details[batch]) im.setMatrixAt(slot, m);
     }
-    caps.castShadow = bases.castShadow = true;
-    for (const im of [...poleMeshes, caps, bases, bulbs]) im.computeBoundingSphere();
-    for (const im of [caps, bases, bulbs]) im.layers.set(1);
-    this.group.add(...poleMeshes, caps, bases, bulbs);
+    const allDetails = details.flat();
+    for (const im of [...poleMeshes, ...allDetails]) im.computeBoundingSphere();
+    this.group.add(...poleMeshes, ...allDetails);
     this.lampPts = pts;
   }
 
