@@ -10,6 +10,7 @@ import { haydenWestEnd } from './specs.js';
 import { STRATTON_SCULPTURE_PAVING } from './kresge-oval.js';
 import { killianPanelFaces, killianAtlasSize, killianAtlasUV, drawKillianAtlas } from './killian-friezes.js';
 import { kresgeCopperPlan, kresgeCopperUV, kresgeCopperSize, drawKresgeCopper } from './kresge-copper.js';
+import { kresgeCurtainPlan, kresgeGlassTone, KRESGE_GRID_NEAR, KRESGE_GRID_FAR } from './kresge-curtain-wall.mjs';
 import { lobby7CheekWallPlan, drawLobby7Address } from './lobby7-cheek-walls.js';
 
 export const LANDMARK_REFS = ['W16', 'E53', 'E51-E40'];
@@ -860,7 +861,7 @@ export function buildLandmarks(scene, world) {
     const rc = Math.hypot(ax - ox, az - oz); const H = 16.5;
     const h0 = (rc * rc - H * H) / (2 * H), R = H + h0;
     const shellY = (x, z) => Math.max(0, Math.sqrt(Math.max(0, R * R - (x - ox) ** 2 - (z - oz) ** 2)) - h0);
-    const shell = new Acc(true), soffit = new Acc(true, 6), glass = new Acc(true);
+    const shell = new Acc(true), soffit = new Acc(true, 6), glass = new Acc();
     const copperPlan = kresgeCopperPlan(P);
     const N = 30, thickness = 0.18, determinant = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
     const shellC = C('#ffffff'), soffitC = C('#d9d6cf').multiplyScalar(0.75);
@@ -910,30 +911,59 @@ export function buildLandmarks(scene, world) {
       if (u + v <= 1 || i + j === N - 1) return (1 - u - v) * pt(i, j)[1] + u * pt(i + 1, j)[1] + v * pt(i, j + 1)[1];
       return (1 - v) * pt(i + 1, j)[1] + (u + v - 1) * pt(i + 1, j + 1)[1] + (1 - u) * pt(i, j + 1)[1];
     };
-    // glass walls under each arch, set back from the edge
-    const gx = (ax + bx + cx) / 3, gz = (az + bz + cz) / 3;
-    const glassRing = [];
-    for (let e = 0; e < 3; e++) {
-      const [x1, z1] = P[e], [x2, z2] = P[(e + 1) % 3];
-      const segs = 24; let dist = 0;
-      for (let s = 0; s < segs; s++) {
-        const t1 = s / segs, t2 = (s + 1) / segs;
-        const inset = 1.8;
-        const p1 = [x1 + (x2 - x1) * t1, z1 + (z2 - z1) * t1], p2 = [x1 + (x2 - x1) * t2, z1 + (z2 - z1) * t2];
-        const q = (p) => { const dx = gx - p[0], dz = gz - p[1]; const l = Math.hypot(dx, dz); return [p[0] + dx / l * inset, p[1] + dz / l * inset]; };
-        const a1 = q(p1), a2 = q(p2);
-        glassRing.push(...a1);
-        const h1 = roofHeight(...a1) - thickness * 0.55, h2 = roofHeight(...a2) - thickness * 0.55;
-        if (h1 < 0.3 && h2 < 0.3) continue;
-        const len = Math.hypot(a2[0] - a1[0], a2[1] - a1[1]);
-        const nx = -(a2[1] - a1[1]) / len, nz = (a2[0] - a1[0]) / len;
-        const sgn = (gx - a1[0]) * nx + (gz - a1[1]) * nz > 0 ? -1 : 1;
-        const u0 = dist / 12.8, u1 = (dist + len) / 12.8; dist += len;
-        const col = C('#ffffff');
-        const V = [[a1[0], 0, a1[1], u0, 0], [a2[0], 0, a2[1], u1, 0], [a2[0], h2, a2[1], u1, h2 / 15.6], [a1[0], h1, a1[1], u0, h1 / 15.6]];
-        const fwd = ((-(a2[1] - a1[1])) * nx * sgn + (a2[0] - a1[0]) * nz * sgn) > 0;
-        const order = fwd ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-        for (const k of order) { const v = V[k]; glass.v(v[0], v[1], v[2], nx * sgn, 0, nz * sgn, col, v[3], v[4]); }
+    // Glass follows the old inset outline, but the entire arch is now a
+    // continuous neutral reflective curtain wall instead of a repeating
+    // office window texture with fictitious floor/spandrel divisions.
+    const curtain=kresgeCurtainPlan(P,roofHeight), glassRing=curtain.ring;
+    const mullions=new Acc(), doorMetal=new Acc(), glow=new Acc();
+    const sashColor=C('#a4a8a1'), doorColor=C('#687279');
+    for(const f of curtain.faces) {
+      const {a,b,nx,nz,sign}=f;
+      const order=sign>0?[0,1,2,0,2,3]:[0,2,1,0,3,2];
+      // Use smooth broad gradients in the existing curved pane surface.
+      // This makes sky and subtle warm foyer tones legible without
+      // adding a simulated interior or reintroducing office-blind tiles.
+      const levels=[0,2.9,6.2,10.8,16.5];
+      for(let q=0;q<levels.length-1;q++){
+        const low=levels[q],high=levels[q+1];
+        if(Math.max(a.h,b.h)<=low)continue;
+        let l=0,r=1;
+        if(a.h<low)l=(low-a.h)/(b.h-a.h);
+        if(b.h<low)r=(a.h-low)/(a.h-b.h);
+        if(r-l<.0001)continue;
+        const at=t=>[a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,a.h+(b.h-a.h)*t];
+        const m=at(l),n=at(r);
+        const V=[[m[0],low,m[1],l],[n[0],low,n[1],r],
+          [n[0],Math.min(high,n[2]),n[1],r],[m[0],Math.min(high,m[2]),m[1],l]];
+        // Split where the arch intersects the top of a band, so every
+        // triangle stays inside the exact original glass silhouette.
+        if((m[2]-high)*(n[2]-high)<0){
+          const t=l+(r-l)*(high-m[2])/(n[2]-m[2]),v=at(t);
+          const p=[v[0],high,v[1],t],bottom=[v[0],low,v[1],t];
+          const L=[V[0],bottom,p,V[3]],R=[bottom,V[1],V[2],p];
+          for(const band of [L,R])for(const k of order){const v=band[k],rgb=kresgeGlassTone(f.e,(f.k+v[3])*2,v[1]);glass.v(v[0],v[1],v[2],nx,0,nz,new THREE.Color(...rgb));}
+        } else for(const k of order){const v=V[k],rgb=kresgeGlassTone(f.e,(f.k+v[3])*2,v[1]);glass.v(v[0],v[1],v[2],nx,0,nz,new THREE.Color(...rgb));}
+      }
+      // A warm broad lobby glow, not an invented view into the auditorium.
+      const height=Math.min(4.8,a.h,b.h);
+      if(height>0.15) {
+        const W=[[a.x+nx*.008,.06,a.z+nz*.008],[b.x+nx*.008,.06,b.z+nz*.008],
+          [b.x+nx*.008,height,b.z+nz*.008],[a.x+nx*.008,height,a.z+nz*.008]];
+        for(const k of order)glow.v(...W[k],nx,0,nz,C('#b7a27d').multiplyScalar(.55));
+      }
+    }
+    for(const bar of curtain.bars) {
+      // Moderately thick geometric mullions give near-eye parallax and
+      // retain the wave of the original continuous arched silhouette.
+      beamBetween(mullions,bar.a,bar.b,bar.width,sashColor);
+    }
+    for(const d of curtain.doors) {
+      const {a,b,nx,nz}=d;
+      const p=(t,y,extra=.080)=>[a.x+(b.x-a.x)*t+nx*extra,y,a.z+(b.z-a.z)*t+nz*extra];
+      for(const t of [.04,.5,.96])beamBetween(doorMetal,p(t,.07),p(t,2.95),.072,doorColor);
+      for(const y of [.10,.48,2.89])beamBetween(doorMetal,p(.04,y),p(.96,y),.064,doorColor);
+      for(const [l,r] of [[.07,.46],[.54,.93]]) {
+        beamBetween(doorMetal,p(l,1.11,.13),p(r,1.11,.13),.030,C('#b7b7ad'));
       }
     }
     const copperCanvas = document.createElement('canvas');
@@ -945,7 +975,22 @@ export function buildLandmarks(scene, world) {
     const sm = new THREE.Mesh(shell.geometry(), shellMat); sm.name = 'Kresge weathered copper roof'; sm.castShadow = sm.receiveShadow = true; group.add(sm);
     const ss = new THREE.Mesh(soffit.geometry(), new THREE.MeshStandardMaterial({map:world.groundTex.concrete.map,vertexColors:true,roughness:0.75}));
     ss.name='Kresge concrete soffit and edge'; ss.castShadow=ss.receiveShadow=true; group.add(ss);
-    const gm = new THREE.Mesh(glass.geometry(), world.facadeMats.glass); gm.name = 'Kresge inset glass walls'; gm.castShadow = gm.receiveShadow = true; group.add(gm);
+    const glassMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.16,metalness:.20,envMapIntensity:1.45});
+    const gm=new THREE.Mesh(glass.geometry(),glassMat); gm.name='Kresge fitted reflective curtain wall';gm.castShadow=gm.receiveShadow=true;group.add(gm);
+    const sashMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.57,metalness:.25,transparent:true,depthWrite:false,alphaTest:.005});
+    sashMat.onBeforeCompile=shader=>{
+      shader.uniforms.uKresgeGridNear={value:KRESGE_GRID_NEAR};shader.uniforms.uKresgeGridFar={value:KRESGE_GRID_FAR};
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform float uKresgeGridNear,uKresgeGridFar;')
+        .replace('#include <color_fragment>',`#include <color_fragment>
+          diffuseColor.a *= 1.0-0.92*smoothstep(uKresgeGridNear,uKresgeGridFar,length(vViewPosition));`);
+    };
+    sashMat.customProgramCacheKey=()=> 'kresge-sash-distance-v1';
+    const gridMesh=new THREE.Mesh(mullions.geometry(),sashMat);gridMesh.name='Kresge arched stainless mullions';gridMesh.renderOrder=2;gridMesh.receiveShadow=true;group.add(gridMesh);
+    if(!doorMetal.empty){
+      const d=new THREE.Mesh(doorMetal.geometry(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:.46,metalness:.42}));
+      d.name='Kresge approximate off-center glazed entry frames';d.receiveShadow=true;group.add(d);
+    }
+    if(!glow.empty) eveningGlow(group,out,glow.geometry(),.30);
     // The slab and enclosed volume leave the apron clear below the overhang.
     world.removeBuildings((b) => b.ref === 'W16');
     const identity = { name: 'W16 Kresge Auditorium', ref: 'W16', top: H + 0.05, roofHeight };
