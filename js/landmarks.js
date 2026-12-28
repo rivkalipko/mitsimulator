@@ -560,7 +560,7 @@ function solidFacadeBox(acc, world, F, t, d, y, width, height, depth, color, wal
 
 export function buildLandmarks(scene, world) {
   const group = new THREE.Group(); scene.add(group);
-  const stone = new Acc(), lobbyStone = new Acc(); const colliders = [];
+  const stone = new Acc(), lobbyStone = new Acc(), lobbyStairs = new Acc(); const colliders = [];
   world.extraColliders = colliders;
   const out = { group, update() {} };
   const gd = world.greatDome;
@@ -697,8 +697,12 @@ export function buildLandmarks(scene, world) {
     const solid = (...shape) => solidFacadeBox(lobbyStone, world, F, ...shape);
     const front = ((fx0 + fx1) / 2 - F.cx) * ux + ((fz0 + fz1) / 2 - F.cz) * uz;
     const stH = 2.2, nSteps = 14, stD = 4.2 / nSteps, styl = 3.8;
-    solid(0, styl / 2, stH / 2, 25, stH, styl, STONE_D, true);
-    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; solid(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.06, h, stD, k % 2 ? STONE : STONE_D, true); }
+    // The landing and all fourteen treads are continuous limestone, not
+    // alternating bands. Keep existing support boxes and UV scale.
+    const stairTone = C('#d4ccba');
+    const stair = (...shape) => solidFacadeBox(lobbyStairs, world, F, ...shape);
+    stair(0, styl / 2, stH / 2, 25, stH, styl, stairTone, true);
+    for (let k = 0; k < nSteps; k++) { const h = stH - k * stH / nSteps; stair(0, styl + (k + 0.5) * stD, h / 2, 25 - k * 0.06, h, stD, stairTone, true); }
     // Photo-matched stepped limestone cheek walls with the famous address.
     // All new solids sit outside the existing 25m stairs; preserve their
     // 14 treads, landing, rail and door locations.
@@ -2210,6 +2214,18 @@ export function buildLandmarks(scene, world) {
     const mesh=new THREE.Mesh(geometry,material);
     mesh.name='Lobby 7 limestone portico';mesh.castShadow=mesh.receiveShadow=true;
     group.add(mesh);out.lobbyStoneMaterial=material;
+    if (!lobbyStairs.empty) {
+      const stairGeometry = lobbyStairs.geometry();
+      stairGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(limestoneUV(lobbyStairs.pos,lobbyStairs.nor),2));
+      // Share both textures; only the exposed horizontal flight/landing
+      // participates in the same reversible wet-material update as paving.
+      const stairMaterial = material.clone();
+      const stairs = new THREE.Mesh(stairGeometry, stairMaterial);
+      stairs.name = 'Lobby 7 limestone steps';
+      stairs.castShadow = stairs.receiveShadow = true;
+      group.add(stairs); out.lobbyStairMaterial = stairMaterial;
+      world.wetMaterials.push({ material: stairMaterial, roughness: stairMaterial.roughness, asphalt: false });
+    }
   }
   const sm = new THREE.Mesh(stone.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }));
   sm.castShadow = sm.receiveShadow = true; group.add(sm);
