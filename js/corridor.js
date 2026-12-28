@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildPerson, animatePerson, randomLook } from './actors.js';
 import { hash1 } from './world.js';
 import { buildLobbies, lobbyFixtureAt, lobbyFixtureTop } from './corridor-lobbies.js';
+import { hengeLight } from './mithenge-preview.mjs';
 import { updateCorridorShadow } from './corridor-shadow.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
@@ -415,10 +416,10 @@ export class Corridor {
     add(new THREE.PlaneGeometry(56,35),this.eastCourtM,eastX+20,1.65,0,-Math.PI/2,0,false);
     // the sun itself, seen through the Lobby 7 doors during MIThenge
     this.sunDiscM = new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0, depthWrite: false });
-    this.sunDisc = add(new THREE.CircleGeometry(1.7, 40), this.sunDiscM, westDoorX + 0.06, 1.9, 0, Math.PI / 2, 0, false);
+    this.sunDisc = add(new THREE.CircleGeometry(.95, 40), this.sunDiscM, westDoorX + 0.06, 1.9, 0, Math.PI / 2, 0, false);
     const haloC = document.createElement('canvas'); haloC.width = haloC.height = 256; { const hg = haloC.getContext('2d'); const rg = hg.createRadialGradient(128, 128, 0, 128, 128, 128); rg.addColorStop(0, 'rgba(255,200,120,1)'); rg.addColorStop(0.25, 'rgba(255,150,70,0.55)'); rg.addColorStop(1, 'rgba(255,120,50,0)'); hg.fillStyle = rg; hg.fillRect(0, 0, 256, 256); }
     this.haloM = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(haloC), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    this.halo = add(new THREE.PlaneGeometry(14, 14), this.haloM, westDoorX + 0.5, 2.2, 0, Math.PI / 2, 0, false);
+    this.halo = add(new THREE.PlaneGeometry(6, 6), this.haloM, westDoorX + 0.5, 2.2, 0, Math.PI / 2, 0, false);
     // sun shafts for MIThenge
     const shaftC = document.createElement('canvas'); shaftC.width = 64; shaftC.height = 4; const sg = shaftC.getContext('2d'); const gr = sg.createLinearGradient(0, 0, 64, 0); gr.addColorStop(0, 'rgba(255,190,110,0.5)'); gr.addColorStop(1, 'rgba(255,190,110,0)'); sg.fillStyle = gr; sg.fillRect(0, 0, 64, 4);
     this.shaftM = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shaftC), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
@@ -455,9 +456,11 @@ export class Corridor {
   where(x) { const s = SEGMENTS.find(([a, b]) => x >= a && x < b); return s ? s[2] : '7'; }
   update(dt, t, player, sun) {
     // MIThenge: the setting sun lines up with the corridor axis (WSW, about 245 degrees)
-    const sd = sun.dir; const hl = Math.hypot(sd.x, sd.z) || 1;
-    const align = (sd.x / hl) * -0.898 + (sd.z / hl) * 0.44;
-    const k = Math.max(0, (align - 0.985) / 0.015) * (sun.elev > -0.8 && sun.elev < 7 ? 1 : 0);
+    const {intensity:k,y,z}=hengeLight(sun);
+    // Shift the visual disc's zero to the schematic floor sightline; real
+    // third-floor altitude is tested by hengeLight, not this geometry.
+    this.sunDisc.position.y=y; this.sunDisc.position.z=z;
+    this.halo.position.y=y; this.halo.position.z=z;
     this.mithenge = k;
     this.sun.intensity = k * 7;
     // No direct light outside MIThenge; retain the initialized map but skip
