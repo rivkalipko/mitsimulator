@@ -954,7 +954,7 @@ export class Cyclists {
     let dx = (bx - ax) * c.dir, dz = (bz - az) * c.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
     const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
     const bridge = r.name === 'Massachusetts Avenue' && this.t.world.bridge?.onDeck(x, z) ? this.t.world.bridge : null;
-    const lane = bridge ? 5.6 : this.t.laneOffset(r, x, dx, true);
+    const lane = bridge ? 5.6 : this.t.laneOffset(r, x, dx, true, z, dz);
     out.x = x - dz * lane; out.z = z + dx * lane; out.y = bridge ? bridge.roadHeightAt(x, z) : r.y; out.hx = dx; out.hz = dz;
     if (this.t.world.vassarCycleTracks && r.name === 'Vassar Street') rideVassarTrack(this.t.world, x, z, out);
     return out;
