@@ -1,5 +1,6 @@
 // Brass Rats (MIT class rings) hidden around campus.
 import * as THREE from 'three';
+import { MEMORIAL_CASE } from './lobby10-alcove.mjs';
 import { pip } from './world.js';
 
 const SPOTS = [
@@ -60,7 +61,7 @@ export class Rats {
       } else if (id === 'briggs') {
         const a = world.data.A.find((q) => q.n === 'Briggs Field');
         if (a) { let sx = 0, sz = 0; const n = a.p.length / 2; for (let i = 0; i < a.p.length; i += 2) { sx += a.p[i]; sz += a.p[i + 1]; } pos = { x: sx / n, y: 1.0, z: sz / n }; if (!pip(pos.x, pos.z, a.p)) pos = null; }
-      } else if (id === 'lobby10') { pos = { x: 111, y: 2.3, z: -3.8 }; inside = true; }
+      } else if (id === 'lobby10') { pos = { ...MEMORIAL_CASE }; inside = true; }
       else pos = roofSpot(world, id);
       if (!pos) continue;
       const mesh = this.make(); mesh.position.set(pos.x, pos.y, pos.z);

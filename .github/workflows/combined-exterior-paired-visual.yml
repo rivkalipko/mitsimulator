@@ -1,0 +1,35 @@
+name: Simulator combined exterior walking views (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/combined-exterior-paired-visual.py','.github/workflows/combined-exterior-paired-visual.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostics
+      - uses: actions/checkout@v4
+        with:
+          ref: 0fc0283ec7ced1401e55ae69959609e7690232c4
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: 7bf78db828ec0b17fe4d7d9ea5e2183524effd9e
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python diagnostics/tests/combined-exterior-paired-visual.py baseline candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-exterior-paired-visual
+          path: visual
+          retention-days: 7
