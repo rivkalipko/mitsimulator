@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, addWalls, hash1, offsetRing, pip } from './world.js';
+import { CHAPEL_ARCHES, CHAPEL_ARCH_COURSES, CHAPEL_ARCH_COURSE, chapelArchHeight, chapelArchUV, chapelClinkerTile, chapelDoorOnFace } from './chapel-masonry.mjs';
 import { campusBrickMaterial, exposedFaces, mountWindowFrame, openingFitsFace } from './west-campus-buildings.js';
 import { WEST_SITE_REFS, buildWestSiteDetails, prepareWestSiteDetails } from './west-site-details.js';
 import { buildWestStreetFacades, prepareWestStreetFacades } from './west-street-facades.js';
@@ -43,6 +44,7 @@ export function prepareWestBuildingAudit(data) {
   const rows = data.B;
   for (const row of rows) {
     if (row.ref === 'W15' && row.h === 10) row.streetFacade = 'chapel';
+    if (row.ref === 'W15' && row.h === 3 && row.mat === 'glass') row.streetFacade = 'chapel-narthex';
     if (WESTGATE_ROWS.includes(row.ref) || (row.ref === 'W31' && row.h === 19) ||
         (row.ref === 'W32' && row.h === 11.1) || (row.ref === 'W35' && row.h === 20)) {
       row.streetFacade = row.ref;
@@ -504,19 +506,15 @@ function chapelDrum(part, brick, solid) {
   // The last chord joins the neck of the entrance. The three principal
   // arches are centered on the opposite side facing Kresge Oval.
   const mid = lengths[lengths.length - 2] / 2;
-  const arches = [[0, 0.82, 0.96]];
-  for (const sign of [-1, 1]) {
-    for (const [u, half, rise] of [[3.40, 2.13, 2.04], [7.45, 1.58, 0.49], [11.1, 1.47, 0.86],
-      [14.53, 1.53, 1.32], [18.32, 1.84, 1.71], [21.85, 1.25, 0.85]]) arches.push([sign * u, half, rise]);
-  }
-  const face = C('#75483d'), intrados = C('#593730'), plaster = C('#ccba93');
+  const arches = CHAPEL_ARCHES;
+  const face = C('#ffffff'), intrados = C('#71463b'), plaster = C('#c9c0aa');
   const cuts = lengths.slice();
   for (const [u, half] of arches) for (let i = 0; i <= 18; i++) {
     cuts.push(mid + u - half * Math.cos(Math.PI * i / 18));
   }
   cuts.sort((a, b) => a - b);
-  let edge = 0;
   const sample = (s) => {
+    let edge = 0;
     while (edge + 2 < lengths.length && s > lengths[edge + 1]) edge++;
     const t = (s - lengths[edge]) / (lengths[edge + 1] - lengths[edge]);
     const i = edge * 2, j = (i + 2) % ring.length;
@@ -530,7 +528,7 @@ function chapelDrum(part, brick, solid) {
     if (cut - a.s < 0.0001) continue;
     const b = sample(cut);
     const arch = arches.find(([center, half]) => Math.abs((a.s + cut) / 2 - mid - center) < half);
-    const profile = (p) => arch ? 0.32 + arch[2] * Math.sqrt(Math.max(0, 1 - ((p.s - mid - arch[0]) / arch[1]) ** 2)) : 0;
+    const profile = (p) => arch ? chapelArchHeight(arch,p.s-mid) : 0;
     const lowA = profile(a), lowB = profile(b);
     for (const [p, y] of [[a, lowA], [b, lowB], [b, part.wallTop], [a, lowA], [b, part.wallTop], [a, part.wallTop]]) {
       brick.v(...p.at(y), p.nx, 0, p.nz, face, p.s, y);
@@ -543,16 +541,108 @@ function chapelDrum(part, brick, solid) {
         solid.quad(a.at(0), a.at(0, depth), a.at(lowA, depth), a.at(lowA), intrados);
       if (Math.abs(b.s - mid - arch[0] - arch[1]) < 0.001)
         solid.quad(b.at(0, depth), b.at(0), b.at(lowB), b.at(lowB, depth), intrados);
-      for (const y of [0.06, 0.18]) solid.quad(a.at(lowA + y, -0.017), b.at(lowB + y, -0.017),
-        b.at(lowB + y + 0.035, -0.017), a.at(lowA + y + 0.035, -0.017), intrados);
     }
     a = b;
   }
+  // Three radial brick courses, tangent to the curved openings. Each row
+  // follows its own ellipse along the *same surveyed polygon*, rather than
+  // stacking dark painted dashes on the horizontal running-bond wall.
+  for(const arch of arches) {
+    const [center,half]=arch;
+    // A single curved strip with UV row boundaries produces three nested
+    // voussoir courses. Include both inner/outer chord intersections, so the
+    // tessellation never cuts across a mapped corner.
+    for(let k=0;k<CHAPEL_ARCH_COURSES;k++) {
+      const q0=k*CHAPEL_ARCH_COURSE,q1=(k+1)*CHAPEL_ARCH_COURSE;
+      const cuts=[...Array.from({length:25},(_,j)=>-Math.PI/2+Math.PI*j/24),
+        ...Array.from({length:19},(_,j)=>-Math.PI/2+Math.PI*j/18)];
+      for(const d of [q0,q1]) for(const l of lengths) {
+        const u=(l-mid-center)/(half+d);
+        if(u>-1&&u<1)cuts.push(Math.asin(u));
+      }
+      cuts.sort((a,b)=>a-b);
+      const vertex=(theta,offset)=>{
+        const u=center+(half+offset)*Math.sin(theta);
+        const p=sample(mid+u);
+        const y=chapelArchHeight(arch,u,offset);
+        return {p,y,uv:chapelArchUV(arch,u,offset)};
+      };
+      const tone=C('#f8eae2');
+      for(let j=1;j<cuts.length;j++){
+        if(cuts[j]-cuts[j-1]<1e-7)continue;
+        const A=vertex(cuts[j-1],q0),B=vertex(cuts[j],q0),D=vertex(cuts[j-1],q1),E=vertex(cuts[j],q1);
+        // At the springline all offsets have the same y, but the arc has
+        // nonzero width in the path direction. Preserve outward normals.
+        for(const {p,y,uv} of [A,B,E,A,E,D])
+          brick.v(...p.at(y,-.025),p.nx,0,p.nz,tone,...uv);
+      }
+    }
+  }
 }
 
-function westPhotoFacades(world, brick, solid, trim, glass) {
+
+function chapelMasonryMaterial() {
+  const {rgba,normals,width,height,repeatX,repeatY}=chapelClinkerTile();
+  const texture=(pixels,srgb=false)=>{
+    const t=new THREE.DataTexture(pixels,width,height);
+    t.wrapS=t.wrapT=THREE.RepeatWrapping;
+    t.repeat.set(repeatX,repeatY);
+    t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
+    t.generateMipmaps=true;
+    if(srgb)t.colorSpace=THREE.SRGBColorSpace;
+    t.needsUpdate=true;
+    return t;
+  };
+  return new THREE.MeshStandardMaterial({vertexColors:true,map:texture(rgba,true),
+    normalMap:texture(normals),normalScale:new THREE.Vector2(.7,.7),roughness:.93});
+}
+
+// The historic narthex was restored with translucent bottle-green glass and
+// stainless steel framing. The narrow leaded lights and double timber doors
+// are schematic; their location follows the two mapped approach paths.
+function chapelNarthex(f,trim,glass){
+  if(f.hi-f.lo<.012)return;
+  const frame=C('#454947'),bottom=f.low,top=f.high;
+  panel(trim,f,f.lo,f.hi,bottom,top,0,frame);
+  const door=chapelDoorOnFace(f);
+  const pieces=door?[[f.lo,door.left],[door.right,f.hi]]:[[f.lo,f.hi]];
+  for(const [lo,hi] of pieces){
+    const n=Math.max(1,Math.round((hi-lo)/.86));
+    for(let j=0;j<n;j++){
+      const a=lo+(hi-lo)*j/n,b=lo+(hi-lo)*(j+1)/n;
+      const bl=a+.027,br=b-.027;
+      const divs=[bottom+.14,bottom+.68,bottom+1.22,bottom+1.72,bottom+2.27,top-.14]
+        .filter((y,i,ys)=>y<=top-.10&&(i===0||y>ys[i-1]+.05));
+      for(let k=1;k<divs.length;k++){
+        // Restrained, changing glass tones; no fictional interior or office blinds.
+        const h=hash1(f.x*2.31+f.z*.819+j*3.7+k*.89);
+        const pane=C('#364a43').lerp(C('#74827a'),.21+.36*h+(k===divs.length-1?.12:0));
+        panel(glass,f,bl,br,divs[k-1]+.024,divs[k]-.024,.018,pane);
+      }
+      // A narrow vertical lead line within each historic window bay; alternate
+      // subdivisions to reflect the photographed irregular window pattern.
+      const x=a+(b-a)*(j%2?.61:.42);
+      if(br-bl>.30)panel(trim,f,x-.011,x+.011,bottom+.145,top-.145,.025,frame);
+    }
+  }
+  if(door){
+    const {left,right,top:head}=door,mid=(left+right)/2;
+    for(const [a,b] of [[left,mid],[mid,right]]) {
+      for(let i=0;i<4;i++){
+        const x=a+(b-a)*i/4,xx=a+(b-a)*(i+1)/4;
+        const wood=C('#986b39').lerp(C('#bb8850'),.38+hash1(x*7)*.50);
+        panel(trim,f,x+.006,xx-.006,bottom+.06,head,.037,wood);
+      }
+    }
+    for(const t of [mid-.09,mid+.09])faceBox(trim,f,t,1.02,.035,.24,.05,.056,C('#7e7765'));
+  }
+}
+function westPhotoFacades(world, brick, solid, trim, glass, chapelBrick) {
   const chapel = world.byRef.get('W15')?.parts.find(part => world.data.B[part.i]?.streetFacade === 'chapel');
-  if (chapel) chapelDrum(chapel, brick, solid);
+  if (chapel) chapelDrum(chapel, chapelBrick, solid);
+  const narthex=world.byRef.get('W15')?.parts;
+  if(narthex)for(const f of exposedFaces(world,narthex,'W15'))
+    if(world.data.B[f.part.i]?.streetFacade==='chapel-narthex')chapelNarthex(f,trim,glass);
   for (const ref of WEST_FACADES) {
     const parts = world.byRef.get(ref)?.parts;
     if (!parts?.length) continue;
@@ -715,7 +805,7 @@ function portico(world, ring, brick, solid) {
 
 export function buildWestBuildingAudit(world) {
   const group=new THREE.Group();group.name='West campus photo and survey models';world.group.add(group);
-  const brick=new Acc(true),solid=new Acc(),trim=new Acc(),glass=new Acc();
+  const brick=new Acc(true),solid=new Acc(),trim=new Acc(),glass=new Acc(),chapelBrick=new Acc(true);
   const roofs=new Acc(true,world.groundTex.roof.size),surfaces=new Acc(true,3.3);
   const names=[];
   for(const ref of SURVEY_REFS){
@@ -758,7 +848,7 @@ export function buildWestBuildingAudit(world) {
       if(low) solarArray(trim,low.cx,low.cz,low.top+.02,8,6,2.19,graduateU,(x,z)=>world.inside(low,x,z));
     }
   }
-  westPhotoFacades(world, brick, solid, trim, glass);
+  westPhotoFacades(world, brick, solid, trim, glass, chapelBrick);
   const letters=names.sort((a,b)=>b.L-a.L)[0];
   if(letters){
     label(group,letters,'METROPOLITAN',16.44,Math.min(15.5,letters.hi-letters.lo-0.5),1.1);
@@ -768,6 +858,7 @@ export function buildWestBuildingAudit(world) {
   graduatePlaza(world,surfaces,solid);
   strattonPanels(world,trim);
   makeMesh(group,brick,'West campus masonry',{},campusBrickMaterial());
+  if(!chapelBrick.empty)makeMesh(group,chapelBrick,'MIT Chapel clinker masonry',{},chapelMasonryMaterial());
   makeMesh(group,solid,'West campus architectural relief',{roughness:.83});
   makeMesh(group,trim,'West campus metalwork, window assemblies and solar panels',{metalness:.17,roughness:.64});
   makeMesh(group,glass,'West campus façade glazing',{metalness:.22,roughness:.35},null,false);

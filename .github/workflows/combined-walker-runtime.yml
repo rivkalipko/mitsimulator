@@ -1,0 +1,31 @@
+name: Simulator combined Walker runtime (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/combined-walker-runtime.py','.github/workflows/combined-walker-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostics
+      - uses: actions/checkout@v4
+        with:
+          ref: 15181b658e803c919aa323e4a6e50dc093d54b5d
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python diagnostics/tests/combined-walker-runtime.py candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-walker-runtime
+          path: visual
+          retention-days: 7

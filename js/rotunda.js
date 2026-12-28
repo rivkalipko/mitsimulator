@@ -1,6 +1,7 @@
 // Both rotundas share a stepped limestone profile and a metal-framed oculus.
 // Keep the horizontal faces exactly at the levels used by World.groundAt.
 import * as THREE from 'three';
+import { greatDomeCopperTier } from './great-dome-copper.mjs';
 import { addBox, addFlatPoly, addWalls, hash1 } from './world.js';
 
 const TAU = 2 * Math.PI;
@@ -34,6 +35,9 @@ export function domeTier(trim, glass, b) {
   const drum = top - base > 5;
   const face = color(drum ? '#c7bba9' : top - base > 2 ? '#c0b6a5' : '#aa9e8c');
   const joint = face.clone().multiplyScalar(.54);
+  const copper=greatDomeCopperTier(b);
+  const flashing=copper&&color(copper.edgeLight), flashingJoint=copper&&color(copper.joint);
+  const flashingBase=copper?top-copper.edge:top;
   const rows = Math.max(1, Math.round((top - base) / .78));
   const count = 2 * Math.round(Math.PI * R / 1.95);
   // Stagger the head joints and wrap the blocks without a seam at north.
@@ -50,15 +54,30 @@ export function domeTier(trim, glass, b) {
       const quad = (lo, hi, bottom, ceiling, c) => trim.quad(
         at(lo, bottom), at(lo, ceiling), at(hi, ceiling), at(hi, bottom), c);
       const end = (j + k) % 2 ? .98 : 1;
-      quad(0, end, y0, y1 - .023, shade);
-      if (end < 1) quad(end, 1, y0, y1 - .023, joint);
-      quad(0, 1, y1 - .023, y1, joint);
+      const stoneTop=Math.min(y1,flashingBase);
+      if(stoneTop>y0) {
+        const courseTop=Math.min(stoneTop,y1-.023);
+        if(courseTop>y0) {
+          quad(0,end,y0,courseTop,shade);
+          if(end<1)quad(end,1,y0,courseTop,joint);
+        }
+        if(stoneTop>courseTop)quad(0,1,courseTop,stoneTop,joint);
+      }
+      if(copper&&y1>flashingBase) {
+        const from=Math.max(y0,flashingBase);
+        const panel=flashing.clone().multiplyScalar(.83+.26*hash1(69*brick+base));
+        // Fine lapped sheet seams, aligned to masonry segmentation without
+        // introducing coplanar overlays or new drawable roof geometry.
+        quad(0,end,from,y1,panel);
+        if(end<1)quad(end,1,from,y1,flashingJoint);
+      }
     }
   }
-  addFlatPoly(trim, ring, null, top, drum ? color('#a39a88') : color('#928777'));
-  band(R + .015, top - .12, R + .065, top - .065, joint);
-  band(R + .065, top - .065, R + .065, top, face);
-  band(R + .065, top, R - .15, top, face);
+  addFlatPoly(trim, ring, null, top, copper ? color(copper.roof) : drum ? color('#a39a88') : color('#928777'));
+  const lip=copper?color(copper.edgeDark):face, topLip=copper?color(copper.roof):face;
+  band(R + .015, top - .12, R + .065, top - .065, copper?flashingJoint:joint);
+  band(R + .065, top - .065, R + .065, top, lip);
+  band(R + .065, top, R - .15, top, topLip);
   if (drum) {
     const cornice = color('#dbceba');
     band(R - .05, base, R + .32, base + .22, joint);

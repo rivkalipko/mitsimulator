@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Acc, addBox, addFlatPoly, hash1, ringArea } from './world.js';
 
+import { PACIFIC_PLAZA, PACIFIC_PLAZA_Y, PACIFIC_BENCH_WIDTH, PACIFIC_BENCH_Y, PACIFIC_BENCHES, pacificBenchSections } from './pacific-plaza-layout.mjs';
+
 export const WEST_CAMPUS_REFS = ['W46', 'W79', 'W84', 'W85'];
 
 const C = (hex) => new THREE.Color(hex);
@@ -298,21 +300,38 @@ function buildSolarPanels(world, group, parts) {
 function buildVassarForecourt(world, group, trim) {
   // The paving and bench islands at the end facing Pacific Crossing are visible in
   // MIT's completed-project photographs and the landscape plan.
-  const paving = new Acc(true, 2.4);
-  addFlatPoly(paving, [-579.1, 126.75, -571.3, 122.05, -565.4, 128.19, -555.21, 139.17,
-    -565.8, 146.22, -575.3, 136.44, -579.2, 131.28], null, 0.088, C('#bdbbb0'));
-  sceneMesh(group, paving, 'Pacific Crossing forecourt paving', {
-    map: world.groundTex.concrete.map, roughness: 0.95,
-    polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
-  }, null, false);
-  const timber = C('#927151'), benchSide = C('#665c50');
-  for (const [x, z, length, yaw] of [[-574.3, 130.6, 3.55, -0.49], [-568.3, 135.1, 3.0, 0.77], [-563.01, 137.4, 3.2, -0.53]]) {
-    addBox(trim, x, 0.25, z, length, 0.34, 0.83, yaw, benchSide);
-    const nx = Math.sin(yaw), nz = Math.cos(yaw);
-    for (let i = -4; i <= 4; i++) addBox(trim, x + nx * i * 0.09, 0.449, z + nz * i * 0.09, length + 0.13, 0.054, 0.075, yaw, timber);
-    const dx = Math.cos(yaw) * (length / 2 - 0.28), dz = -Math.sin(yaw) * (length / 2 - 0.28);
-    world.addRail(x - dx, z - dz, x + dx, z + dz, 0.08, 0.477, 0.81);
+  // Permeable pale-gray mixed unit pavers in built photographs. Reuse the
+  // existing seam-safe small gray unit-paver texture at physical scale.
+  const tex=world.groundTex.hockfieldPavers;
+  const paving=new Acc(true,tex.size);
+  addFlatPoly(paving,PACIFIC_PLAZA,null,PACIFIC_PLAZA_Y,C('#f1efeb'));
+  const paved=sceneMesh(group,paving,'Pacific Crossing forecourt paving',{
+    map:tex.map,normalMap:tex.normalMap,normalScale:new THREE.Vector2(.20,.20),roughness:.95,
+    polygonOffset:true,polygonOffsetFactor:-8,polygonOffsetUnits:-8,
+  },null,false);
+  world.lawnPlacement.addGround(paved.geometry,true);
+  const seat=new Acc(), timber=['#99764b','#a68154','#a07d50','#8d6c47'].map(C);
+  const base=C('#77736c'), edge=PACIFIC_BENCH_WIDTH/2;
+  for(const path of PACIFIC_BENCHES){
+    const sections=pacificBenchSections(path);
+    const at=(s,d,y)=>[s.x+s.nx*d,y,s.z+s.nz*d];
+    for(let i=1;i<sections.length;i++){
+      const a=sections[i-1],b=sections[i];
+      for(let j=0;j<10;j++){
+        const d=-edge+j*2*edge/10,e=d+2*edge/10-.008;
+        // nx,nz point right of the tangent; this winding gives upward top normals.
+        seat.quad(at(a,d,PACIFIC_BENCH_Y),at(b,d,PACIFIC_BENCH_Y),at(b,e,PACIFIC_BENCH_Y),at(a,e,PACIFIC_BENCH_Y),timber[j%4]);
+        seat.quad(at(a,d,PACIFIC_BENCH_Y-.055),at(a,d,PACIFIC_BENCH_Y),at(b,d,PACIFIC_BENCH_Y),at(b,d,PACIFIC_BENCH_Y-.055),timber[j%4]);
+        seat.quad(at(a,e,PACIFIC_BENCH_Y-.055),at(b,e,PACIFIC_BENCH_Y-.055),at(b,e,PACIFIC_BENCH_Y),at(a,e,PACIFIC_BENCH_Y),timber[j%4]);
+      }
+      // Inset stone support, shared centerline collision. No widening into
+      // the central pass-through or changes to the cycle/traffic geometry.
+      const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+      addBox(seat,(a.x+b.x)/2,(PACIFIC_PLAZA_Y+.40)/2,(a.z+b.z)/2,len-.04,.40-PACIFIC_PLAZA_Y,.59,Math.atan2(-dz,dx),base);
+      world.addRail(a.x,a.z,b.x,b.z,PACIFIC_PLAZA_Y,PACIFIC_BENCH_Y,PACIFIC_BENCH_WIDTH);
+    }
   }
+  sceneMesh(group,seat,'Pacific Plaza angular slatted timber benches',{roughness:.84,side:THREE.DoubleSide});
   // The cantilevered west volume sits above round silver columns and glazing.
   const pierGeo = new THREE.CylinderGeometry(0.44, 0.46, 4, 16);
   const pierMat = new THREE.MeshStandardMaterial({ color: '#bbbfb9', metalness: 0.19, roughness: 0.68 });
