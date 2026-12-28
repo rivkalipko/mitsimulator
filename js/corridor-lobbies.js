@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { DOME_RINGS, domeRing, domeCoffers } from './lobby-dome-relief.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MEMORIAL_ALCOVE, MEMORIAL_CASE } from './lobby10-alcove.mjs';
 import { LOBBY_FRIEZE, LOBBY_FRIEZE_Y, LOBBY_FRIEZE_HEIGHT, paintLobbyFrieze } from './lobby-frieze.mjs';
 
 const stone = color => new THREE.MeshStandardMaterial({ color, roughness: .65 });
@@ -460,7 +461,59 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
     const b=new Masonry(scene), sage=stone('#b8baad'), pew=stone('#465c48');
     sage.emissive.set('#879086');sage.emissiveIntensity=.48;
     floor(98,124,-6,14,0,memorialFloor(windowM));ceil(98,124,-6,14,15);
-    wallX(98,124,-6,1,15,slabs);
+    // MIT Facilities' photo shows a paired sage-green elevator surround
+    // and taller central portal, reached via a north-side antechamber.
+    // The final passage is deliberately enclosed; no fabricated elevator
+    // or Building 13 interaction/navigation is offered.
+    const a=MEMORIAL_ALCOVE, mid=(a.x0+a.x1)/2, pMid=(a.portalX0+a.portalX1)/2;
+    wallWithBays(a.front,true,98,124,15,[[a.x0,a.x1]],a.height,1);
+    const alcoveWall=stone('#c9bda7'), alcoveFloor=stone('#8e8376');
+    alcoveFloor.roughness=.29;
+    const alcoveCeiling=stone('#d6c8b0'), sageDoor=stone('#4c6255');
+    const sageFrame=stone('#566e61'), sagePanel=stone('#3d5149'), darkSeam=stone('#35443b');
+    const portalEnd=stone('#655a4e'), callPanel=stone('#403e37');
+    const indicator= new THREE.MeshStandardMaterial({color:'#c8623e',emissive:'#b72a16',emissiveIntensity:.6,roughness:.45});
+    floor(a.x0,a.x1,a.back,a.front,0,alcoveFloor);
+    ceil(a.x0,a.x1,a.back,a.front,a.height,alcoveCeiling);
+    wallZ(a.back,a.front,a.x0,1,a.height,alcoveWall);
+    wallZ(a.back,a.front,a.x1,-1,a.height,alcoveWall);
+    wallWithBays(a.back,true,a.x0,a.x1,a.height,[[a.portalX0,a.portalX1]],a.portalHeight,1);
+    // Back-wall leaves and their shallow, projecting moulded frames.
+    for (const x of [107.85,114.15]) {
+      const z=a.back+.045;
+      b.box(sageFrame,x,1.42,z,1.89,2.84,.12);
+      for(const side of [-1,1]) {
+        b.box(sageDoor,x+side*.385,1.15,z+.08,.757,2.3,.045);
+        b.box(sagePanel,x+side*.385,1.23,z+.108,.66,1.92,.025);
+      }
+      b.box(darkSeam,x,1.15,z+.137,.022,2.3,.028);
+      for(const side of [-1,1])b.box(sageFrame,x+side*.895,1.42,z+.16,.17,2.84,.16);
+      b.box(sageFrame,x,2.84,z+.16,2.09,.12,.23);
+      b.box(sagePanel,x,2.58,z+.148,.48,.19,.06);
+      b.box(indicator,x,2.58,z+.185,.073,.057,.012);
+      const callX=x<mid?x+1.18:x-1.18;
+      b.box(callPanel,callX,1.3,z+.075,.135,.25,.065);
+      b.box(sagePanel,callX,1.05,z+.075,.12,.13,.052);
+    }
+    // Deep architrave with transom and layered jambs, shown in the photo.
+    for(const [x,sgn] of [[a.portalX0,-1],[a.portalX1,1]]) {
+      b.box(sageFrame,x+sgn*.17,1.83,a.back+.13,.34,3.66,.32);
+      b.box(sagePanel,x+sgn*.045,1.38,a.back+.17,.09,2.76,.20);
+    }
+    b.box(sageFrame,pMid,3.49,a.back+.13,2.88,.34,.33);
+    b.box(sagePanel,pMid,3.14,a.back+.14,2.35,.38,.13);
+    b.box(sageFrame,pMid,2.82,a.back+.18,2.27,.14,.21);
+    // Shallow, closed-end passage with the darker floor/cream plaster from
+    // the reference. Its solid rear wall matches the physics bounds.
+    floor(a.portalX0,a.portalX1,a.portalBack,a.back,0,alcoveFloor);
+    ceil(a.portalX0,a.portalX1,a.portalBack,a.back,a.portalHeight,alcoveCeiling);
+    wallZ(a.portalBack,a.back,a.portalX0,1,a.portalHeight,alcoveWall);
+    wallZ(a.portalBack,a.back,a.portalX1,-1,a.portalHeight,alcoveWall);
+    wallX(a.portalX0,a.portalX1,a.portalBack,1,a.portalHeight,portalEnd);
+    for(const z of [-8.25,-12.35]) b.box(lightM,pMid,z<-11.5?a.portalHeight-.045:a.height-.045,z,.78,.07,.24);
+    const skirting=stone('#8b8071');
+    for(const x of [a.x0,a.x1])b.box(skirting,x+(x<a.x1?.04:-.04),.10,(a.front+a.back)/2,.08,.20,a.front-a.back);
+
     wallWithBays(14,true,98,124,15,[102.6,111,119.4].map(x=>[x-3.765,x+3.765]),12.32,-1);
     for(const [x,dir] of [[98,1],[124,-1]]) wallWithBays(x,false,-6,14,15,[[-W/2,W/2]],H,dir);
     const glass=glasswork(true);
@@ -491,7 +544,7 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
         b.part(globe,new THREE.SphereGeometry(.136,10,8),x+.90*Math.cos(a),9.38,4+.90*Math.sin(a));
       }
     }
-    for(const x of [100.9,106.0,116.0,121.1]) {
+    for(const x of [100.9,121.1]) {
       b.box(pew,x,.47,-5.57,3.7,.14,.78);b.box(pew,x,.86,-5.86,3.7,.78,.16);
       for(const s of [-1,1]) b.box(pew,x+s*1.69,.23,-5.55,.13,.47,.66);
     }
@@ -517,9 +570,9 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
       panel(rail,4.15,.90,x+dir*.38,7.17,0,rot);
     }
     // This display case contains the existing Lobby 10 collectible.
-    b.box(dark,111,.50,-3.8,4,1,1.2);
+    b.box(dark,MEMORIAL_CASE.x,.50,MEMORIAL_CASE.z,4,1,1.2);
     const caseGlass=new THREE.MeshStandardMaterial({color:0xcfe0ea,roughness:.08,transparent:true,opacity:.28,depthWrite:false});
-    add(new THREE.BoxGeometry(3.8,.9,1),caseGlass,111,1.45,-3.8,0,0,false);
+    add(new THREE.BoxGeometry(3.8,.9,1),caseGlass,MEMORIAL_CASE.x,1.45,MEMORIAL_CASE.z,0,0,false);
     b.finish();
   }
 }
