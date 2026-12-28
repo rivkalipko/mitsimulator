@@ -8,6 +8,7 @@ import { hash1 } from './world.js';
 import { buildLobbies, lobbyFixtureAt, lobbyFixtureTop } from './corridor-lobbies.js';
 import { hengeLight } from './mithenge-preview.mjs';
 import { updateCorridorShadow } from './corridor-shadow.mjs';
+import { MEMORIAL_ALCOVE_RECTS, memorialCeiling } from './lobby10-alcove.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
@@ -15,7 +16,7 @@ import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
 // walkable rectangles [x0, x1, z0, z1]
-const RECTS = [[0, CORRIDOR_LEN, -W / 2, W / 2], [-12, 22, -11, 11], [98, 124, -6, 14], [CORRIDOR_LEN - 6, CORRIDOR_LEN + 4, -5, 5]];
+const RECTS = [[0, CORRIDOR_LEN, -W / 2, W / 2], [-12, 22, -11, 11], [98, 124, -6, 14], ...MEMORIAL_ALCOVE_RECTS, [CORRIDOR_LEN - 6, CORRIDOR_LEN + 4, -5, 5]];
 const SEGMENTS = [[0, 22, '7'], [22, 58, '7'], [58, 98, '3'], [98, 124, '10'], [124, 185, '4'], [185, CORRIDOR_LEN + 4, '8']];
 
 function cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
@@ -441,7 +442,7 @@ export class Corridor {
   groundAt(x, z, y = 0) { return x < 22 ? lobbyFixtureTop(x, y, z) : 0; }
   typeAt() { return 0; }
   isWater() { return false; }
-  solidAt(x, y, z) { if (y < 0) return true; if (!this.inside(x, z, 0.15)) return true; const roomH = x < 22 && x > -12 && Math.abs(z) > W / 2 ? 21 : x >= 98 && x <= 124 ? 15 : x < 22 ? 21 : H; return y > roomH - 0.2 || (x < 22 && lobbyFixtureAt(x, y, z)) ? true : null; }
+  solidAt(x, y, z) { if (y < 0) return true; if (!this.inside(x, z, 0.15)) return true; const roomH = x < 22 && x > -12 && Math.abs(z) > W / 2 ? 21 : x >= 98 && x <= 124 ? memorialCeiling(x,z) : x < 22 ? 21 : H; return y > roomH - 0.2 || (x < 22 && lobbyFixtureAt(x, y, z)) ? true : null; }
   collide(p, y, r, height = 1.75, prev) {
     if (this.inside(p.x, p.z, r)) {
       const column = p.x < 22 && lobbyFixtureAt(p.x, y, p.z, height, r);
