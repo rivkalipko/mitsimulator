@@ -3,6 +3,7 @@ import { clearCameraNearPlane } from './camera-clearance.mjs';
 import { activityBearingText, circuitMapStops, timedTravelLocked, smootRunState } from './activity-guide.mjs';
 import { ratJournal, nearestRatClue } from './rat-journal.mjs';
 import { createPhotoCapture } from './photo-capture.mjs';
+import { PHOTO_STOPS, photoCount, photoAnchor, challengeFrame, stampPhoto } from './photo-challenge.mjs';
 import { releaseMovementInput, releaseMovementPointer, keyboardLookAxes, lookVerticalDelta, bindTouchButton } from './movement-input.mjs';
 import { resolveBikeCircuit, bikeCheckpointReached } from './bike-circuit.js';
 import { chooseFoodDrop } from './food-drops.js';
@@ -103,7 +104,8 @@ let fallbackOriginalQuality = safeGraphics ? settings.quality : null;
 if (safeGraphics) settings.quality = 'low';
 settings.fun = Object.assign({}, FUN_DEFAULT, settings.fun || {});
 const look = Object.assign({ name: 'You', skin: '#e4b994', hoodie: '#a31f34', pants: '#2b3242', hair: '#3b2618', hairStyle: 'short', chest: '6-3', backpack: true, shoes: '#eeeeea' }, store.get('look', {}));
-const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [], fieldGuide: {} }, store.get('progress', {}));
+const progress = Object.assign({ best: {}, tour: {}, ach: {}, hacks: [], fieldGuide: {}, photoChallenge: {} }, store.get('progress', {}));
+if (!progress.photoChallenge || typeof progress.photoChallenge !== 'object' || Array.isArray(progress.photoChallenge)) progress.photoChallenge = {};
 if (!progress.fieldGuide || typeof progress.fieldGuide !== 'object' || Array.isArray(progress.fieldGuide)) progress.fieldGuide = {};
 const saveSettings = () => store.set('settings', fallbackOriginalQuality === null ? settings : { ...settings, quality: fallbackOriginalQuality });
 const saveProgress = () => store.set('progress', progress);
@@ -1261,6 +1263,7 @@ const ACH = {
   mithenge: ['MIThenge', 'Watched the sunset line up with the Infinite Corridor.'],
   rats: ['Brass Rat collector', 'Found all twelve Brass Rats hidden around campus.'],
   fieldGuide: ['Campus architecture observer', 'Answered all four on-location field guide questions.'],
+  photography: ['Campus photographer', 'Captured all three campus photo challenge subjects.'],
 };
 
 function setupActivities() {
@@ -1999,7 +2002,7 @@ function openPanel(kind, tab) {
   document.exitPointerLock?.();
   panelFocus.remember();
   panelKind = kind; releasePlayerInput();
-  const tabs = { breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Passport', 'Campus tour', 'Brass Rats', 'Field guide', 'Achievements'], customize: [] }[kind];
+  const tabs = { breaker: DEMOS.map(d=>d.tab), settings: ['Controls', 'Fun mode', 'Display', 'About'], missions: ['Activities', 'Passport', 'Campus tour', 'Brass Rats', 'Field guide', 'Photo challenge', 'Achievements'], customize: [] }[kind];
   panelTab = tab || tabs[0] || null;
   $('panelTitle').textContent = { breaker:'Breakerspace · 8-102', settings: 'Settings', missions: 'Activities', customize: 'Your character' }[kind];
   bindPanelTabs($('panelTabs'), $('panelBody'), tabs, panelTab, t => { panelTab = t; renderPanel(); });
@@ -2092,10 +2095,10 @@ function renderPanel() {
     } else {
       body.innerHTML = `<p style="margin:0;line-height:1.55;max-width:60ch">A walkable model of the MIT campus and its neighborhood, generated from OpenStreetMap: building footprints and heights, roads, footpaths, lawns, trees, and the Charles River. Heights come from the map where mappers recorded them, so some buildings are estimates.</p>
         <p class="muted" style="margin:0;line-height:1.55;font-size:13px">Unofficial fan project, not affiliated with or endorsed by MIT. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap contributors</a>, available under the Open Database License. ${esc(world.data.credit.split('Snapshot')[1] ? 'Snapshot' + world.data.credit.split('Snapshot')[1] : '')}.</p>
-        <div class="row"><span>Reset progress<small>Clears best times, the tour, field guide, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
+        <div class="row"><span>Reset progress<small>Clears best times, the tour, field guide, photo challenge, achievements and dome hacks on this device.</small></span><button class="btn small" id="resetBtn">Reset</button></div>`;
       $('resetBtn').onclick = (e) => {
         const b = e.currentTarget;
-        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.fieldGuide = {}; progress.ach = {}; progress.hacks = []; progress.rats = {}; lastEndedRun = null; for (const id of Object.keys(recentRunResults)) delete recentRunResults[id]; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
+        if (b.dataset.armed) { progress.best = {}; progress.tour = {}; progress.fieldGuide = {}; progress.photoChallenge = {}; selectedPhotoSubject = null; progress.ach = {}; progress.hacks = []; progress.rats = {}; lastEndedRun = null; for (const id of Object.keys(recentRunResults)) delete recentRunResults[id]; for (const r of rats.list) { r.got = false; r.mesh.visible = true; } saveProgress(); if (hackProp) { scene.remove(hackProp); hackProp = null; } b.textContent = 'Progress cleared'; b.disabled = true; }
         else { b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; }
       };
     }
@@ -2146,6 +2149,9 @@ function renderPanel() {
       fieldLink.className = 'btn small'; fieldLink.textContent = 'Architecture field guide · ' + fieldCount(progress.fieldGuide) + '/4 stamps';
       fieldLink.onclick = () => openPanel('missions','Field guide');
       body.prepend(fieldLink);
+      const photoLink = document.createElement('button');
+      photoLink.className='btn small'; photoLink.textContent='Photo challenge · '+photoCount(progress.photoChallenge)+' / '+PHOTO_STOPS.length;
+      photoLink.onclick=()=>openPanel('missions','Photo challenge'); body.prepend(photoLink);
       const passportLink = document.createElement('button');
       passportLink.className = 'btn small primary'; passportLink.textContent = 'Campus Passport · see your next goal';
       passportLink.onclick = () => openPanel('missions','Passport');
@@ -2163,6 +2169,31 @@ function renderPanel() {
       body.querySelectorAll('[data-mark]').forEach((el) => { el.onclick = () => { const a = ACTS[el.dataset.mark]; waypoint = { x: a.start.x, z: a.start.z }; setWaypointMarker(); closeOverlays(); toast('Waypoint set', `Follow the blue beam to ${a.name}.`); }; });
       if (run) { const q = document.createElement('button'); q.className = 'btn small'; q.textContent = 'Quit current run'; q.onclick = () => { endRun(false, 'You quit the run.'); renderPanel(); }; foot.appendChild(q); }
       else addRetryButton(foot, body);
+    } else if (panelTab === 'Photo challenge') {
+      const directory=campusDirectory(world,landmarks,[]);
+      body.innerHTML=`<p style="margin:0">Choose a subject, approach it, and frame its roof in photo mode. Capture a local PNG to earn a stamp when the roof’s modeled center is in view. This checks approximate camera geometry, not image recognition; trees and people may overlap. No photo is uploaded or kept in the save.</p>
+        <p class="mono" style="margin:0">${photoCount(progress.photoChallenge)} / ${PHOTO_STOPS.length} subjects</p>
+        <progress class="tour-progress" aria-label="Photo challenge progress" max="${PHOTO_STOPS.length}" value="${photoCount(progress.photoChallenge)}"></progress>
+        <div class="tour">${PHOTO_STOPS.map(stop=>{
+          const done=progress.photoChallenge[stop.id]===true,active=selectedPhotoSubject===stop.id,available=!!photoAnchor(stop,world);
+          return `<article class="tour-stop"><div><b class="${done?'done':''}">${done?'✓':'○'} ${esc(stop.name)}</b><small>${esc(stop.hint)}${active?' · Selected':''}</small></div><div style="display:grid;gap:6px">
+          ${!done&&available?`<button class="btn small" data-photo-subject="${stop.id}" aria-label="Select ${esc(stop.name)}" aria-pressed="${active}">${active?'Selected':'Select'}</button>`:''}
+          ${available&&!inside?`<button class="btn small" data-photo-mark="${stop.id}" aria-label="Mark ${esc(stop.name)}">Mark on map</button>`:''}
+          </div></article>`;
+        }).join('')}</div>
+        <button class="btn small" id="enterPhotoChallenge" ${!selectedPhotoSubject||inside||run||flight?'disabled':''}>Open photo mode</button>
+        <button class="btn small" id="clearPhotoChallenge" ${!selectedPhotoSubject?'disabled':''}>Clear selection</button>`;
+      body.querySelectorAll('[data-photo-subject]').forEach(button=>button.onclick=()=>{
+        selectedPhotoSubject=button.dataset.photoSubject;renderPanel();
+        body.querySelector('[data-photo-subject="'+selectedPhotoSubject+'"]')?.focus();
+      });
+      body.querySelectorAll('[data-photo-mark]').forEach(button=>button.onclick=()=>{
+        const stop=PHOTO_STOPS.find(s=>s.id===button.dataset.photoMark),place=directory.find(p=>p.ref===stop?.ref);
+        if(!place||inside||state!=='play')return;
+        closeOverlays();openMap();if(!$('mapView').hidden)selectDestination(place.x,place.z,place);
+      });
+      $('clearPhotoChallenge').onclick=()=>{selectedPhotoSubject=null;renderPanel();$('panelClose').focus();};
+      $('enterPhotoChallenge').onclick=()=>{if(!selectedPhotoSubject||inside||run||flight)return;closeOverlays();if(!photo)togglePhoto();};
     } else if (panelTab === 'Passport') {
       const passport = campusPassport({progress,tour:TOUR,fieldCount:fieldCount(progress.fieldGuide),fieldTotal:FIELD_STOPS.length,
         fieldNext:FIELD_STOPS.find(stop=>progress.fieldGuide[stop.id]!==true)?.name,
@@ -2310,13 +2341,22 @@ function updateTips() {
   }
 }
 $('tipsClose').onclick = () => { progress.tipsHidden = true; progress.tipsPinned = false; saveProgress(); $('tips').hidden = true; };
-let photo = false, flight = null;
-const photoCapture = createPhotoCapture(canvas, URL, (status, url) => {
+let photo = false, flight = null, selectedPhotoSubject = null;
+const photoCapture = createPhotoCapture(canvas, URL, (status, url, shot) => {
   const capture = $('photoCapture'), save = $('photoSave');
   capture.disabled = status === 'pending';
   capture.textContent = status === 'pending' ? 'Capturing…' : 'Capture photo';
   $('photoStatus').textContent = status === 'ready' ? 'Ready to save' :
     status === 'error' ? 'Could not capture this frame. Try again.' : '';
+  if (status==='ready' && shot?.subject) {
+    const stop=PHOTO_STOPS.find(s=>s.id===shot.subject);
+    if (stop && shot.valid) {
+      const award=stampPhoto(progress.photoChallenge,stop.id);
+      if(award!=='none'){saveProgress();if(award==='complete')unlock('photography');}
+      $('photoStatus').textContent=stop.name+' · '+(award==='none'?'Already stamped':'Stamp earned')+' · Ready to save';
+    } else if(stop) $('photoStatus').textContent='Ready to save · '+stop.name+' not framed; try a clearer view';
+  }
+  if (status==='idle' && photo && selectedPhotoSubject) $('photoStatus').textContent='Photo challenge: '+(PHOTO_STOPS.find(s=>s.id===selectedPhotoSubject)?.name||'');
   if (url) save.href = url;
   else save.removeAttribute('href');
   save.hidden = !url;
@@ -2619,7 +2659,15 @@ function renderScene(dt, view) {
     trees.updateGroundCover(camera.position.x, camera.position.z, settings.quality);
   }
   R3.render(dt);
-  if (photo && !overlayOpen()) photoCapture.afterRender();
+  if (photo && !overlayOpen()) photoCapture.afterRender(()=>{
+    if(!selectedPhotoSubject)return undefined;
+    const stop=PHOTO_STOPS.find(s=>s.id===selectedPhotoSubject),anchor=stop&&photoAnchor(stop,world);
+    const subject=selectedPhotoSubject;
+    if(!anchor||inside||run||flight||state!=='play'||debugCam||debugTrack||debugFollow)return {subject,valid:false};
+    const projected=new THREE.Vector3(anchor.x,anchor.y,anchor.z).project(camera);
+    const valid=challengeFrame(anchor,camera.position,projected,(x,y,z)=>world.solidAt(x,y,z)||y<world.groundSurfaceAt(x,z));
+    return {subject,valid};
+  });
 }
 
 function loop(t) {
