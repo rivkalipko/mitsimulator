@@ -39,6 +39,7 @@ import { BRIDGE_CURB, BRIDGE_DECK, BRIDGE_WALK, createHarvardBridge, buildHarvar
 import { drawHarvardBridgeMap } from './bridge-map.js';
 import { buildSmootMarkings } from './bridge-smoots.js';
 import { addRibbon, joinGroundPaths } from './ground-ribbons.js';
+import { massAveRoadSections, massAveStripTriangles, massAvePilotAt } from './mass-ave-survey.mjs';
 
 export { addRibbon };
 
@@ -1353,6 +1354,27 @@ export class World {
         continue;
       }
       const y = onBridge ? 0.12 : 0.04;
+      const massAve = massAveRoadSections(r);
+      if (massAve) {
+        const strip = (acc, low, high, height, color) => {
+          for (const tri of massAveStripTriangles(massAve,low,high)) acc.ftri(...tri,height,color);
+        };
+        strip(roads,p=>p.westEdge,p=>p.eastEdge,y,RC.primary);
+        strip(carriageway,p=>p.westEdge,p=>p.eastEdge,y,white);
+        // Restrict the bus-colored surface to GIS-defined lane spans; do not
+        // extend into unmeasured junctions or drive access breaks.
+        const red = C('#b76555');
+        const busRange=p=>p.weight===1 && ![-15.2,-8.3,5.5].some(z=>Math.abs(p.z-z)<2.6);
+        strip(roads,p=>busRange(p)?p.westBikeInner:null,p=>busRange(p)?p.westGeneralOuter:null,y+.002,red);
+        const line=(key,color,width=.13)=>{
+          const measured=p=>p[key]!=null&&(key.startsWith('center')||![-15.2,-8.3,5.5].some(z=>Math.abs(p.z-z)<2.6));
+          strip(marks,p=>measured(p)?p[key]-width/2:null,p=>measured(p)?p[key]+width/2:null,y+.012,color);
+        };
+        line('centerWest',yellow);line('centerEast',yellow);
+        line('westGeneralOuter',white);line('eastGeneralOuter',white);
+        line('westBikeInner',white);line('eastBikeInner',white);line('eastBikeOuter',white);
+        continue;
+      }
       addRibbon(roads, r.p, r.w, y, RC[r.k] || RC.service);
       if (r.w >= 7 && !onBridge) addRibbon(carriageway, r.p, r.w, y, white);
       const major = ['primary', 'secondary', 'trunk', 'tertiary', 'motorway'].includes(r.k);
@@ -1530,7 +1552,10 @@ export class World {
         acc += l;
         while (acc > spacing) {
           acc -= spacing; const t = 1 - acc / l;
-          const x = p[i - 2] + dx * t + dz / l * off, z = p[i - 1] + dz * t - dx / l * off;
+          const cx=p[i-2]+dx*t,cz=p[i-1]+dz*t;
+          const survey=massAvePilotAt(r,cx,cz);
+          const side=survey?(dz>0?survey.eastEdge:-survey.westEdge)+1.2:off;
+          const x = cx + dz / l * side, z = cz - dx / l * side;
           if (foot && x > -799 && x < -761 && z > 537 && z < 568) continue;
           if (foot && x > 731 && x < 795 && z > -163 && z < -130 && this.gradeAt(x, z) > 1) continue;
           if (this.data.lampKeepouts?.some((ring) => pip(x, z, ring))) continue;
@@ -1664,7 +1689,10 @@ export class World {
     }
     g.fillStyle = '#f00'; for (const ring of this.data.W) poly(ring);
     g.strokeStyle = '#000';
-    for (const r of this.data.R) { if (r.b) continue; g.lineWidth = r.w; g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke(); }
+    for (const r of this.data.R) { if (r.b) continue;
+      const survey=massAveRoadSections(r);
+      if(survey){g.fillStyle='#000';for(const tri of massAveStripTriangles(survey,p=>p.westEdge,p=>p.eastEdge))poly(tri);continue;}
+      g.lineWidth = r.w; g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke(); }
     g.strokeStyle = '#0f0'; g.lineCap = 'butt';
     for (const r of this.data.R) {
       if (!r.b) continue;
@@ -1757,6 +1785,8 @@ export class World {
     for (const r of this.data.R) {
       const foot = ['pedestrian', 'footway', 'path', 'steps', 'cycleway'].includes(r.k);
       g.strokeStyle = r.vassarCycleTrack ? '#b6b6ad' : foot ? '#f1ede6' : '#fdfcfa'; g.lineWidth = foot ? 1.6 : r.w;
+      const survey=massAveRoadSections(r);
+      if(survey){g.fillStyle=g.strokeStyle;for(const tri of massAveStripTriangles(survey,p=>p.westEdge,p=>p.eastEdge))poly(tri);continue;}
       g.beginPath(); for (let i = 0; i < r.p.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r.p[i], r.p[i + 1]); g.stroke();
     }
     drawHarvardBridgeMap(g, this.bridge, BRIDGE_DECK, BRIDGE_WALK, BRIDGE_CURB);
