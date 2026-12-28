@@ -28,3 +28,22 @@ test('map preview is optional and disabled in timed activities; no new instant t
  assert.doesNotMatch(s.slice(i,j),/teleport|waypoint\s*=/);
  assert.match(s,/No connected mapped walk found/);
 });
+
+test('checked interior crossing links paths without matching endpoints',()=>{
+ const paths=[p([0,0,100,0]),p([50,-50,50,50])];
+ const route=previewWalkingRoute(paths,{x:5,z:0},{x:50,z:40},()=>true,3);
+ assert(route);assert.equal(route.distance,85);
+ assert(route.points.some(q=>q.x===50&&q.z===0));
+});
+test('local gap bridge requires same collision check as approaches',()=>{
+ const paths=[p([0,0,50,0]),p([51,-30,51,30])];
+ const start={x:5,z:0},finish={x:51,z:20};
+ const ok=previewWalkingRoute(paths,start,finish,()=>true,3);
+ assert(ok);assert.equal(ok.distance,66);
+ const blocked=previewWalkingRoute(paths,start,finish,(a,b)=>!(a.x===50&&b.x===51),3);
+ assert.equal(blocked,null);
+});
+test('no shortcut between paths separated beyond two meters',()=>{
+ const paths=[p([0,0,50,0]),p([53,-30,53,30])];
+ assert.equal(previewWalkingRoute(paths,{x:5,z:0},{x:53,z:20},()=>true,3),null);
+});
