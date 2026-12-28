@@ -304,9 +304,9 @@ function buildVassarForecourt(world, group, trim) {
   // existing seam-safe small gray unit-paver texture at physical scale.
   const tex=world.groundTex.hockfieldPavers;
   const paving=new Acc(true,tex.size);
-  addFlatPoly(paving,PACIFIC_PLAZA,null,PACIFIC_PLAZA_Y,C('#d2d1cc'));
+  addFlatPoly(paving,PACIFIC_PLAZA,null,PACIFIC_PLAZA_Y,C('#f1efeb'));
   const paved=sceneMesh(group,paving,'Pacific Crossing forecourt paving',{
-    map:tex.map,normalMap:tex.normalMap,roughness:.95,
+    map:tex.map,normalMap:tex.normalMap,normalScale:new THREE.Vector2(.20,.20),roughness:.95,
     polygonOffset:true,polygonOffsetFactor:-8,polygonOffsetUnits:-8,
   },null,false);
   world.lawnPlacement.addGround(paved.geometry,true);
