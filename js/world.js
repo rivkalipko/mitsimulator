@@ -20,6 +20,7 @@ import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { mccormickFins } from './mccormick-fins.mjs';
+import { killianWingRelief } from './killian-wing-relief.mjs';
 import { ragonFins } from './ragon-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
@@ -1043,6 +1044,16 @@ export class World {
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
+      // Killian wing relief: actual projecting profiles between the existing sash.
+      // The plan is restricted to the two court-facing long mapped walls.
+      // Share the existing trim tile and material; no new mesh or physics.
+      if (!src.streetFacade) {
+        const relief = killianWingRelief(b, fitSpec);
+        if (relief.length) {
+          const tones = { base:s.wall.clone().multiplyScalar(.91), stone:s.wall.clone().multiplyScalar(1.015), light:s.wall.clone().multiplyScalar(1.055) };
+          for (const v of relief) addBox(t.trim,v.x,v.y,v.z,v.w,v.h,v.d,v.yaw,tones[v.tone]);
+        }
+      }
       // Shallow limestone fins on the McCormick towers, above the shared podium.
       // Reuse the tile trim batch; this adds no material or draw calls and no ground obstacle.
       if (b.ref === 'W4' && !src.streetFacade) {
