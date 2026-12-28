@@ -224,6 +224,8 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
           const paint=(w,h,draw)=>{const [c,g]=cv(w,h);draw(g,w,h);return new THREE.MeshStandardMaterial({map:tex(c),roughness:.6});};
           const header=paint(1536,128,drawBreakerHeader);
           add(new THREE.PlaneGeometry(width-.35,.72),header,center,3.48,face(-.48),rot,0,false);
+          const prompt=paint(1024,96,(g,w,h)=>{g.fillStyle='#243033';g.fillRect(0,0,w,h);g.fillStyle='#f2efdc';g.font='bold 42px Arial';g.textAlign='center';g.fillText('INTERACTIVE EXHIBIT  ·  ACTION / E',w/2,61,w-36);});
+          add(new THREE.PlaneGeometry(width-.35,.28),prompt,center,.54,face(-.17),rot,0,false);
           for(const station of breakerStations(left,right)) {
             box(enamel,station.x,1.14,face(-.28),station.width,.08,.46);
             const art=paint(640,384,(g,w,h)=>drawBreakerPanel(g,w,h,station));
