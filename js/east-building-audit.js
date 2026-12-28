@@ -8,7 +8,7 @@ import { prepareKendallOpenSpace } from './kendall-open-space.js';
 import { buildKendallTransit, KENDALL_TRANSIT_REF, prepareKendallTransit } from './kendall-transit.js';
 import { buildKendallMuseum } from './kendall-museum.js';
 
-export const EAST_BUILDING_AUDIT_REFS = ['E1', 'E2', 'E14', 'E15', 'E17', 'E18', 'E19', 'E23', 'E25', 'E28', 'E37', 'E38', 'E40', 'E70',
+export const EAST_BUILDING_AUDIT_REFS = ['E1', 'E2', 'E14', 'E15', 'E17', 'E18', 'E19', 'E23', 'E25', 'E28', 'E37', 'E38', 'E40', 'E48', 'E70',
   'NE18', 'NE36', 'NE45', 'NE47', 'NE48', 'NE49', KENDALL_TRANSIT_REF];
 const color = (value) => new THREE.Color(value);
 const bronze = ['#675344','#705945','#795e44','#897053','#957a59','#a08565','#a4937e','#aba395','#b7b1a7'];
@@ -98,6 +98,19 @@ export function prepareEastBuildingAudit(data) {
       [mediaBackRoof,30.125,'mechanical'],[mediaMechanical,32.375,'mechanical']]) {
       data.B.push({ p, h, m: e14.h, k: e14.k, n: e14.n, ref: 'E14', part: 1, eastAudit });
     }
+  }
+  // The 2021 Site 3 addition is part of 238 Main Street (E48). Assign its
+  // four existing survey footprints before the generic building pass, but
+  // preserve every ring, base, height and collision record.
+  const site3Pieces = new Set(['639.8,-247.1','603.6,-250.8','608.5,-239.7']);
+  for (const piece of data.B) {
+    if (piece.k==='commercial' && site3Pieces.has(piece.p.slice(0,2).join(',')) &&
+        (piece.c==='#23acc4'||piece.h===78&&piece.m===76)) {
+      piece.ref='E48';
+      piece.n='E48 238 Main Street';
+      piece.eastAudit=piece.h===78?'site3 plant':'site3 lab';
+    }
+    if(piece.ref==='E48')piece.n='E48 238 Main Street';
   }
   const officialNames = { E17: 'E17 Mudd Building', E18: 'E18 Ford Building', E19: 'E19 Ford Building',
     E37: 'E37 Graduate Tower at Site 4', E38: 'E38 MIT Welcome Center and Innovation HQ' };
@@ -625,6 +638,174 @@ function innovationFrames(b,f) {
   if(f.high>limit)plane(b.wall,f,f.lo,f.hi,Math.max(limit,f.low),f.high,masonry);
 }
 
+// Cambridge PB #303 Site 3 design submission (2016), pp. 20–25,
+// confirmed by Turner as-built photography and Lam Partners' lobby photography.
+// https://www.cambridgema.gov/-/media/files/cdd/zoningdevel/specialpermitsadvisory/sp302_303_mit/sp303_bldg3_design_plans1.pdf
+// https://www.turnerconstruction.com/projects/mitimco-mit-south-of-main-soma-site-3-lab-building
+// https://www.lampartners.com/projects/soma-site-3-lab-building/
+const site3FinPitch = 0.8382, site3FinDepth = 0.2286;
+
+function site3Clock(b,f) {
+  plane(b.brick,f,f.lo,f.hi,f.low,f.high,color('#76554e'));
+  for (const y of [20.35,31.03,31.66]) {
+    if(y>=f.low+0.10 && y<=f.high-0.10)block(b.trim,f,(f.lo+f.hi)/2,y,f.hi-f.lo,0.16,0.11,0.062,color('#c9c4b8'));
+  }
+  // The four long inset faces of the mapped tower carry large circular
+  // clock dials; leave its short stepped corner pilasters intact.
+  if(f.L<4.8||f.high<29.6||f.low>25.9)return;
+  const u=f.L/2,y=27.6,r=1.40;
+  if(u-r<f.lo||u+r>f.hi)return;
+  const point=(angle,radius,depth)=>xyz(f,u+Math.cos(angle)*radius,y+Math.sin(angle)*radius,depth);
+  for(let n=0;n<48;n++){
+    const a=n*Math.PI/24,z=(n+1)*Math.PI/24;
+    b.glass.tri(...xyz(f,u,y,0.023),...point(a,r,0.023),...point(z,r,0.023),color('#547277'));
+    b.trim.quad(point(a,r-0.06,0.049),point(a,r+0.11,0.049),point(z,r+0.11,0.049),point(z,r-0.06,0.049),color('#e0dbca'));
+  }
+  // Pale spokes, inner ring and dark clock hands read at street distance.
+  for(let n=0;n<12;n++){
+    const a=n*Math.PI/6;
+    b.trim.quad(point(a-0.028,0.71,0.052),point(a-0.028,r-0.12,0.052),point(a+0.028,r-0.12,0.052),point(a+0.028,0.71,0.052),color('#d8dfce'));
+  }
+  for(let n=0;n<32;n++){
+    const a=n*Math.PI/16,z=(n+1)*Math.PI/16;
+    b.trim.quad(point(a,0.68,0.054),point(a,0.73,0.054),point(z,0.73,0.054),point(z,0.68,0.054),color('#d8dfce'));
+  }
+  for(const [a,len] of [[Math.PI*0.25,0.83],[Math.PI*1.21,0.49]]){
+    const p=(length,offset)=>xyz(f,u+Math.cos(a)*length-Math.sin(a)*offset,y+Math.sin(a)*length+Math.cos(a)*offset,0.059);
+    b.trim.quad(p(0,-0.038),p(len,-0.030),p(len,0.030),p(0,0.038),color('#e4ddcd'));
+  }
+}
+
+function site3Historic(b,f) {
+  const brick=color('#80564f'), cream=color('#d0c6b3');
+  plane(b.brick,f,f.lo,f.hi,f.low,f.high,brick);
+  const north=f.nz< -0.85, bays=Math.max(1,Math.round(f.L/2.95)),step=f.L/bays;
+  const storeys=[[0.08,3.55],[4.4,7.36],[8.23,11.00],[12.0,14.75],[15.93,18.56]];
+  for(const [row,[bottom,top]] of storeys.entries()){
+    const low=Math.max(f.low+0.03,bottom),high=Math.min(f.high-0.03,top);
+    if(high-low<0.26)continue;
+    for(let n=0;n<bays;n++){
+      const t=(n+0.5)*step;
+      const [x]=xyz(f,t,0);
+      const entry=north&&Math.abs(x-611.5)<3.2&&row<2;
+      if(entry)continue;
+      const half=step*(row===0?0.42:0.28);
+      const a=Math.max(f.lo+0.10,t-half),right=Math.min(f.hi-0.10,t+half);
+      if(right-a<0.30)continue;
+      glassPane(b,f,a,right,low,high,row===0?3:1,color(row===0?'#52635e':'#414d51'),0.028,row===0?0.81:0.53,row===0?0.37:0.10);
+      if(row>0){
+        // Original factory-style sash remains visibly divided, even in the
+        // part-aware glazing pass which reduces pane depth.
+        for(const u of [a+(right-a)/3,a+2*(right-a)/3])
+          plane(b.metal,f,u-0.025,u+0.025,low+0.04,high-0.04,color('#a1a7a1'),0.052);
+        for(const y of [low+(high-low)/3,low+2*(high-low)/3])
+          plane(b.metal,f,a+0.04,right-0.04,y-0.022,y+0.022,color('#a1a7a1'),0.052);
+        block(b.trim,f,(a+right)/2,low-0.075,right-a+0.20,0.15,0.13,0.071,cream);
+        if(row===4)block(b.brick,f,(a+right)/2,high+0.11,right-a+0.17,0.19,0.12,0.06,brick.clone().multiplyScalar(1.12));
+      }
+    }
+  }
+  for(const [y,h,d] of [[4.05,0.15,0.18],[7.82,0.40,0.30],[11.62,0.18,0.16],[19.78,0.23,0.19]]){
+    if(y-h/2>f.low&&y+h/2<f.high)block(b.trim,f,(f.lo+f.hi)/2,y,f.hi-f.lo,h,d,0.075,cream);
+  }
+  if(north&&f.L>25){
+    const t=(611.5-f.x)/f.tx;
+    if(t-3.2>f.lo&&t+3.2<f.hi){
+      plane(b.wall,f,t-3.10,t+3.10,0.02,7.75,cream,0.12);
+      // This portal trim is 0.12m proud of the masonry wall; draw its
+      // closed glazing explicitly beyond that plane (glassPane limits
+      // depth on mapped part footprints).
+      for(const [bottom,top,cols,tint] of [[0.08,4.17,3,'#738681'],[4.38,6.71,2,'#617274']]){
+        plane(b.metal,f,t-1.73,t+1.73,bottom,top,color('#444d4e'),0.135);
+        for(let j=0;j<cols;j++){
+          const a=t-1.58+j*3.16/cols,right=t-1.58+(j+1)*3.16/cols;
+          const mid=bottom+(top-bottom)*0.72;
+          plane(b.glass,f,a+0.035,right-0.035,bottom+0.04,mid-0.035,color(tint),0.147);
+          plane(b.glass,f,a+0.035,right-0.035,mid+0.035,top-0.04,color(tint).multiplyScalar(0.90),0.147);
+        }
+      }
+      for(const u of [t-2.73,t+2.73])block(b.trim,f,u,3.90,0.65,7.58,0.22,0.18,cream);
+      block(b.trim,f,t,7.43,6.38,0.46,0.33,0.23,cream);
+      block(b.trim,f,t,4.28,3.70,0.21,0.22,0.22,cream);
+    }
+  }
+}
+
+function site3Curtain(b,f) {
+  const base=f.part.base,top=f.part.top;
+  const north=f.nz< -0.85, verticalSide=Math.abs(f.nx)>0.85;
+  const sideZ=f.z+f.tz*(f.lo+f.hi)/2;
+  const atrium=base<1 && f.high<=24.001 && (north||(verticalSide&&sideZ<-241));
+  const glazing=color('#596f77'), fascia=color('#a7aaa7');
+  plane(b.wall,f,f.lo,f.hi,f.low,f.high,color('#505c5f'));
+  const pitch=atrium?2*site3FinPitch:site3FinPitch;
+  const n=Math.max(1,Math.round(f.L/pitch)),step=f.L/n;
+  const retail=base<1 && f.low<4.55;
+  const retailTop=4.55;
+  const louver=top>50?top-11.1:Infinity;
+  const glassBottom=Math.max(f.low+0.04,retail?retailTop:base+0.04);
+  const glassTop=Math.min(f.high-0.04,louver);
+  if(retail){
+    const y0=Math.max(f.low+0.04,0.08),y1=Math.min(f.high-0.04,retailTop-0.15);
+    if(y1>y0+0.25){
+      // Continuous shopfront band; closed glazing, not an enterable lobby.
+      glassPane(b,f,f.lo+0.03,f.hi-0.03,y0,y1,Math.max(1,Math.round((f.hi-f.lo)/1.67)),color('#6a7976'),0.037,0.78,0.55);
+      if(!atrium&&retailTop<f.high)block(b.metal,f,(f.lo+f.hi)/2,retailTop-0.06,f.hi-f.lo,0.33,0.19,0.08,fascia);
+    }
+  }
+  for(let j=0;j<n;j++){
+    const a=Math.max(f.lo+0.022,j*step+0.035),z=Math.min(f.hi-0.022,(j+1)*step-0.035);
+    if(z-a<0.11)continue;
+    const variant=hash1(f.offset*0.37+j*2.23);
+    // Gray/blue vision glass and scattered pale shadowboxes, not saturated cyan.
+    for(let y=retail?retailTop:base;y<glassTop;y+=4.65){
+      const low=Math.max(glassBottom,y+0.11),high=Math.min(glassTop,y+4.51);
+      if(high-low<0.12)continue;
+      const light=!atrium&&hash1(j*1.7+y*2.13+f.offset)<0.14;
+      const shade=light?color('#aab1ae'):glazing.clone().multiplyScalar(0.79+0.31*variant);
+      plane(b.glass,f,a,z,low,high,shade,0.026);
+      if(atrium)plane(b.trim,f,a,z,low,low+0.09,fascia,0.042);
+    }
+    if(louver<f.high){
+      plane(b.metal,f,a,z,Math.max(f.low,louver),f.high-0.02,color('#949c9c'),0.025);
+      for(let y=Math.max(f.low,louver)+0.23;y<f.high-0.09;y+=0.34)plane(b.trim,f,a,z,y,y+0.064,color('#535b5c'),0.031);
+    }
+  }
+  const finBottom=Math.max(f.low+0.03,retail&&!atrium?retailTop:base+0.03),finTop=f.high-0.03;
+  if(finTop-finBottom>0.10){
+    for(let j=1;j<n;j++){
+      const t=j*step;
+      if(t<f.lo+0.10||t>f.hi-0.10)continue;
+      const depth=atrium?0.072:site3FinDepth;
+      block(b.metal,f,t,(finBottom+finTop)/2,atrium?0.084:0.071,finTop-finBottom,depth,0.03+depth/2,
+        color(j%5===0?'#c4c6c1':'#727c7c'));
+    }
+  }
+}
+
+function buildSite3(world,group) {
+  const parts=world.byRef.get('E48')?.parts??[];
+  if(!parts.length)return;
+  const b=newBuffers(world);
+  for(const f of exposedFaces(world,parts,'E48')){
+    const src=world.data.B[f.part.i];
+    if(src.eastAudit==='site3 plant')plane(b.metal,f,f.lo,f.hi,f.low,f.high,color('#8c9695'));
+    else if(src.eastAudit==='site3 lab'){
+      if(f.part.base<1&&f.low<24&&f.high>24){
+        site3Curtain(b,{...f,high:24});site3Curtain(b,{...f,low:24});
+      } else site3Curtain(b,f);
+    }
+    else if(f.part.base>10)site3Clock(b,f);
+    else site3Historic(b,f);
+  }
+  for(const part of parts){
+    const src=world.data.B[part.i];
+    cap(b,part,color(src.eastAudit==='site3 lab'?'#a3a7a4':'#b2b0a7'),
+      src.eastAudit==='site3 lab'?null:color('#c4b9a7'),0.045);
+  }
+  finish(world,group,b);
+}
+
 function buildSite4(world,group) {
   const parts=['E37','E38'].flatMap(ref=>world.byRef.get(ref)?.parts || []);
   if (!parts.length) return;
@@ -984,7 +1165,7 @@ export function buildEastBuildingAudit(world) {
   world.group.add(root);
   let mediaGlow, gatewayGlow;
   for(const [name,build] of [['E14 Media Lab',buildMedia],['E37–E38 Kendall Gateway',buildSite4],
-    ['E28 MIT Museum at the Gambrill Center',buildKendallMuseum],['Kendall/MIT South Headhouse',buildKendallTransit],
+    ['E48 238 Main Street and SoMa Site 3',buildSite3],['E28 MIT Museum at the Gambrill Center',buildKendallMuseum],['Kendall/MIT South Headhouse',buildKendallTransit],
     ['E17–E19 Ames and Main Street',buildFactories],['E1 Gray House',grayHouse],['E2 70 Amherst',seniorHouse],
     ['E15 Wiesner Building',wiesner],['E23–E25 Whitaker and MIT Health',whitaker],['E40 Muckley Building',muckley],
     ['E62 North Garden entrance',sloanGardenEntry],['One Broadway and Northeast offices',eastOffices],

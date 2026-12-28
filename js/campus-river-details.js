@@ -216,12 +216,91 @@ function walkerHip(world,m,p){
   };
 }
 
+// The two mapped rear stairs serve the real Walker entrances described by
+// MIT Student Life. Photos show reddish treads, pale rails and tall stone
+// door surrounds; heights and details below are visual estimates, not a survey.
+// https://studentlife.mit.edu/wellbeing-support/lbgtq-services/about-us/directions/
+// https://listart.mit.edu/sites/default/files/media/images/public-art/calder_la_grande_voile_1965_mayer.jpg
+const walkerRear=frame(324.1,-5.2,-0.9115668792218792,0.4111518268300458);
+const walkerRearEntries=[
+  {u:36.969311597594064-2.33,landing:2.78,end:9.94},
+  {u:36.969311597594064-32.27,landing:2.32,end:9.65},
+];
+const walkerRearRise=1.56, walkerRearWidth=2.40, walkerRearSteps=12;
+
+function walkerRearDoor(m,f,u){
+  const head=6.23, low=walkerRearRise+0.04, width=1.99;
+  pane(m,f,u-width/2,u+width/2,low,head,2,C('#515953'),0.025,0.69,{depth:0.21,reveal:limestone});
+  for(const side of [-1,1]){
+    box(m.trim,f,u+side*1.19,(low+head)/2,0.085,0.28,head-low+0.30,0.24,limestone);
+    box(m.trim,f,u+side*0.15,low+1.06,-0.145,0.047,0.28,0.065,C('#b7ac8f'));
+  }
+  box(m.trim,f,u,head+0.14,0.19,2.88,0.22,0.46,limestone);
+  box(m.trim,f,u,head+0.31,0.19,2.68,0.11,0.40,stoneShadow);
+}
+
+function walkerRearStairs(world,m){
+  const f=walkerRear, trim=C('#b1aba0'), tread=C('#946e60'), riser=C('#9c887b'), rail=C('#c4c8c4');
+  const register=(ring,y)=>{
+    const xs=ring.filter((_,i)=>i%2===0),zs=ring.filter((_,i)=>i%2===1);
+    world.indexSolid({i:-1,ring,holes:[],base:0,top:y,wallTop:y,roof:'flat',
+      minx:Math.min(...xs),maxx:Math.max(...xs),minz:Math.min(...zs),maxz:Math.max(...zs)});
+    world.addWalkSurface(ring,y);
+  };
+  const point=(u,d,y)=>xyz(f,u,y,d);
+  // The pre-existing mapped routes supply the two stair and landing lengths.
+  for(const {u,landing,end} of walkerRearEntries){
+    const half=walkerRearWidth/2, pitch=(end-landing)/walkerRearSteps;
+    const tile=(a,b,y)=>{
+      const ring=rect(f,u-half,u+half,a,b);
+      addFlatPoly(m.deck,ring,null,y,tread);
+      addWalls(m.trim,ring,0,y,riser,1);
+      register(ring,y);
+      // Narrow pale edge reads as the individual exposed tread noses.
+      addFlatPoly(m.deck,rect(f,u-half,u+half,b-0.06,b),null,y+0.004,trim);
+    };
+    tile(0.015,landing,walkerRearRise);
+    for(let j=0;j<walkerRearSteps;j++){
+      const a=landing+j*pitch,b=a+pitch,y=walkerRearRise*(1-j/walkerRearSteps);
+      tile(a,b,y);
+    }
+    for(const side of [-1,1]){
+      const t=u+side*(half-0.07);
+      const nodes=[[0.12,walkerRearRise],[landing,walkerRearRise]];
+      for(let j=1;j<=walkerRearSteps;j++)nodes.push([landing+j*pitch,walkerRearRise*(1-j/walkerRearSteps)]);
+      for(let j=0;j<nodes.length;j++){
+        const [d,y]=nodes[j];
+        if(j===0||j===1||j===nodes.length-1||j%3===0){
+          addBox(m.trim,...point(t,d,y+0.46),0.052,0.87,0.052,Math.atan2(-f.tz,f.tx),rail);
+        }
+        if(j===0)continue;
+        const [a,h]=nodes[j-1];
+        // Sloped handrail made of one narrow rectangular prism for each
+        // segment, maintaining a corresponding side collision strip.
+        const A=point(t,a,h+0.88),B=point(t,d,y+0.88);
+        const tangent=new THREE.Vector3(B[0]-A[0],B[1]-A[1],B[2]-A[2]);
+        const len=tangent.length(), x=new THREE.Vector3(f.tx,0,f.tz).multiplyScalar(0.025);
+        const normal=new THREE.Vector3().crossVectors(tangent,x).normalize().multiplyScalar(0.025);
+        const vertex=(p,s,n)=>[p[0]+s*x.x+n*normal.x,p[1]+s*x.y+n*normal.y,p[2]+s*x.z+n*normal.z];
+        const corners=p=>[vertex(p,-1,-1),vertex(p,1,-1),vertex(p,1,1),vertex(p,-1,1)];
+        const ca=corners(A),cb=corners(B);
+        if(len>0.001)for(let k=0;k<4;k++){const l=(k+1)%4;m.trim.quad(ca[k],ca[l],cb[l],cb[k],rail);}
+        world.addRail(A[0],A[2],B[0],B[2],Math.min(h,y),Math.max(h,y)+0.91,0.07);
+      }
+    }
+  }
+}
+
 function walker(world,root,parts,m) {
   for(const f of exposedFaces(world,parts)){
     shell(m,f,m.stone,C('#bfb9a5'));
     const wing=world.data.B[f.part.i]?.riverType==='walker-wing';
     if(f.part.top<5)continue;
     const river=f.nz>0.81&&wing&&f.x>305&&f.z>40&&f.L>20;
+    const rear=wing&&f.nz< -0.88&&f.nx< -0.38&&f.L>36&&f.L<38&&
+      Math.hypot(f.x-324.1,f.z+5.2)<0.1;
+    const doors=rear?walkerRearEntries.filter(e=>e.u-1.45>f.lo&&e.u+1.45<f.hi):[];
+    for(const e of doors)walkerRearDoor(m,f,e.u);
     const layers=[2.15,6.55,11.34];
     for(const y of [0.64,1.21,13.45,f.part.top-0.74,f.part.top-0.11]){
       if(y<f.low||y>f.high+0.03)continue;
@@ -241,6 +320,7 @@ function walker(world,root,parts,m) {
       const u=(k+0.5)*step;
       if(u-0.97<f.lo+0.04||u+0.97>f.hi-0.04)continue;
       for(const y of layers){
+        if(y<3&&doors.some(e=>Math.abs(u-e.u)<2.5))continue;
         // The raised limestone course is above the upper sash, with a small lintel margin.
         const head = Math.min(y + 2.53, 13.32);
         if(y<f.low||head>f.high-0.24)continue;
@@ -253,6 +333,7 @@ function walker(world,root,parts,m) {
     if(world.data.B[p.i]?.riverType==='walker-hip') walkerHip(world,m,p);
     else horizontal(m,p,C('#787c73'));
   }
+  if(parts.some(p=>world.data.B[p.i]?.riverType==='walker-wing'&&p.ring[0]===327.2&&p.ring[1]===1.5))walkerRearStairs(world,m);
 }
 
 function greenEndPanels(m,f,wall){
