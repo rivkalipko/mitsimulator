@@ -1,4 +1,4 @@
-"""Visual QA from normal walking controls, exact baseline and candidate, no forced position."""
+"""Visual QA: normal Play/Map and fixed developer camera, exact paired baselines; no forced player position."""
 import subprocess,sys,time,math,os,base64,io
 from pathlib import Path
 from playwright.sync_api import sync_playwright
