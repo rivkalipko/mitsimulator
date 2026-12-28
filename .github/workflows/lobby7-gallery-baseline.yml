@@ -1,0 +1,31 @@
+name: Simulator Lobby 7 gallery baseline
+on:
+  pull_request:
+    paths: ['tests/lobby7-gallery-baseline.py','.github/workflows/lobby7-gallery-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: baseline-qa
+      - uses: actions/checkout@v4
+        with:
+          ref: 7bf78db828ec0b17fe4d7d9ea5e2183524effd9e
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python baseline-qa/tests/lobby7-gallery-baseline.py baseline baseline visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lobby7-gallery-baseline
+          path: visual
+          retention-days: 7
