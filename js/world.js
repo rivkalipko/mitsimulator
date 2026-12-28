@@ -20,6 +20,7 @@ import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
 import { mccormickFins } from './mccormick-fins.mjs';
+import { killianWingRelief } from './killian-wing-relief.mjs';
 import { ragonFins } from './ragon-fins.mjs';
 import { buildAthleticFields, fieldBoundary } from './athletic-fields.js';
 import { buildRobertsStadium, ROBERTS_HARD_SURFACES } from './roberts.js';
@@ -1043,6 +1044,16 @@ export class World {
           return haydenWestEnd((ax + bx) / 2, (az + bz) / 2, nx) ? { ...standard, type: FT.PLAIN } : standard;
         });
       } else if (!src.streetFacade) t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, b.ref === '32' && b.area > 800 ? stataSeg : s.segPal ? palSeg : null);
+      // Killian wing relief: actual projecting profiles between the existing sash.
+      // The plan is restricted to the two court-facing long mapped walls.
+      // Share the existing trim tile and material; no new mesh or physics.
+      if (!src.streetFacade) {
+        const relief = killianWingRelief(b, fitSpec);
+        if (relief.length) {
+          const tones = { base:s.wall.clone().multiplyScalar(.91), stone:s.wall.clone().multiplyScalar(1.015), light:s.wall.clone().multiplyScalar(1.055) };
+          for (const v of relief) addBox(t.trim,v.x,v.y,v.z,v.w,v.h,v.d,v.yaw,tones[v.tone]);
+        }
+      }
       // Shallow limestone fins on the McCormick towers, above the shared podium.
       // Reuse the tile trim batch; this adds no material or draw calls and no ground obstacle.
       if (b.ref === 'W4' && !src.streetFacade) {
@@ -1255,10 +1266,10 @@ export class World {
     const macro = (x, z, base, amt) => { const n = vnoise(x / 37, z / 37) * 0.6 + vnoise(x / 9, z / 9) * 0.4; return base.clone().multiplyScalar(1 - amt / 2 + n * amt); };
     const cutters = triangulateTerrainCuts(this.terrainCuts);
     const groundMesh = (surface) => cutGroundGeometry(surface.geometry(), cutters);
-    const ground = new Acc(true, GT.concrete.size);
+    const ground = new Acc(true, GT.concreteFallback.size);
     addFlatPoly(ground, [gx0, gz0, gx1, gz0, gx1, gz1, gx0, gz1], [...d.W, ...this.terrainCuts.map(({ring}) => ring)], 0, C('#e9e6df'));
-    const groundMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.92 });
-    const gm = new THREE.Mesh(ground.geometry(), groundMat); gm.receiveShadow = true; this.group.add(gm);
+    const groundMat = new THREE.MeshStandardMaterial({ map: GT.concreteFallback.map, vertexColors: true, roughness: 0.92 });
+    const gm = new THREE.Mesh(ground.geometry(), groundMat); gm.name = 'Unclassified terrain paving'; gm.receiveShadow = true; this.group.add(gm);
     const bank = new Acc(), bed = new Acc();
     for (const w of d.W) {
       addWalls(bank, w, WATER_Y - 3, 0.05, C('#8e8a80'), -1);
@@ -1319,10 +1330,10 @@ export class World {
       this.lawnPlacement.addGround(geometry, true);
       const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
     }
-    const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, 2.4), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
+    const roads = new Acc(true, GT.asphalt.size), walks = new Acc(true, GT.concrete.size), bricks = new Acc(true, GT.pavers.size), marks = new Acc();
     const cycles = new Acc(true, GT.asphalt.size), carriageway = new Acc();
     const hockfield = new Acc(true, GT.hockfieldPavers.size);
-    const unpavedPaths = new Acc(true, walks.uvs);
+    const unpavedPaths = new Acc(true, GT.concreteFallback.size);
     const RC = {
       motorway: C('#eeeeee'), trunk: C('#eeeeee'), primary: C('#f2f2f2'), secondary: C('#f5f5f5'), tertiary: C('#f7f7f7'),
       residential: C('#ffffff'), unclassified: C('#ffffff'), service: C('#ffffff'), busway: C('#e0a090'), living_street: C('#ffffff'),
@@ -1359,6 +1370,7 @@ export class World {
     // Break equal-depth ties without shifting close-to-ground geometry by screen pixels.
     const roadMat = new THREE.MeshStandardMaterial({ map: GT.asphalt.map, normalMap: GT.asphalt.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -4 });
     const walkMat = new THREE.MeshStandardMaterial({ map: GT.concrete.map, normalMap: GT.concrete.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
+    const pathMat = new THREE.MeshStandardMaterial({ map: GT.concreteFallback.map, vertexColors: true, roughness: 0.96, polygonOffset: true, polygonOffsetUnits: -6 });
     const brickMat = new THREE.MeshStandardMaterial({ map: GT.pavers.map, normalMap: GT.pavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -8 });
     const hockfieldMat = new THREE.MeshStandardMaterial({ map: GT.hockfieldPavers.map, normalMap: GT.hockfieldPavers.normalMap, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetUnits: -6 });
     const markMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetUnits: -8 });
@@ -1376,15 +1388,17 @@ export class World {
     // and remove lane striping and stray cycleway ends in intersections.
     const walkCuts = [...roadCutters, ...footwayCuts(new Float32Array(carriageway.pos)).map(({ points, bounds }) => ({ points, bounds }))];
     const paintCuts = [...roadCutters, ...triangulateTerrainCuts(junctionFootprints(d.R))];
-    for (const [a, m] of [[roads, roadMat], [cycles, roadMat], [walks, walkMat], [unpavedPaths, walkMat], [hockfield, hockfieldMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
+    for (const [a, m] of [[roads, roadMat], [cycles, roadMat], [walks, walkMat], [unpavedPaths, pathMat], [hockfield, hockfieldMat], [bricks, brickMat], [marks, markMat]]) if (!a.empty) {
       const cuts = a === roads ? roadCutters : a === marks || a === cycles ? paintCuts :
         a === unpavedPaths ? [...walkCuts, ...footwayCuts(new Float32Array([...walks.pos, ...hockfield.pos]))] : walkCuts;
       const geometry = cutGroundGeometry(a.geometry(), cuts);
       if (a !== marks) this.lawnPlacement.addGround(geometry, true);
-      const mesh = new THREE.Mesh(geometry, m); mesh.receiveShadow = true; this.group.add(mesh);
+      const mesh = new THREE.Mesh(geometry, m);
+      if (a === walks) mesh.name = 'Mapped concrete footways';
+      mesh.receiveShadow = true; this.group.add(mesh);
     }
     this.roadMat = roadMat;
-    this.wetMaterials = [groundMat, roadMat, walkMat, brickMat, hockfieldMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
+    this.wetMaterials = [groundMat, roadMat, walkMat, pathMat, brickMat, hockfieldMat].map((material) => ({ material, roughness: material.roughness, asphalt: material === roadMat }));
     this.wetAmount = -1;
     buildGrandJunction(this);
     buildRobertsStadium(this);
