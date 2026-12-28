@@ -1,6 +1,7 @@
 // Local diagram uses the existing simulator model, not a surveyed floor plan.
 // MIT confirms the multi-level central atrium and gathering spaces:
 // https://capitalprojects.mit.edu/node/24
+import { atriumRoute, LIFT_APPROACH, EXIT_APPROACH, LIFT_LOBBY, atriumLiftNear, atriumExitNear } from './bcs-atrium-navigation.mjs';
 export const ATRIUM_BOUNDS=Object.freeze([-17,17,-13,12]);
 export const ATRIUM_MAP_GALLERY=4.95;
 export const ATRIUM_GALLERY_DECKS=Object.freeze([
@@ -44,6 +45,15 @@ export function drawAtriumMap(g,w,h,actor) {
   rect(ATRIUM_STAIRS,'#8b9ca1','#67777b');
   g.strokeStyle='#d7dfdf';g.lineWidth=u*.7;
   for(let i=1;i<10;i++){const z=Z(-5.4+i*11.5/10);g.beginPath();g.moveTo(X(-17),z);g.lineTo(X(-14),z);g.stroke();}
+  // Model-specific lift/exit areas and conservative obstacle-avoiding path.
+  rect(LIFT_LOBBY,'rgba(52,95,117,.22)','#345f75');
+  const target=level===4||actor.guideTarget!=='exit'?LIFT_APPROACH:EXIT_APPROACH;
+  const atLift=atriumLiftNear(actor.x,actor.y,actor.z), atExit=atriumExitNear(actor.x,actor.y,actor.z);
+  const route=Math.abs(actor.y-(level===4?ATRIUM_MAP_GALLERY:0))<.28&&!atLift&&!atExit?atriumRoute(actor.x,actor.z,level,target):[];
+  if(route.length>1){
+    g.save();g.strokeStyle=target===LIFT_APPROACH?'#345f75':'#436f52';g.lineWidth=1.4*u;g.setLineDash([3*u,2*u]);g.beginPath();
+    route.forEach(([x,z],i)=>i?g.lineTo(X(x),Z(z)):g.moveTo(X(x),Z(z)));g.stroke();g.restore();
+  }
   // Symbols are intentionally high contrast in the compact/mobile minimap.
   const [lx,lz]=ATRIUM_LIFT;
   g.fillStyle='#345f75';g.fillRect(X(lx)-5*u,Z(lz)-5*u,10*u,10*u);text('L',X(lx),Z(lz),'#ffffff',8);
@@ -51,5 +61,5 @@ export function drawAtriumMap(g,w,h,actor) {
   const x=X(Math.max(-17,Math.min(17,actor.x))),z=Z(Math.max(-13,Math.min(12,actor.z)));
   g.save();g.translate(x,z);g.rotate(-actor.heading);g.fillStyle='#a31f34';g.strokeStyle='#fff';g.lineWidth=1.4*u;
   g.beginPath();g.moveTo(0,7*u);g.lineTo(4.7*u,-5*u);g.lineTo(0,-2*u);g.lineTo(-4.7*u,-5*u);g.closePath();g.fill();g.stroke();g.restore();
-  text(level===3?'L Lift   E Vassar exit':'L Lift   ▧ Stairs',w/2,h-10*u,'#263238',9);
+  text(atLift?'E · Use lift':atExit?'E · Exit to Vassar':level===4?'L Lift   ▧ Stairs':target===LIFT_APPROACH?'L Lift   E Vassar exit':'E Vassar exit   L Lift',w/2,h-10*u,'#263238',9);
 }
