@@ -11,6 +11,7 @@ import { updateCorridorShadow } from './corridor-shadow.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
+import { BOARD_PROFILES, boardProfile, paintBoard } from './infinite-posters.mjs';
 
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
@@ -63,39 +64,9 @@ function ceilingTex() {
   for (let i = 0; i < 1000; i++) { g.fillStyle = 'rgba(128,119,106,.05)'; g.fillRect(rnd()*128,rnd()*128,1,1); }
   return c;
 }
-const POSTERS = ['UROP FAIR', 'OPEN STUDIOS', 'IAP WORKSHOP', 'JAZZ AT MIT', 'MATERIALS SEMINAR', 'A CAPPELLA', 'OFFICE HOURS', 'ROBOTICS TALK', 'CAREER FAIR', 'FILM SERIES', 'DANCE SHOW', 'SOLAR CAR', 'CHAMBER MUSIC', 'CHESS CLUB', 'ROCKET TEAM', 'BLOOD DRIVE', 'LECTURE SERIES', 'STUDY BREAK', 'THEATER', 'ORCHESTRA'];
 function boardTex(seed) {
-  s0 = 300 + seed * 17;
-  const [c, g] = cv(640, 320);
-  g.fillStyle = ['#b0a189','#837860','#aaa49a','#605d56'][seed]; g.fillRect(0,0,640,320);
-  const inks = ['#974454','#34536b','#ad7543','#476866','#302e39','#6d586a'];
-  for (let row = 0; row < 2; row++) for (let col = 0; col < 6; col++) {
-    if (rnd() < .13) continue;
-    const w = 65 + rnd()*29, h = w*(1.28+rnd()*.14);
-    const ink = inks[Math.floor(rnd()*inks.length)], dark = rnd()<.19;
-    g.save(); g.translate(54 + col*106 + (rnd()-.5)*19, 77+row*150+(rnd()-.5)*21);
-    g.rotate((rnd()-.5)*.058);
-    g.fillStyle = '#524c43'; g.fillRect(1-w/2,2-h/2,w,h);
-    g.fillStyle = dark ? ink : '#f5f0e5'; g.fillRect(-w/2,-h/2,w,h);
-    g.translate(-w/2,-h/2);
-    g.fillStyle = dark ? '#fff1ce' : ink; g.fillRect(5,6,w-10,2.5);
-    g.font = 'bold 9px sans-serif'; g.textBaseline = 'top';
-    const title = POSTERS[Math.floor(rnd()*POSTERS.length)].split(' ');
-    title.forEach((word,i)=>g.fillText(word,5,12+i*10,w-9));
-    const y = 18 + title.length*10;
-    g.fillStyle = dark ? '#d3c8b5' : ink;
-    if (rnd() < .55) {
-      g.fillRect(5,y,w-10,25);
-      g.strokeStyle = dark ? ink : '#ece7d5'; g.lineWidth = 1.35;
-      for (let k=0;k<5;k++) { g.beginPath(); g.arc(w*(.3+k*.106),y+13,4+rnd()*6,0,Math.PI*2); g.stroke(); }
-    } else {
-      g.beginPath(); g.arc(w*.44,y+13,14,0,Math.PI*2); g.fill();
-      g.fillStyle = dark ? '#947e5f' : '#c2a483'; g.fillRect(w*.47,y+10,w*.37,12);
-    }
-    g.fillStyle = dark ? '#f3ead7' : '#555149';
-    for (let yy=y+33; yy<h-11; yy+=5) g.fillRect(5,yy,(w-10)*(.45+rnd()*.50),1.15);
-    g.fillRect(5,h-7,w*.27,2); g.restore();
-  }
+  const [c,g]=cv(768,384);
+  paintBoard(g,c.width,c.height,seed);
   return c;
 }
 function doorTex(num, shade) {
@@ -158,7 +129,7 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
     instance(geo,mat,matrix.scale(new THREE.Vector3(w,h,d)).setPosition(x,y,z));
   };
   const box = (mat,x,y,z,w,h,d) => put(cube,mat,x,y,z,w,h,d);
-  const doorG = new THREE.PlaneGeometry(.98,2.17), boardG = new THREE.PlaneGeometry(2.30,1.04);
+  const doorG = new THREE.PlaneGeometry(.98,2.17), boardG = new THREE.PlaneGeometry(1,1);
   const lampSpacing = 4.4;
   // Polished aggregate catches the image of each long fixture at grazing
   // angles. Find the fixture along the reflected view ray on the ceiling.
@@ -293,10 +264,14 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
           box(aluminum,x+.35*s,1.0,face(.096),.13,.023,.072);
         }
         const bx=x+3.18;
-        if (free(bx,1.20)) {
-          box(trim,bx,1.56,face(.050),2.39,1.13,.086);
-          const board=notices[(i+(s>0?1:0))%notices.length];
-          instance(boardG,board,new THREE.Matrix4().makeRotationY(rot).setPosition(bx,1.56,face(.097)));
+        const profile=boardProfile(i+Math.round(a)*3,s);
+        const {width,height}=BOARD_PROFILES[profile];
+        if (free(bx,width/2+.06)) {
+          // Existing free-wall bay, with naturally varied panel proportions.
+          // Never overlap a door or an exhibit case.
+          box(trim,bx,1.56,face(.050),width+.09,height+.09,.086);
+          instance(boardG,notices[profile],new THREE.Matrix4().makeRotationY(rot)
+            .scale(new THREE.Vector3(width,height,1)).setPosition(bx,1.56,face(.097)));
         }
       }
     }
