@@ -2022,6 +2022,52 @@ export function buildLandmarks(scene, world) {
     }
   }
 
+  // The Amherst Street entrance of Maseeh Hall: architect MDS's restored
+  // curved canopy and MIT News's labeled entrance photograph (2011).
+  // The mapped stair/path terminates at this wall; details are approximate.
+  // Keep the original solid wall and pedestrian surfaces; no new interior.
+  if (world.byRef.get('W1')?.parts?.length && !world.hideRefs.has('W1')) {
+    const F = frameAt(-105.8,203.2,-0.407,-0.9134);
+    const pale=C('#d0c4ae'), shadow=C('#aa9d88'), metal=C('#343c37'), glass=C('#354641');
+    // Stone entrance wall, visually covering the generic brick/window band.
+    fbox(stone,F,0,.07,2.57,11.1,5.14,.14,pale);
+    fbox(stone,F,0,.17,5.3,11.4,.25,.34,shadow);
+    fbox(stone,F,0,.19,5.53,11.45,.20,.37,pale);
+    // Three tall dark arched glazing bays and stone voussoir surrounds.
+    for(const [t,w,spring,rad] of [[0,4.38,3.15,2.19],[-3.71,2.24,2.87,1.12],[3.71,2.24,2.87,1.12]]) {
+      const bottom=.16;
+      fbox(stone,F,t,.164,(bottom+spring)/2,w,spring-bottom,.025,glass);
+      const N=24;
+      for(let i=0;i<N;i++){
+        const a=i*Math.PI/N,b=(i+1)*Math.PI/N;
+        const p=(q,r)=>fpoint(F,t+r*Math.cos(q),.184,spring+r*Math.sin(q));
+        stone.tri(...fpoint(F,t,.184,spring),...p(a,rad),...p(b,rad),glass);
+        stone.tri(...fpoint(F,t,.185,spring),...p(b,rad),...p(a,rad),glass);
+        const col=i%2?pale:shadow.clone().lerp(pale,.8),r=rad+.22;
+        stone.quad(p(a,rad),p(b,rad),p(b,r),p(a,r),col);
+        stone.quad(p(b,rad),p(a,rad),p(a,r),p(b,r),col);
+      }
+      for(const u of [-1,1]) fbox(stone,F,t+u*(w/2+.11),.205,(bottom+spring)/2,.22,spring-bottom,.10,pale);
+      fbox(stone,F,t,.206,spring-.10,w,.10,.06,metal);
+      for(const u of [-1,0,1]) fbox(stone,F,t+u*w*.28,.205,(bottom+spring)/2,.055,spring-bottom,.07,metal);
+    }
+    // Suspended half-ellipse canopy above the existing solid entrance.
+    // Preserve clear space below it; framed glazing is represented on the
+    // existing closed wall, rather than inventing an enterable vestibule.
+    const half=3.00,depth=1.75,N=26,y=3.78,band=.16;
+    const p=(a,r,Y)=>fpoint(F,half*Math.cos(a)*r,.26+depth*Math.sin(a)*r,Y);
+    for(let i=0;i<N;i++){
+      const a=i*Math.PI/N,b=(i+1)*Math.PI/N;
+      stone.tri(...fpoint(F,0,.26,y),...p(a,1,y),...p(b,1,y),metal);
+      stone.tri(...fpoint(F,0,.26,y),...p(b,1,y),...p(a,1,y),metal);
+      stone.quad(p(a,1,y),p(b,1,y),p(b,1,y+band),p(a,1,y+band),metal);
+      stone.quad(p(b,1,y),p(a,1,y),p(a,1,y+band),p(b,1,y+band),metal);
+    }
+    for(const side of [-1,1]) beamBetween(stone,fpoint(F,side*2.7,.24,5.16),fpoint(F,side*1.95,1.57,y+band),.035,metal);
+    fbox(stone,F,0,.20,7.45,10.9,.83,.30,pale);
+    inscription(group,'FARIBORZ MASEEH HALL',F,0,.363,7.45,8.0,.56,{...carved,spacing:.11});
+  }
+
   // ---------------- Whitaker College / Health Services (E23, E25; Mitchell/Giurgola, 1981): early postmodern red brick,
   //                  a glass panel rising to a triangular pediment that breaks the cornice, three large portholes on the side
   {
