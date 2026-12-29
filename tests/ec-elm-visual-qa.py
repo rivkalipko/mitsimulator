@@ -29,7 +29,7 @@ def run(p,url,label,out):
     data=p.evaluate("""()=>{const w=__sim.world, scene=__sim.scene;
       const samples=[]; const lines=[[298.4,-130.2,344,-30.1],[278,-121.2,323.7,-21],[297.4,-78.5,317.5,-87.4]];
       for(const [ax,az,bx,bz] of lines)for(let t=0;t<=1;t+=.025){const x=ax+(bx-ax)*t,z=az+(bz-az)*t,g=w.groundSurfaceAt(x,z),p={x,z};samples.push([x,z,g,!!w.solidAt(x,g+.75,z),!!w.collide(p,g,.28)]);}
-      const trees=w.drawnTrees.filter(([x,z])=>{const u=(x-300)*.410+(z+105)*.912,v=(x-300)*.912-(z+105)*.410;return u>10&&u<73&&v>-9&&v<5}).map(([x,z])=>[x,z,w.groundSurfaceAt(x,z),!!w.collide({x,z},w.groundSurfaceAt(x,z),.28)]);
+      const trees=Array.from({length:w.drawnTrees.length/2},(_,i)=>w.drawnTrees.slice(i*2,i*2+2)).filter(([x,z])=>{const u=(x-300)*.410+(z+105)*.912,v=(x-300)*.912-(z+105)*.410;return u>10&&u<73&&v>-9&&v<5}).map(([x,z])=>[x,z,w.groundSurfaceAt(x,z),!!w.collide({x,z},w.groundSurfaceAt(x,z),.28)]);
       const meshes=[];scene.traverse(o=>{if(o.name.startsWith('East Campus '))meshes.push({name:o.name,count:o.count,vertices:o.geometry.attributes.position.count})});
       return {samples,trees,meshes,quality:__sim.settings.quality};
     }""")
