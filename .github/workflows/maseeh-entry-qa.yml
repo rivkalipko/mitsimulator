@@ -15,7 +15,7 @@ jobs:
           - label: baseline
             ref: 68c12d65d72614f7866f5db0001de1682b1e3215
           - label: candidate
-            ref: dcf86982aebd81b55e4c30265a7023d0931f25b8
+            ref: 15d62250204ec376f6dee00035f8c93b3542e840
     steps:
       - uses: actions/checkout@v4
         with:
