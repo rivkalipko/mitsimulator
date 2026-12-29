@@ -1661,7 +1661,36 @@ export class World {
     const poleSlots = lampPoleSlots(poleBatches, roadLamps);
     const caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
     const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
-    const m = new THREE.Matrix4();
+    // Completed east-side Killian Court renewal (STIMSON, 2016) uses
+    // tall black framed rectangular lanterns rather than globe fixtures.
+    // https://www.stimsonstudio.com/mit-killian-court
+    // Keep the original fixture centers, pole geometry, light pools and
+    // collider envelope; only swap the globe/cap at existing local slots.
+    const historic = [];
+    for (let i = 0; i < roadLamps; i++) {
+      const dx = pts[i * 2] - 23.15, dz = pts[i * 2 + 1] - 14.05;
+      const t = dx * .913 - dz * .407, d = dx * .407 + dz * .913;
+      if (t > 43 && t < 52 && d > 5 && d < 146) historic.push(i);
+    }
+    const historicSet = new Set(historic);
+    const hs = [];
+    const addHead = (geometry, material, name, offsets) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, historic.length * offsets.length);
+      mesh.name = 'Killian east lantern ' + name;
+      mesh.layers.set(1); mesh.castShadow = material === metal;
+      hs.push({mesh, offsets});
+      return mesh;
+    };
+    if (historic.length) {
+      addHead(new THREE.BoxGeometry(.348,.45,.348),this.lampMat,'glazing',[[0,4.455,0]]);
+      addHead(new THREE.BoxGeometry(.032,.49,.032),metal,'corner frames',
+        [[-.186,4.455,-.186],[-.186,4.455,.186],[.186,4.455,-.186],[.186,4.455,.186]]);
+      addHead(new THREE.BoxGeometry(.415,.045,.415),metal,'bands',[[0,4.205,0],[0,4.705,0]]);
+      const roof = new THREE.ConeGeometry(.30,.10,4); roof.rotateY(Math.PI/4);
+      addHead(roof,metal,'pyramidal cap',[[0,4.778,0]]);
+      addHead(new THREE.SphereGeometry(.034,6,4),metal,'finial',[[0,4.839,0]]);
+    }
+    const m = new THREE.Matrix4(), invisible = new THREE.Matrix4().makeScale(0,0,0);
     for (let i = 0; i < roadLamps; i++) {
       const x = pts[i * 2], z = pts[i * 2 + 1], grade = this.gradeAt(x, z);
       this.addPost(x, z, grade, grade + 0.50, 0.19);
@@ -1670,12 +1699,25 @@ export class World {
       m.makeTranslation(x, grade, z);
       const [batch, slot] = poleSlots[i];
       poleMeshes[batch].setMatrixAt(slot, m);
-      caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+      caps.setMatrixAt(i, historicSet.has(i) ? invisible : m);
+      bases.setMatrixAt(i, m);
+      bulbs.setMatrixAt(i, historicSet.has(i) ? invisible : m);
     }
     caps.castShadow = bases.castShadow = true;
     for (const im of [...poleMeshes, caps, bases, bulbs]) im.computeBoundingSphere();
     for (const im of [caps, bases, bulbs]) im.layers.set(1);
     this.group.add(...poleMeshes, caps, bases, bulbs);
+    for (const {mesh, offsets} of hs) {
+      historic.forEach((i,j) => {
+        const x = pts[i*2], z = pts[i*2+1], grade = this.gradeAt(x,z);
+        offsets.forEach(([ox,y,oz],k) => {
+          m.makeTranslation(x+ox,grade+y,z+oz);
+          mesh.setMatrixAt(j*offsets.length+k,m);
+        });
+      });
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+    }
     this.lampPts = pts;
   }
 
