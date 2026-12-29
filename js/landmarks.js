@@ -803,6 +803,26 @@ export function buildLandmarks(scene, world) {
       beamBetween(stone, fpoint(F, t, station(0), stH + 0.88),
         fpoint(F, t, station(nSteps - 1), tread(nSteps - 1) + 0.88), 0.042, rail);
     }
+    // MIT's photographs of the entrance (2022 Infinite Mile Awards and
+    // 2023 QS campus view) show a freestanding central bronze handrail,
+    // in addition to the outer rails. Stop on the existing stair run,
+    // leaving the landing and three actual door passage triggers clear.
+    // https://news.mit.edu/2022/school-science-infinite-mile-awards-0415
+    // https://news.mit.edu/2023/qs-ranks-mit-1-university-23-24-0627
+    {
+      const t = 0, station = i => styl + (i + .5) * stD;
+      const tread = i => stH * (1 - i/nSteps);
+      const start = fpoint(F,t,station(0),tread(0)+.88);
+      const end = fpoint(F,t,station(nSteps-1),tread(nSteps-1)+.88);
+      for(const i of [0, 4, 9, nSteps-1]) {
+        fbox(stone,F,t,station(i),tread(i)+.44,.064,.88,.064,rail);
+      }
+      for(let i=1;i<nSteps;i++) {
+        world.addRail(...F.at(t,station(i-1)),...F.at(t,station(i)),tread(i),tread(i-1)+.92,.084);
+      }
+      beamBetween(stone,start,end,.038,rail);
+      // No projecting bars outside the original stair footprint.
+    }
     const y0 = stH, colH = 12.4;
     for (const t of [-6.45, -2.15, 2.15, 6.45]) ionicColumn(lobbyStone, world, F, t, 2.0, y0, colH, 0.72, true);
     for (const s of [-1, 1]) solid(s * 10.55, 1.65, y0 + colH / 2, 3.0, colH, 3.5, STONE);
