@@ -187,17 +187,42 @@ function galleryRail() {
 }
 
 function clockPanel() {
-  return art(512,144,(g,w,h) => {
-    g.fillStyle='#282e29';g.fillRect(0,0,w,h);g.strokeStyle='#647166';g.lineWidth=5;
-    for(let x=-80;x<w+100;x+=39) {
-      g.beginPath();g.moveTo(x,0);g.lineTo(x+74,h);g.moveTo(x,h);g.lineTo(x+74,0);g.stroke();
+  // MIT 2012 course photograph and 2023 IHTFP photograph document
+  // the blue-green transom, centered Roman clock and diamond side vents.
+  return art(1024,192,(g,w,h) => {
+    g.fillStyle='#365c5c';g.fillRect(0,0,w,h);
+    g.strokeStyle='#294446';g.lineWidth=5;g.strokeRect(8,7,w-16,h-14);
+    g.strokeStyle='#557674';g.lineWidth=3;g.strokeRect(19,16,w-38,h-32);
+    for(const [x1,x2] of [[36,351],[673,988]]) {
+      g.save();g.beginPath();g.rect(x1,23,x2-x1,146);g.clip();
+      g.fillStyle='#172724';g.fillRect(x1,23,x2-x1,146);
+      g.strokeStyle='#4f716f';g.lineWidth=12;
+      for(let x=x1-150;x<x2+150;x+=62) {
+        g.beginPath();g.moveTo(x,23);g.lineTo(x+105,169);g.moveTo(x+105,23);g.lineTo(x,169);g.stroke();
+      }
+      g.restore();g.strokeStyle='#63817d';g.lineWidth=4;g.strokeRect(x1,23,x2-x1,146);
     }
-    g.fillStyle='#3e453c';g.fillRect(187,6,138,132);g.strokeStyle='#b3a47f';g.lineWidth=2;
+    g.fillStyle='#527371';g.fillRect(366,18,292,156);
+    g.fillStyle='#e3d9b6';g.textAlign='center';g.textBaseline='middle';g.font='bold 20px Georgia,serif';
+    const numerals=['XII','I','II','III','IV','V','VI','VII','VIII','IX','X','XI'];
     for(let j=0;j<12;j++) {
       const a=j*TAU/12;
-      g.beginPath();g.moveTo(256+51*Math.sin(a),72-51*Math.cos(a));g.lineTo(256+58*Math.sin(a),72-58*Math.cos(a));g.stroke();
+      g.save();g.translate(512+66*Math.sin(a),96-66*Math.cos(a));
+      g.rotate(a);g.fillText(numerals[j],0,0);g.restore();
     }
-    g.lineWidth=5;g.beginPath();g.moveTo(217,97);g.lineTo(256,72);g.lineTo(275,58);g.stroke();
+    // Static illustrative hand position, not a real-time clock.
+    g.lineCap='round';g.strokeStyle='#e8dec2';g.lineWidth=6;
+    g.beginPath();g.moveTo(475,110);g.lineTo(512,96);g.lineTo(567,88);g.stroke();
+    g.beginPath();g.arc(512,96,4,0,TAU);g.fill();
+  });
+}
+
+function clockDedication() {
+  return art(1024,72,(g,w,h)=>{
+    g.fillStyle='#365c5c';g.fillRect(0,0,w,h);
+    g.fillStyle='#d7d0aa';g.textAlign='center';
+    g.font='32px Georgia,serif';g.fillText('IN MEMORY OF ABBOTT LAWRENCE LOWELL',w/2,31);
+    g.font='20px Georgia,serif';g.fillText('GIFT OF THE ALUMNI OF THE LOWELL INSTITUTE SCHOOL 1943',w/2,58);
   });
 }
 
@@ -458,9 +483,21 @@ export function buildLobbies(scene, {floor,ceil,wallX,wallZ,add,windowM,windows,
       b.box(bronze,20.62,y+.04,0,.12,.20,19.3);
       b.box(bronze,20.62,y+1.12,0,.11,.10,19.3);
     }
-    for(const z of [-W/2-.075,W/2+.075])b.box(bronze,21.94,H/2,z,.17,H,.15);
-    b.box(bronze,21.90,H+.085,0,.19,.17,W+.3);
-    panel(clockPanel(),W+.22,.81,21.85,H+.57,0,-Math.PI/2);
+    // Layer the entrance surround on the solid wall outside the existing
+    // aperture. No jamb occupies the original +/- W/2 walkable opening.
+    const portalTeal=stone('#365c5c'), portalEdge=stone('#4d6c69'), portalGroove=stone('#2b4544');
+    for(const dir of [-1,1]) {
+      b.box(portalTeal,21.96,H/2,dir*(W/2+.235),.22,H,.47);
+      b.box(portalEdge,21.825,H/2,dir*(W/2+.055),.055,H,.11);
+      b.box(portalGroove,21.823,H/2,dir*(W/2+.14),.06,H-.36,.034);
+      b.box(portalEdge,21.815,H-.12,dir*(W/2+.235),.10,.17,.47);
+      b.box(portalEdge,21.815,.10,dir*(W/2+.235),.10,.20,.47);
+    }
+    b.box(portalTeal,21.92,H+.47,0,.20,.94,W+.94);
+    b.box(portalEdge,21.80,H+.94,0,.09,.075,W+.94);
+    b.box(portalEdge,21.80,H+.245,0,.09,.065,W+.94);
+    panel(clockPanel(),W+.78,.63,21.79,H+.60,0,-Math.PI/2);
+    panel(clockDedication(),W+.70,.185,21.79,H+.115,0,-Math.PI/2);
     // Continuous limestone frieze beneath the flat soffit (15.20m).
     // On the west it begins above the 14.35m glazed entrance bays.
     for (const s of [-1,1]) {

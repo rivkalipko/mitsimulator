@@ -20,6 +20,7 @@ import { RIVER_MIRROR, RIVER_REFLECTION_RANGE, riverReflectionView } from './riv
 import { makeFacades, makeGround, makeWaterNormal } from './textures.js';
 import { makeFacadeMaterial, FacadeAcc, nightUniform, T as FT, MAT as FMAT, G as FG } from './facade.js';
 import { haydenWestEnd, specFor, stataSeg, palSeg } from './specs.js';
+import { mcnairPlan, MCNAIR_SOFFIT } from './mcnair-overhang.mjs';
 import { mccormickFins } from './mccormick-fins.mjs';
 import { killianWingRelief } from './killian-wing-relief.mjs';
 import { ragonFins } from './ragon-fins.mjs';
@@ -577,7 +578,9 @@ export class World {
       const [cx, cz] = reactor ? [-357.25, -63.05] :
         rotunda ? (b.ref === '10' ? [9.85, -15.1] : [-80.68, 46.94]) : centroid(mappedRing);
       const skylight = rotunda && b.mat === 'glass';
-      const base = skylight ? b.m - .46 : b.m || 0, top = Math.max(b.h, base + 0.5);
+      const base0 = skylight ? b.m - .46 : b.m || 0, top = Math.max(b.h, base0 + 0.5);
+      const mcnair = mcnairPlan(b.ref,mappedRing,top,base0);
+      const base = mcnair ? MCNAIR_SOFFIT : base0;
       const rh = b.r ? Math.min(b.rh || 3, top - base) : 0;
       let R = 0; for (let k = 0; k < mappedRing.length; k += 2) R += Math.hypot(mappedRing[k] - cx, mappedRing[k + 1] - cz); R /= (mappedRing.length / 2);
       const fittedDome = (rotunda || reactor) && b.r === 'dome';
@@ -593,6 +596,7 @@ export class World {
       const { minX: minx, maxX: maxx, minZ: minz, maxZ: maxz } = footprintBounds(ring);
       let Rmax = 0; for (let k = 0; k < ring.length; k += 2) Rmax = Math.max(Rmax, Math.hypot(ring[k] - cx, ring[k + 1] - cz));
       const rec = { i, ring, holes, minx, minz, maxx, maxz, cx, cz, base, top, wallTop: top - rh, roof: b.r || 'flat', rh, R, Rmax, name: b.n || '', ref: b.ref || '', kind: b.k || '', area: Math.abs(ringArea(ring)), part: !!b.part };
+      if (mcnair) rec.mcnair = mcnair;
       if (rotunda) rec.rotunda = true;
       if (skylight) rec.skylight = true;
       if (fittedDome) rec.roofHeight = (x, z) => builtDomeHeight(rec, x, z);
@@ -622,6 +626,16 @@ export class World {
       const ix0 = Math.floor((minx - 2) / CELL), ix1 = Math.floor((maxx + 2) / CELL), iz0 = Math.floor((minz - 2) / CELL), iz1 = Math.floor((maxz + 2) / CELL);
       for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
         const key = ix * 100003 + iz; let a = this.hash.get(key); if (!a) { a = []; this.hash.set(key, a); } a.push(rec);
+      }
+      if (mcnair) {
+        // The upper shell remains the map/directory record. Only actual enclosed
+        // lower footprint and posts are indexed as collision, avoiding fake wall.
+        for (const ring of [mcnair.lower,...mcnair.postRings]) {
+          const {minX:minx,maxX:maxx,minZ:minz,maxZ:maxz}=footprintBounds(ring);
+          this.indexSolid({ring,holes:[],minx,maxx,minz,maxz,base:0,top:MCNAIR_SOFFIT,
+            wallTop:MCNAIR_SOFFIT,roof:'flat',ref:'37',kind:'mcnair-ground',rh:0,
+            cx:(minx+maxx)/2,cz:(minz+maxz)/2,area:Math.abs(ringArea(ring)),i:-1});
+        }
       }
       if (rec.ref) { let g = this.byRef.get(rec.ref); if (!g) { g = { ref: rec.ref, name: rec.name, parts: [] }; this.byRef.set(rec.ref, g); } g.parts.push(rec); if (!g.name && rec.name) g.name = rec.name; }
     });
@@ -1037,6 +1051,41 @@ export class World {
         const lip = offsetRing(b.ring, BUILDING_10_LEDGE_OVERHANG);
         setback10 = { b, lip };
         addWalls(t.trim, lip, split - 0.5, split, C('#e0dacb'), 1); addBand(t.trim, b.ring, lip, split - 0.5, C('#a8a090'), true); addBand(t.trim, lip, b.ring, split, C('#e0dacb'));
+      } else if (b.mcnair) {
+        const p=b.mcnair, P=(u,d,y)=>{const [x,z]=p.point(u,d);return [x,y,z];};
+        const box=(a,c,d0,d1,y0,y1,color)=>{
+          const [x,y,z]=P((a+c)/2,(d0+d1)/2,(y0+y1)/2);
+          addBox(t.trim,x,y,z,c-a,y1-y0,d1-d0,p.angle,color);
+        };
+        // Keep other elevations as the original procedural facade.
+        t.fac.walls(b.ring,b.base,b.wallTop,fitSpec,1,0,(k,standard)=>k===b.ring.length/2-1?null:standard);
+        const concrete=C('#b9b3a5'), wood=C('#433f3d');
+        t.fac.walls(p.lower,0,b.base,{...s,top:b.base},1,0,(k,standard)=>
+          k===p.lower.length/2-1?{...standard,type:FT.PLAIN,wall:C('#9c9890')}:standard);
+        for(const ring of p.postRings)addWalls(t.trim,ring,0,b.base,concrete,1);
+        // Source photo shows five recessed window bands and exposed concrete grid.
+        // North face only; each bay has narrow dark wood-framed glazing.
+        const band=4.75,pitch=(b.wallTop-band)/5;
+        box(0,p.L,0,.82,b.base,band,concrete);
+        for(let row=0;row<5;row++){
+          const y0=band+row*pitch,y1=y0+pitch-.53;
+          box(0,p.L,0,.82,y1,y0+pitch,concrete);
+          for(const u of p.columns)box(Math.max(0,u-.25),Math.min(p.L,u+.25),0,.82,y0,y1,concrete);
+          for(let j=0;j<p.columns.length-1;j++){
+            const a=p.columns[j]+.25,c=p.columns[j+1]-.25,n=Math.round((c-a)/.89);
+            box(a,c,.69,.81,y0,y1,wood);
+            for(let k=0;k<n;k++){
+              const left=a+(c-a)*k/n,right=a+(c-a)*(k+1)/n;
+              box(left+.055,right-.055,.665,.685,y0+.12,y0+.79,C('#4b4e4c'));
+              box(left+.055,right-.055,.66,.68,y0+.88,y1-.09,C('#5f686a').multiplyScalar(.83+.22*hash1(row*91+j*23+k)));
+            }
+          }
+          box(0,p.columns[0]-.25,0,.82,y0,y1,concrete);
+          box(p.columns.at(-1)+.25,p.L,0,.82,y0,y1,concrete);
+        }
+        const apron=[...p.point(0,0),...p.point(p.L,0),...p.point(p.L,2.7),...p.point(0,2.7)];
+        addFlatPoly(t.trim,apron,null,.061,C('#a6a39a'));
+        this.addWalkSurface(apron,.061);
       } else if (b.ref === '14' && b.base < 1) {
         const sign = Math.sign(ringArea(b.ring));
         t.fac.walls(b.ring, b.base, b.wallTop, fitSpec, 1, 0, (k, standard) => {
@@ -1225,7 +1274,7 @@ export class World {
           else t.trim.tri(bx, b.wallTop, bz, ax, b.wallTop, az, b.cx, ay, b.cz, rc);
         }
       } else addFlatPoly(t.roofs, b.ring, holes, b.top, roofC);
-      if (b.base > 0.3) addFlatPoly(t.trim, b.ring, holes, b.base, trimC.clone().multiplyScalar(0.6), false);
+      if (b.base > 0.3) addFlatPoly(t.trim, b.ring, holes, b.base, b.mcnair ? C('#827c71') : trimC.clone().multiplyScalar(0.6), false);
     });
     // Index after placing the equipment. The outer ring of a parapet
     // encloses the entire roof and would otherwise reject every unit.
@@ -1661,7 +1710,36 @@ export class World {
     const poleSlots = lampPoleSlots(poleBatches, roadLamps);
     const caps = new THREE.InstancedMesh(capG, metal, roadLamps), bases = new THREE.InstancedMesh(baseG, metal, roadLamps);
     const bulbs = new THREE.InstancedMesh(bulbG, this.lampMat, roadLamps);
-    const m = new THREE.Matrix4();
+    // Completed east-side Killian Court renewal (STIMSON, 2016) uses
+    // tall black framed rectangular lanterns rather than globe fixtures.
+    // https://www.stimsonstudio.com/mit-killian-court
+    // Keep the original fixture centers, pole geometry, light pools and
+    // collider envelope; only swap the globe/cap at existing local slots.
+    const historic = [];
+    for (let i = 0; i < roadLamps; i++) {
+      const dx = pts[i * 2] - 23.15, dz = pts[i * 2 + 1] - 14.05;
+      const t = dx * .913 - dz * .407, d = dx * .407 + dz * .913;
+      if (t > 43 && t < 52 && d > 5 && d < 146) historic.push(i);
+    }
+    const historicSet = new Set(historic);
+    const hs = [];
+    const addHead = (geometry, material, name, offsets) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, historic.length * offsets.length);
+      mesh.name = 'Killian east lantern ' + name;
+      mesh.layers.set(1); mesh.castShadow = material === metal;
+      hs.push({mesh, offsets});
+      return mesh;
+    };
+    if (historic.length) {
+      addHead(new THREE.BoxGeometry(.348,.45,.348),this.lampMat,'glazing',[[0,4.455,0]]);
+      addHead(new THREE.BoxGeometry(.032,.49,.032),metal,'corner frames',
+        [[-.186,4.455,-.186],[-.186,4.455,.186],[.186,4.455,-.186],[.186,4.455,.186]]);
+      addHead(new THREE.BoxGeometry(.415,.045,.415),metal,'bands',[[0,4.205,0],[0,4.705,0]]);
+      const roof = new THREE.ConeGeometry(.30,.10,4); roof.rotateY(Math.PI/4);
+      addHead(roof,metal,'pyramidal cap',[[0,4.778,0]]);
+      addHead(new THREE.SphereGeometry(.034,6,4),metal,'finial',[[0,4.839,0]]);
+    }
+    const m = new THREE.Matrix4(), invisible = new THREE.Matrix4().makeScale(0,0,0);
     for (let i = 0; i < roadLamps; i++) {
       const x = pts[i * 2], z = pts[i * 2 + 1], grade = this.gradeAt(x, z);
       this.addPost(x, z, grade, grade + 0.50, 0.19);
@@ -1670,12 +1748,25 @@ export class World {
       m.makeTranslation(x, grade, z);
       const [batch, slot] = poleSlots[i];
       poleMeshes[batch].setMatrixAt(slot, m);
-      caps.setMatrixAt(i, m); bases.setMatrixAt(i, m); bulbs.setMatrixAt(i, m);
+      caps.setMatrixAt(i, historicSet.has(i) ? invisible : m);
+      bases.setMatrixAt(i, m);
+      bulbs.setMatrixAt(i, historicSet.has(i) ? invisible : m);
     }
     caps.castShadow = bases.castShadow = true;
     for (const im of [...poleMeshes, caps, bases, bulbs]) im.computeBoundingSphere();
     for (const im of [caps, bases, bulbs]) im.layers.set(1);
     this.group.add(...poleMeshes, caps, bases, bulbs);
+    for (const {mesh, offsets} of hs) {
+      historic.forEach((i,j) => {
+        const x = pts[i*2], z = pts[i*2+1], grade = this.gradeAt(x,z);
+        offsets.forEach(([ox,y,oz],k) => {
+          m.makeTranslation(x+ox,grade+y,z+oz);
+          mesh.setMatrixAt(j*offsets.length+k,m);
+        });
+      });
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+    }
     this.lampPts = pts;
   }
 
