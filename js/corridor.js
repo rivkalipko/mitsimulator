@@ -8,14 +8,19 @@ import { hash1 } from './world.js';
 import { buildLobbies, lobbyFixtureAt, lobbyFixtureTop } from './corridor-lobbies.js';
 import { hengeLight } from './mithenge-preview.mjs';
 import { updateCorridorShadow } from './corridor-shadow.mjs';
+import { MEMORIAL_ALCOVE_RECTS, memorialCeiling } from './lobby10-alcove.mjs';
 import { CorridorWindows } from './corridor-windows.js';
 import { BREAKERSPACE_CASE, breakerStations, drawBreakerPanel, drawBreakerHeader } from './breaker-exhibit.mjs';
 import { corridorSignFaces, signAtlasUV, drawCorridorSignAtlas, SIGN_WIDTH, SIGN_HEIGHT } from './corridor-wayfinding.js';
+import { UAC_FRONTAGE, isUacFrontage } from './uac-frontage-layout.mjs';
+import { buildUacFrontage } from './uac-frontage.js';
+import { hallTerrazzoTile, HALL_FLOOR_SHADER } from './hall-terrazzo.mjs';
+import { BOARD_PROFILES, boardProfile, paintBoard } from './infinite-posters.mjs';
 
 export const CORRIDOR_LEN = 251;
 const W = 3.7, H = 3.9;
 // walkable rectangles [x0, x1, z0, z1]
-const RECTS = [[0, CORRIDOR_LEN, -W / 2, W / 2], [-12, 22, -11, 11], [98, 124, -6, 14], [CORRIDOR_LEN - 6, CORRIDOR_LEN + 4, -5, 5]];
+const RECTS = [[0, CORRIDOR_LEN, -W / 2, W / 2], [-12, 22, -11, 11], [98, 124, -6, 14], ...MEMORIAL_ALCOVE_RECTS, [CORRIDOR_LEN - 6, CORRIDOR_LEN + 4, -5, 5]];
 const SEGMENTS = [[0, 22, '7'], [22, 58, '7'], [58, 98, '3'], [98, 124, '10'], [124, 185, '4'], [185, CORRIDOR_LEN + 4, '8']];
 
 function cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
@@ -63,39 +68,9 @@ function ceilingTex() {
   for (let i = 0; i < 1000; i++) { g.fillStyle = 'rgba(128,119,106,.05)'; g.fillRect(rnd()*128,rnd()*128,1,1); }
   return c;
 }
-const POSTERS = ['UROP FAIR', 'OPEN STUDIOS', 'IAP WORKSHOP', 'JAZZ AT MIT', 'MATERIALS SEMINAR', 'A CAPPELLA', 'OFFICE HOURS', 'ROBOTICS TALK', 'CAREER FAIR', 'FILM SERIES', 'DANCE SHOW', 'SOLAR CAR', 'CHAMBER MUSIC', 'CHESS CLUB', 'ROCKET TEAM', 'BLOOD DRIVE', 'LECTURE SERIES', 'STUDY BREAK', 'THEATER', 'ORCHESTRA'];
 function boardTex(seed) {
-  s0 = 300 + seed * 17;
-  const [c, g] = cv(640, 320);
-  g.fillStyle = ['#b0a189','#837860','#aaa49a','#605d56'][seed]; g.fillRect(0,0,640,320);
-  const inks = ['#974454','#34536b','#ad7543','#476866','#302e39','#6d586a'];
-  for (let row = 0; row < 2; row++) for (let col = 0; col < 6; col++) {
-    if (rnd() < .13) continue;
-    const w = 65 + rnd()*29, h = w*(1.28+rnd()*.14);
-    const ink = inks[Math.floor(rnd()*inks.length)], dark = rnd()<.19;
-    g.save(); g.translate(54 + col*106 + (rnd()-.5)*19, 77+row*150+(rnd()-.5)*21);
-    g.rotate((rnd()-.5)*.058);
-    g.fillStyle = '#524c43'; g.fillRect(1-w/2,2-h/2,w,h);
-    g.fillStyle = dark ? ink : '#f5f0e5'; g.fillRect(-w/2,-h/2,w,h);
-    g.translate(-w/2,-h/2);
-    g.fillStyle = dark ? '#fff1ce' : ink; g.fillRect(5,6,w-10,2.5);
-    g.font = 'bold 9px sans-serif'; g.textBaseline = 'top';
-    const title = POSTERS[Math.floor(rnd()*POSTERS.length)].split(' ');
-    title.forEach((word,i)=>g.fillText(word,5,12+i*10,w-9));
-    const y = 18 + title.length*10;
-    g.fillStyle = dark ? '#d3c8b5' : ink;
-    if (rnd() < .55) {
-      g.fillRect(5,y,w-10,25);
-      g.strokeStyle = dark ? ink : '#ece7d5'; g.lineWidth = 1.35;
-      for (let k=0;k<5;k++) { g.beginPath(); g.arc(w*(.3+k*.106),y+13,4+rnd()*6,0,Math.PI*2); g.stroke(); }
-    } else {
-      g.beginPath(); g.arc(w*.44,y+13,14,0,Math.PI*2); g.fill();
-      g.fillStyle = dark ? '#947e5f' : '#c2a483'; g.fillRect(w*.47,y+10,w*.37,12);
-    }
-    g.fillStyle = dark ? '#f3ead7' : '#555149';
-    for (let yy=y+33; yy<h-11; yy+=5) g.fillRect(5,yy,(w-10)*(.45+rnd()*.50),1.15);
-    g.fillRect(5,h-7,w*.27,2); g.restore();
-  }
+  const [c,g]=cv(768,384);
+  paintBoard(g,c.width,c.height,seed);
   return c;
 }
 function doorTex(num, shade) {
@@ -158,33 +133,25 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
     instance(geo,mat,matrix.scale(new THREE.Vector3(w,h,d)).setPosition(x,y,z));
   };
   const box = (mat,x,y,z,w,h,d) => put(cube,mat,x,y,z,w,h,d);
-  const doorG = new THREE.PlaneGeometry(.98,2.17), boardG = new THREE.PlaneGeometry(2.30,1.04);
+  const doorG = new THREE.PlaneGeometry(.98,2.17), boardG = new THREE.PlaneGeometry(1,1);
   const lampSpacing = 4.4;
   // Polished aggregate catches the image of each long fixture at grazing
   // angles. Find the fixture along the reflected view ray on the ceiling.
   const hallFloor = floorM.clone();
-  hallFloor.roughness = .23;
+  const aggregate=hallTerrazzoTile();
+  const tile=new THREE.DataTexture(aggregate.rgba,aggregate.width,aggregate.height);
+  tile.colorSpace=THREE.SRGBColorSpace;
+  tile.wrapS=tile.wrapT=THREE.RepeatWrapping;tile.repeat.set(aggregate.repeat,aggregate.repeat);
+  tile.minFilter=THREE.LinearMipmapLinearFilter;tile.magFilter=THREE.LinearFilter;
+  tile.generateMipmaps=true;tile.anisotropy=8;tile.needsUpdate=true;
+  hallFloor.map=tile;hallFloor.roughness=.24;
   hallFloor.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec3 hallFloorPosition;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nhallFloorPosition = (modelMatrix * vec4(transformed,1.)).xyz;');
-    shader.fragmentShader = 'varying vec3 hallFloorPosition;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
-      vec3 eye = normalize(cameraPosition - hallFloorPosition);
-      vec3 bounced = vec3(-eye.x,eye.y,-eye.z);
-      float travel = 3.39 / max(.035, bounced.y);
-      vec2 hit = hallFloorPosition.xz + travel * bounced.xz;
-      float start = hit.x < 111. ? 22. : 124.;
-      float end = hit.x < 111. ? 98. : 245.;
-      float station = start+2.2+4.4*floor((hit.x-start)/4.4);
-      if(station > start && station < end-.65) {
-        vec2 miss = max(abs(hit-vec2(station,0.))-vec2(.67,.035),0.);
-        float scatter = .08 + .025 * travel;
-        vec2 blur = vec2(scatter/max(.15,eye.y),scatter);
-        float lobe = exp(-dot(miss/blur,miss/blur));
-        float grain = clamp(4.*diffuseColor.r-.15,.25,1.3);
-        outgoingLight += vec3(1.,.90,.73)*lobe*grain*(.65/(1.+.045*travel));
-      }
-      #include <opaque_fragment>`);
+    shader.fragmentShader = 'varying vec3 hallFloorPosition;\n' + shader.fragmentShader.replace('#include <opaque_fragment>',
+      HALL_FLOOR_SHADER+'\n#include <opaque_fragment>');
   };
+  hallFloor.customProgramCacheKey=()=> 'infinite-terrazzo-strip-reflection';
   // The ceiling receives more indirect light from the linear fixtures than
   // the outdoor-style hemisphere supplies to a downward-facing surface.
   const hallCeiling = ceilM.clone();
@@ -209,10 +176,12 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
       const rot=s>0?Math.PI:0;
       // The display cabinets occupy shallow recesses in the wall. Give the
       // glass an actual back, sill and shelves visible between the mullions.
-      const cases = a<100 ? [] : s<0 ? [[152,159],[206,215]] : [[206,215]];
+      const advising = isUacFrontage(a,b,s);
+      const cases = advising ? [[UAC_FRONTAGE.left,UAC_FRONTAGE.right]] : a<100 ? [] : s<0 ? [[152,159],[206,215]] : [[206,215]];
       let start=a;
       for (const [left,right] of cases) {
         wallX(start,left,z,-s);
+        if(advising) { buildUacFrontage(scene,{floor,ceil,wallX,add}); start=right; continue; }
         const width=right-left, center=(right+left)/2, museum=left<180;
         box(back,center,H/2,face(-.55),width,H,.05);
         for (const edge of [left,right]) box(enamel,edge,H/2,face(-.275),.08,H,.58);
@@ -293,10 +262,14 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
           box(aluminum,x+.35*s,1.0,face(.096),.13,.023,.072);
         }
         const bx=x+3.18;
-        if (free(bx,1.20)) {
-          box(trim,bx,1.56,face(.050),2.39,1.13,.086);
-          const board=notices[(i+(s>0?1:0))%notices.length];
-          instance(boardG,board,new THREE.Matrix4().makeRotationY(rot).setPosition(bx,1.56,face(.097)));
+        const profile=boardProfile(i+Math.round(a)*3,s);
+        const {width,height}=BOARD_PROFILES[profile];
+        if (free(bx,width/2+.06)) {
+          // Existing free-wall bay, with naturally varied panel proportions.
+          // Never overlap a door or an exhibit case.
+          box(trim,bx,1.56,face(.050),width+.09,height+.09,.086);
+          instance(boardG,notices[profile],new THREE.Matrix4().makeRotationY(rot)
+            .scale(new THREE.Vector3(width,height,1)).setPosition(bx,1.56,face(.097)));
         }
       }
     }
@@ -441,7 +414,7 @@ export class Corridor {
   groundAt(x, z, y = 0) { return x < 22 ? lobbyFixtureTop(x, y, z) : 0; }
   typeAt() { return 0; }
   isWater() { return false; }
-  solidAt(x, y, z) { if (y < 0) return true; if (!this.inside(x, z, 0.15)) return true; const roomH = x < 22 && x > -12 && Math.abs(z) > W / 2 ? 21 : x >= 98 && x <= 124 ? 15 : x < 22 ? 21 : H; return y > roomH - 0.2 || (x < 22 && lobbyFixtureAt(x, y, z)) ? true : null; }
+  solidAt(x, y, z) { if (y < 0) return true; if (!this.inside(x, z, 0.15)) return true; const roomH = x < 22 && x > -12 && Math.abs(z) > W / 2 ? 21 : x >= 98 && x <= 124 ? memorialCeiling(x,z) : x < 22 ? 21 : H; return y > roomH - 0.2 || (x < 22 && lobbyFixtureAt(x, y, z)) ? true : null; }
   collide(p, y, r, height = 1.75, prev) {
     if (this.inside(p.x, p.z, r)) {
       const column = p.x < 22 && lobbyFixtureAt(p.x, y, p.z, height, r);

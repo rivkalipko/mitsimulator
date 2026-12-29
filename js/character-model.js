@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeHairstyles } from './character-hair.js';
+import { garmentKind, CREW_NECKLINE, JACKET_COLLAR, ZIPPER_HEIGHTS } from './npc-outerwear.mjs';
 
 const TAU = Math.PI * 2;
 const sin = Math.sin, cos = Math.cos;
@@ -147,6 +148,53 @@ const drawstrings = [-1, 1].map((side) => piping([
 const pocket = piping([
   [-0.107, 1.069], [-0.078, 1.133], [-0.035, 1.139], [0.035, 1.139], [0.078, 1.133], [0.107, 1.069],
 ].map(([x, y]) => [x, torsoY(y), sweaterFront(x, y) + 0.002]), 0.0022, 4);
+
+// The new garment shapes use the same body profile as the existing hoodie.
+// Crew neckline follows the torso surface; jacket collar is raised at the
+// nape, open at the center front. All parts bind to the existing torso bone.
+const crewCollar = rings(4,24,(i,a)=>{
+  const [rise,thick]=[[0,.002],[.006,.006],[.014,.008],[.02,.002]][i];
+  const y=CREW_NECKLINE.back-(CREW_NECKLINE.back-CREW_NECKLINE.front)*Math.max(0,cos(a))**2+rise;
+  const p=sweaterSurface(a,y);
+  return [p.x+thick*sin(a),p.y,p.z+thick*cos(a)];
+});
+const crewHem = rings(3,24,(i,a)=>{
+  const y=[.949,.970,.989][i],d=[.001,.006,.001][i],p=sweaterSurface(a,y);
+  return [p.x+d*sin(a),p.y,p.z+d*cos(a)];
+});
+const jacketCollar = rings(JACKET_COLLAR.length,24,(i,a)=>{
+  const [y,rx,rz]=JACKET_COLLAR[i];
+  // Fold down toward zipper center; neck width remains tied to head/jaw rig.
+  const frontDrop=.042*Math.max(0,cos(a))**6;
+  return [rx*sin(a),torsoY(y-frontDrop),rz*cos(a)-.003];
+});
+const jacketCollarLow = rings(JACKET_COLLAR.length,10,(i,a)=>{
+  const [y,rx,rz]=JACKET_COLLAR[i];
+  return [rx*sin(a),torsoY(y-.042*Math.max(0,cos(a))**6),rz*cos(a)-.003];
+});
+function jacketZipSurface(y) {
+  return sweaterFront(0,y)+.010;
+}
+function jacketZipRibbon(half,offset=0) {
+  const pos=[],idx=[];
+  const heights=ZIPPER_HEIGHTS.filter(y=>y<=1.487);
+  for(const y of heights){
+    const z=jacketZipSurface(y)+offset;
+    pos.push(-half,torsoY(y),z,half,torsoY(y),z);
+    if(pos.length>6){const a=pos.length/3-4;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
+  }
+  const mesh=new THREE.BufferGeometry();
+  mesh.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  mesh.setIndex(idx);mesh.computeVertexNormals();return mesh;
+}
+const jacketPlacket=jacketZipRibbon(.013),jacketZip=jacketZipRibbon(.0033,.0019);
+// Wrist/shoulder attachments don't move, but broad diagonal pocket seams
+// give the jacket a recognizable side-panel cut without extra draws.
+const jacketPocket = [-1,1].map(s=>piping([
+  [s*.071,1.064],[s*.090,1.096],[s*.115,1.143],[s*.130,1.165]
+].map(([x,y])=>[x,torsoY(y),sweaterFront(x,y)+.004]),.003,4));
+const jacketPull = new THREE.BoxGeometry(.017,.031,.008).translate(0,torsoY(1.43),jacketZipSurface(1.43)+.008);
+
 const bag = loft([
   [torsoY(1.016), 0.012, 0.006, -0.172], [torsoY(1.037), 0.102, 0.049, -0.17],
   [torsoY(1.088), 0.134, 0.07, -0.179], [torsoY(1.27), 0.134, 0.069, -0.174],
@@ -572,10 +620,18 @@ export function personParts(look, detail) {
     })),
   ];
 
+  const garment = garmentKind(look.outerwear);
   const torso = [part(detail ? sweaterFull : sweaterLow, top)];
-  if (detail) {
-    torso.push(part(hood, darkCloth), part(collar, scaledColor(top, 0.88)), part(pocket, scaledColor(top, 0.72)),
+  if (garment === 'hoodie') {
+    if (detail) torso.push(part(hood, darkCloth), part(collar, scaledColor(top, 0.88)), part(pocket, scaledColor(top, 0.72)),
       ...drawstrings.map((geo) => part(geo, '#c2b9a9')));
+  } else if (garment === 'crewneck') {
+    if(detail) torso.push(part(crewCollar,scaledColor(top,.76)),part(crewHem,scaledColor(top,.81)));
+  } else {
+    const binding=top.clone().lerp(new THREE.Color('#282a2c'),.32);
+    torso.push(part(detail?jacketCollar:jacketCollarLow,binding));
+    if(detail)torso.push(part(jacketPlacket,binding),part(jacketZip,'#92918a'),part(jacketPull,'#858681'),
+      ...jacketPocket.map(geo=>part(geo,binding)));
   }
   if (look.backpack) {
     torso.push(detail ? part(bag, '#282c31') : ball(sphereLow, '#282c31', 0, torsoY(1.211), -0.171, 0.135, 0.19, 0.078));
