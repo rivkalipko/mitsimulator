@@ -1,0 +1,37 @@
+name: Cumulative nine actual promenade traversal (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/joint-nine-promenade-walk.py','.github/workflows/joint-nine-promenade-walk.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: candidate
+            ref: eb46af1cc81d9a44a7ba7b95b2a19d84f628b33b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: ${{ matrix.label }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python qa/tests/joint-nine-promenade-walk.py ${{ matrix.label }} visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joint-nine-promenade-walk-${{ matrix.label }}
+          path: visual
+          retention-days: 7
