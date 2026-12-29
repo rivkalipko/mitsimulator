@@ -26,20 +26,44 @@ def run(p,url,label,out):
     p.locator('#panelClose').click(timeout=60000,force=True);hid(p,'#panel')
     p.evaluate("()=>__sim.enterCorridor('lobby7')")
     p.wait_for_function("()=>__sim.inside",timeout=30000)
-    p.keyboard.press('x');p.keyboard.press('p');vis(p,'#photoTools')
-    poses=[('front',[210.5,1.65,1.18,210.5,1.48,-2.7]),('oblique',[204.5,1.65,.98,211,1.48,-2.3])]
-    for name,pose in poses:
-      p.evaluate("(v)=>__sim.shotCam(...v)",pose)
-      capture(p,label+'-'+name,out)
-    data=p.evaluate("""() => {const s=__sim,c=s.corridor,rows=[];
-      c.scene.traverse(o=>{if(o.name==='Breakerspace corridor glass')rows.push({name:o.name,program:!!s.renderer.properties.get(o.material).currentProgram})});
-      const points=[207,210.5,214].flatMap(x=>[-1.35,0,1.35,-2.1,-3].map(z=>[x,z,1.6]));
-      return {rows,walk:points.map(([x,z,y])=>[x,z,y,!!c.solidAt(x,y,z),c.groundAt(x,z,0)])};
+    p.keyboard.press('v');p.keyboard.press('x')
+    # Debug setup moves near the existing display, then actual W and E
+    # exercise the interaction as a normal grounded player.
+    data=p.evaluate("""() => { const c=__sim.corridor, pts=[];
+      for(let ix=0;ix<=40;ix++){
+         const x=205.5+ix*.25;
+         for(const z of [-1.35,-1.71,-1.86,-2.25,-3.5,-5.0])
+           for(const y of [.1,1.65,3.6])pts.push([x,z,y,!!c.solidAt(x,y,z)]);
+      }
+      return {clear:pts.filter(q=>q[1]===-1.35&&!q[3]).length, blocked:pts.filter(q=>q[1]<-1.35&&q[3]).length, total:pts.length,
+        canEnter:[206,210.5,215].map(x=>{let p={x,z:-2.1};const hit=c.collide(p,0,.25,1.75,{x,z:-1.3});return [p.z,!!hit]})};
     }""")
-    log('BREAKERSPACE MATERIAL AND COLLISION '+str(data))
-    assert [r[3] for r in data['walk']]==[False,False,False,True,True]*3
-    if label=='candidate':
-      assert data['rows']==[{'name':'Breakerspace corridor glass','program':True}]
+    log('GLAZING PERIMETER '+str(data))
+    assert data['clear']==123 and data['blocked']==615 and data['total']==738
+    assert data['canEnter']==[[-1.3,True]]*3
+    for x,title in [(207.5,'Optical'),(210.5,'Electron'),(213.5,'Materials')]:
+      p.evaluate("(x)=>{const s=__sim;Object.assign(s.player,{x,y:0,z:-.25,vx:0,vy:0,vz:0,onGround:true});s.cam.yaw=0;s.cam.pitch=.12;}",x)
+      frame(p)
+      p.keyboard.down('w')
+      try:p.wait_for_function("()=>__sim.player.z<=-1.05",timeout=30000)
+      finally:p.keyboard.up('w')
+      frame(p)
+      before=p.evaluate("()=>({x:__sim.player.x,z:__sim.player.z,y:__sim.player.y,ground:__sim.player.onGround})")
+      log('ACTUAL APPROACH '+str(before))
+      assert before['ground'] and -1.61<=before['z']<=-1.05
+      p.keyboard.press('e')
+      vis(p,'#breakerDemoCanvas',30000)
+      heading=p.locator('#panelBody h3').inner_text()
+      log('ACTUAL E DEMO '+heading)
+      reading=p.locator('#breakerDemoReading').inner_text()
+      p.locator('#breakerDemoRange').press('End')
+      after=p.locator('#breakerDemoReading').inner_text()
+      assert reading!=after,(reading,after)
+      p.locator('#breakerReturn').click(timeout=60000,force=True)
+      hid(p,'#panel')
+      assert p.evaluate("()=>__sim.inside&&__sim.player.onGround")
+      log('SLIDER UPDATED '+reading+' => '+after)
+    capture(p,'candidate-return',out)
 def main():
     out=Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
