@@ -1,0 +1,31 @@
+name: Joint campus realism actual browser QA (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/joint-realism-qa.py','.github/workflows/joint-realism-qa.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f9c5015e511d66786e8f10ac8289a2929a03bd30
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python qa/tests/joint-realism-qa.py candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joint-realism-qa
+          path: visual
+          retention-days: 7
