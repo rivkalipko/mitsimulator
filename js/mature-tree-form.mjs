@@ -56,7 +56,7 @@ export function elmBranchPlan(seed,bare=false){
   for(let i=0;i<7;i++){
     const a=i*2.399+rnd()*.48,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx;
     const y=3.1+i*.32+rnd()*.3,spread=3.5+rnd()*1.4,rise=5+rnd()*1.7;
-    const root=[0,y,0,.13-i*.009],mid=[dx*.34,y+rise*.31,dz*.34,.087],
+    const root=[0,y,0,.13-i*.009],mid=[dx*.34,y+rise*.31,dz*.34,.058],
       fork=[dx*spread*.53+sx*.11,y+rise*.70,dz*spread*.53+sz*.11,.045],
       tip=[dx*spread,y+rise,dz*spread,.01];
     branches.push([root,mid,fork,tip]);
