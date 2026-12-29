@@ -1,0 +1,35 @@
+name: East Campus elm visual QA (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/ec-elm-visual-qa.py','.github/workflows/ec-elm-visual-qa.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 68c12d65d72614f7866f5db0001de1682b1e3215
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: 03da143188881bad9568d6769c68bc55c5248027
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python qa/tests/ec-elm-visual-qa.py baseline candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ec-elm-visual
+          path: visual
+          retention-days: 7
