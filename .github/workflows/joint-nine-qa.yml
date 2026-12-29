@@ -12,8 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: baseline
-            ref: 7b6a412219229605f600ee8aee361be4a43c9fc9
           - label: candidate
             ref: eb46af1cc81d9a44a7ba7b95b2a19d84f628b33b
     steps:

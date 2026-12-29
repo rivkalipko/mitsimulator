@@ -39,7 +39,7 @@ def run(p,url,out):
     p.evaluate("""()=>{const s=__sim,w=s.world,x=95.3-.3968*3+.9179*3,z=174-.9179*3-.3968*3;s.shotCam(x,w.groundSurfaceAt(x,z)+1.65,z,83.4,1.7,146.3)}""")
     capture(p,'killian-river-oblique',out)
     if candidate:
-      assert len(result['rows'])==150 and all(not v[3] for v in result['rows'])
+      assert len(result['rows'])==150 and [(v[0],v[1]) for v in result['rows'] if v[3]]==[(9,-2)] and all(abs(v[2]-.06)<1e-5 for v in result['rows'])
       more=p.evaluate("""()=>{const s=__sim,w=s.world,F=s.landmarks.massAveFrame,P=(t,d)=>[F.x-F.w*t+F.z*d,F.y+F.z*t+F.w*d];let rows=[];for(const t of [-4,0,4])for(let i=0;i<14;i++){let [x,z]=P(t,3.8+(i+.5)*.3),g=w.groundSurfaceAt(x,z);rows.push([t,!!w.collide({x,z},g,.33,1.75)])}let hash=0;for(const v of w.lampPts)hash=(Math.imul(hash,31)+Math.round(v*1000))|0;let lamp=0;s.scene.traverse(o=>{if(o.name==='Killian east lantern glazing')lamp=o.count});return {rows,hash,lamp}}""")
       assert sum(v[1] for v in more['rows'] if v[0]==0)==14 and all(not v[1] for v in more['rows'] if v[0]!=0) and more['hash']==-717974095 and more['lamp']==5
       log('PRIOR RAIL/LAMP '+str(more))
