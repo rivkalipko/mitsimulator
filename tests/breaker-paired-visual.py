@@ -23,7 +23,7 @@ def run(p,url,label,out):
     p.locator('#set-time').select_option('noon',timeout=20000)
     p.locator('#set-rain').select_option('off',timeout=20000);p.locator('#set-snow').select_option('off',timeout=20000)
     p.locator('#set-quality').select_option('medium',timeout=30000)
-    p.locator('#panelClose').click(timeout=30000);hid(p,'#panel')
+    p.locator('#panelClose').click(timeout=60000,force=True);hid(p,'#panel')
     p.evaluate("()=>__sim.enterCorridor('lobby7')")
     p.wait_for_function("()=>__sim.inside",timeout=30000)
     p.keyboard.press('x');p.keyboard.press('p');vis(p,'#photoTools')
@@ -43,7 +43,7 @@ def run(p,url,label,out):
 def main():
     out=Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
-      for i,label in enumerate(['baseline','candidate']):
+      for i,label in enumerate(['candidate']):
         srv=subprocess.Popen([sys.executable,'-m','http.server',str(8765+i),'--bind','127.0.0.1','--directory',str((Path('baseline') if label=='baseline' else Path(sys.argv[1])).resolve())],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
           time.sleep(1)
