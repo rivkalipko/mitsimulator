@@ -183,43 +183,82 @@ function buildHallways(scene, { floor, ceil, wallX, add, floorM, ceilM, lightM }
         wallX(start,left,z,-s);
         if(advising) { buildUacFrontage(scene,{floor,ceil,wallX,add}); start=right; continue; }
         const width=right-left, center=(right+left)/2, museum=left<180;
+        const breakerspace=s<0 && left===BREAKERSPACE_CASE[0] && right===BREAKERSPACE_CASE[1];
+        if(breakerspace) {
+          // Representative view through the existing corridor-facing glass.
+          // MIT's 2024 Coffee Matters photograph shows maple instrument
+          // benches, charcoal worktops, monitors and a slim gold rail:
+          // https://dmse.mit.edu/news/coffee-fix-mit-students-decode-the-science-behind-the-perfect-cup/
+          // This is visual depth behind a non-walkable boundary, not a survey.
+          const depth=3.35;
+          const maple=material('#ba9360',.63), counter=material('#35393b',.42);
+          const labWall=material('#eeece3',.82), labFloor=material('#a8a6a0',.6);
+          const rail=material('#b89a59',.32,.5);
+          const labGlow=material('#f4f2e8',.53);
+          labWall.emissive.set('#bdb8aa'); labWall.emissiveIntensity=.26;
+          labGlow.emissive.set('#f9f1d9');labGlow.emissiveIntensity=.7;
+          floor(left,right,Math.min(face(0),face(-depth)),Math.max(face(0),face(-depth)),.008,labFloor);
+          ceil(left,right,Math.min(face(0),face(-depth)),Math.max(face(0),face(-depth)),H-.1,labWall);
+          box(labWall,center,H/2,face(-depth),width,H,.10);
+          for (const edge of [left,right]) box(labWall,edge,H/2,face(-depth/2),.1,H,depth);
+          // Recessed upper cabinets and pale timber equipment bases.
+          box(maple,center,.45,face(-2.75),width-.35,.86,.62);
+          box(counter,center,.94,face(-2.75),width-.35,.075,.67);
+          for(let i=0;i<12;i++) box(trim,left+.25+(i+.5)*(width-.5)/12,.45,face(-2.40),.012,.76,.015);
+          for(const d of [1.05,2.5])box(labGlow,center,H-.42,face(-d),width-.72,.085,.095);
+          for(const d of [.6,2.9])box(enamel,center,H-.27,face(-d),width-.18,.16,.19);
+          const paint=(w,h,draw)=>{const [c,g]=cv(w,h);draw(g,w,h);return new THREE.MeshStandardMaterial({map:tex(c),roughness:.6});};
+          const header=paint(1536,128,drawBreakerHeader);
+          add(new THREE.PlaneGeometry(width-.42,.40),header,center,3.59,face(-.025),rot,0,false);
+          const prompt=paint(1024,96,(g,w,h)=>{g.fillStyle='#243033';g.fillRect(0,0,w,h);g.fillStyle='#f2efdc';g.font='bold 42px Arial';g.textAlign='center';g.fillText('INTERACTIVE EXHIBIT  ·  ACTION / E',w/2,61,w-36);});
+          add(new THREE.PlaneGeometry(width-.35,.23),prompt,center,.35,face(-.035),rot,0,false);
+          for(const station of breakerStations(left,right)) {
+            const x=station.x;
+            box(maple,x,.49,face(-1.43),station.width,.94,.73);
+            box(counter,x,.99,face(-1.43),station.width+.03,.075,.8);
+            for(let j=-1;j<=1;j++) {
+              box(trim,x+j*station.width/3,.49,face(-1.056),.014,.78,.018);
+              box(aluminum,x+(j+.42)*station.width/3,.80,face(-1.043),.18,.018,.03);
+            }
+            // Monitor illustrations stay legible and original; not real
+            // measurements. Three existing learning stations remain intact.
+            const sx=x+.49;
+            box(trim,sx,1.59,face(-1.77),.95,.68,.10);
+            box(trim,sx,1.15,face(-1.77),.09,.24,.12);
+            box(trim,sx,1.04,face(-1.77),.43,.045,.25);
+            const screen=paint(640,384,(g,w,h)=>drawBreakerPanel(g,w,h,station));
+            add(new THREE.PlaneGeometry(.88,.61),screen,sx,1.59,face(-1.714),rot,0,false);
+            box(counter,sx,1.045,face(-1.26),.62,.033,.19);
+            // Simplified silhouettes of the three real equipment types.
+            const ex=x-.54,ez=face(-1.43);
+            box(aluminum,ex,1.08,ez,.72,.11,.51);
+            if(station.type==='fibres') {
+              box(trim,ex-.14,1.49,ez,.20,.68,.25);
+              box(enamel,ex,1.85,ez,.56,.24,.38);
+              box(trim,ex+.13,1.57,ez,.17,.31,.17);
+              box(aluminum,ex+.10,1.33,ez,.34,.06,.28);
+            } else if(station.type==='lattice') {
+              box(enamel,ex,1.58,ez,.68,.90,.51);
+              box(trim,ex,1.62,face(-1.166),.52,.48,.039);
+            } else {
+              for(const k of [-1,1])box(aluminum,ex+k*.28,1.60,ez,.085,1.02,.21);
+              box(trim,ex,2.13,ez,.70,.15,.32);
+              box(aluminum,ex,1.66,ez,.085,.47,.08);
+            }
+          }
+          // Continuous slim glazed partition and handrail across the view.
+          box(rail,center,.94,face(-.085),width-.12,.045,.067);
+          for(let i=0;i<=5;i++)box(rail,left+.06+i*(width-.12)/5,.83,face(-.11),.027,.23,.025);
+          for (const height of [.12,H-.1])box(trim,center,height,face(-.012),width,.09,.075);
+          for(let i=0;i<=5;i++)box(trim,left+i*width/5,H/2,face(-.012),.022,H,.035);
+          add(new THREE.PlaneGeometry(width-.04,H-.24),glass,center,H/2,face(.006),rot,0,false).name='Breakerspace corridor glass';
+          start=right;
+          continue;
+        }
         box(back,center,H/2,face(-.55),width,H,.05);
         for (const edge of [left,right]) box(enamel,edge,H/2,face(-.275),.08,H,.58);
         for (const height of [.13,H-.12]) box(trim,center,height,face(-.255),width,.24,.60);
-        const breakerspace=s<0 && left===BREAKERSPACE_CASE[0] && right===BREAKERSPACE_CASE[1];
-        if(breakerspace) {
-          // Distinctive science exhibits visible from the corridor through the
-          // existing shallow case: no new walkable rooms or collision changes.
-          const paint=(w,h,draw)=>{const [c,g]=cv(w,h);draw(g,w,h);return new THREE.MeshStandardMaterial({map:tex(c),roughness:.6});};
-          const header=paint(1536,128,drawBreakerHeader);
-          add(new THREE.PlaneGeometry(width-.35,.72),header,center,3.48,face(-.48),rot,0,false);
-          const prompt=paint(1024,96,(g,w,h)=>{g.fillStyle='#243033';g.fillRect(0,0,w,h);g.fillStyle='#f2efdc';g.font='bold 42px Arial';g.textAlign='center';g.fillText('INTERACTIVE EXHIBIT  ·  ACTION / E',w/2,61,w-36);});
-          add(new THREE.PlaneGeometry(width-.35,.28),prompt,center,.54,face(-.17),rot,0,false);
-          for(const station of breakerStations(left,right)) {
-            box(enamel,station.x,1.14,face(-.28),station.width,.08,.46);
-            const art=paint(640,384,(g,w,h)=>drawBreakerPanel(g,w,h,station));
-            add(new THREE.PlaneGeometry(station.width-.15,1.5),art,station.x,2.15,face(-.46),rot,0,false);
-            // Small schematic lab objects on the sill: optical head, sample
-            // chamber, and tensile-frame specimen. They fit the recess.
-            const x=station.x,z=face(-.27);
-            box(aluminum,x,1.25,z,.62,.13,.30);
-            if(station.type==='fibres') {
-              box(trim,x-.16,1.55,z,.13,.55,.19);
-              box(enamel,x,1.79,z,.48,.17,.29);
-              box(trim,x+.12,1.55,z,.16,.20,.16);
-              box(aluminum,x+.12,1.39,z,.27,.043,.22);
-            } else if(station.type==='lattice') {
-              box(enamel,x,1.55,z,.56,.50,.31);
-              box(trim,x,1.54,face(-.09),.32,.27,.05);
-              box(aluminum,x,1.80,z,.20,.15,.22);
-            } else {
-              for(const sgn of [-1,1]) box(aluminum,x+sgn*.23,1.52,z,.08,.49,.17);
-              box(trim,x,1.76,z,.57,.10,.17);
-              box(wood,x,1.53,z,.055,.31,.06);
-            }
-          }
-        }
-        for(const height of breakerspace?[]:[.71,1.39,2.08]) {
+        for(const height of [.71,1.39,2.08]) {
           box(caseShelf,center,height,face(-.28),width,.054,.45);
           const count=Math.floor(width/.46);
           for(let j=0;j<count;j++) {

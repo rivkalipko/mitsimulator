@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { hash1 } from './world.js';
 import { makeLeafTexture, makeTwigTexture, makeBarkTexture } from './textures.js';
 import { fixtureLanes } from './fixture-clearance.js';
-import { matureAllee, matureBranchPlan } from './mature-tree-form.mjs';
+import { matureAllee, matureBranchPlan, eastCampusElm, elmBranchPlan } from './mature-tree-form.mjs';
 
 export const windTime = { value: 0 };
 // sun direction (toward the sun) and colour for leaf translucency; main.js keeps these current
@@ -179,13 +179,13 @@ function curvedLimb(points,sides=8){
   g.setIndex(indices);g.computeVertexNormals();
   return g;
 }
-function matureTrunkGeometry(seed,h,bare,twigs){
-  const plan=matureBranchPlan(seed,h,bare);
+function matureTrunkGeometry(seed,h,bare,twigs,elm=false){
+  const plan=elm?elmBranchPlan(seed,bare):matureBranchPlan(seed,h,bare);
   const geos=[curvedLimb(plan.trunk,10),...plan.branches.map(p=>curvedLimb(p,6))];
   if(bare)for(const {from,to,angle} of plan.tips){
     const a=new THREE.Vector3(...from.slice(0,3)),b=new THREE.Vector3(...to.slice(0,3));
-    const spray=new THREE.PlaneGeometry(3.25,3.55);
-    spray.translate(0,1.72,0);spray.rotateY(angle);
+    const spray=new THREE.PlaneGeometry(elm?2.65:3.25,elm?2.95:3.55);
+    spray.translate(0,elm?1.18:1.72,0);spray.rotateY(angle);
     spray.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),b.clone().sub(a).normalize()));
     twigs.push(spray.translate(...b));
   }
@@ -288,11 +288,15 @@ export class Trees {
     windify(barkMat, 0.02, 'tree');
     const pal = SEASON_LEAVES[season].map((c) => new THREE.Color(c));
     // assign trees to variants
-    const groups = variants.map(() => []), matureGroups=variants.map(()=>[]); const bare = [], matureBare=[]; const conifers = [];
+    const groups = variants.map(() => []), matureGroups=variants.map(()=>[]); const bare = [], matureBare=[], elmBare=[], elmGroups=variants.map(()=>[]); const conifers = [];
     for (let i = 0; i < n; i++) {
       if (T[i * 2] === null) continue;
       const h = hash1(i * 4.7);
-      if (h < 0.08) conifers.push(i);
+      if (eastCampusElm(T[i*2],T[i*2+1])) {
+        if(hash1(i*9.3)<bareShare)elmBare.push(i);
+        else elmGroups[Math.floor(hash1(i*2.9)*variants.length)].push(i);
+      }
+      else if (h < 0.08) conifers.push(i);
       else if (hash1(i * 9.3) < bareShare) (matureAllee(T[i*2],T[i*2+1])?matureBare:bare).push(i);
       else (matureAllee(T[i*2],T[i*2+1])?matureGroups:groups)[Math.floor(hash1(i * 2.9) * variants.length)].push(i);
     }
@@ -359,6 +363,26 @@ export class Trees {
       trunk.name='Mature Killian allee trunk and limbs';trunk.castShadow=trunk.receiveShadow=true;
       place(trunk,list,v.h);register(crown);register(trunk);
     });
+    elmGroups.forEach((v,k)=>{
+      if(!v.length)return;
+      const crown=new THREE.InstancedMesh(crownGeometry(711+k*31,{rx:4.75+k*.23,ry:2.7,clusters:9,perCluster:10,size:2.55,cy:9.7+k*.18,mature:true}),leafMat,v.length);
+      crown.name='East Campus mature elm canopy';crown.customDepthMaterial=depthMat;crown.castShadow=crown.receiveShadow=true;
+      place(crown,v,0,(i,c)=>c.copy(pal[crownColorIndex(i,pal.length)]).multiplyScalar(.85+hash1(i*8.1)*.3));
+      const trunk=new THREE.InstancedMesh(matureTrunkGeometry(790+k,variants[k].h,false,undefined,true),barkMat,v.length);
+      trunk.name='East Campus rising elm limbs';trunk.castShadow=trunk.receiveShadow=true;
+      // Keep existing horizontal size, root coordinates and trunk collision.
+      place(trunk,v,variants[k].h);register(crown);register(trunk);
+    });
+    if(elmBare.length){
+      const twigs=[];
+      const trunk=new THREE.InstancedMesh(matureTrunkGeometry(890,4.4,true,twigs,true),barkMat,elmBare.length);
+      trunk.name='East Campus winter elm limbs';trunk.castShadow=trunk.receiveShadow=true;
+      place(trunk,elmBare,4.4);register(trunk);
+      const twigMat=new THREE.MeshStandardMaterial({map:makeTwigTexture(),alphaTest:.31,side:THREE.DoubleSide,roughness:.95});
+      windify(twigMat,.02,'branch');
+      const tips=new THREE.InstancedMesh(mergeGeos(twigs),twigMat,elmBare.length);
+      tips.name='East Campus winter elm twigs';tips.castShadow=true;place(tips,elmBare);register(tips);
+    }
     if (bare.length) {
       const twigs = [];
       const bm = new THREE.InstancedMesh(trunkGeometry(300, 4.4, true, twigs), barkMat, bare.length); bm.castShadow = true;
@@ -391,7 +415,7 @@ export class Trees {
       const tr = new THREE.InstancedMesh(trunkGeometry(500, 2.2, false), barkMat, conifers.length); place(tr, conifers, 2.2);
       register(mesh); register(tr);
     }
-    if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...matureGroups.flat(), ...bare, ...matureBare], T);
+    if (GROUND_COVER[season]) this.groundCover = new GroundCover(scene, world, season, [...groups.flat(), ...matureGroups.flat(), ...elmGroups.flat(), ...bare, ...matureBare, ...elmBare], T);
   }
 
   updateGroundCover(x, z, quality) {
