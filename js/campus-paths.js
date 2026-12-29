@@ -88,6 +88,14 @@ export function prepareCambridgePaths(data) {
   for (const r of data.R) {
     if (!['footway','steps','path','cycleway','pedestrian','service'].includes(r.k)) continue;
     const p = r.p;
+    // MIT's 2024 aerial photograph of the river-facing entrance shows
+    // an unusually broad central paved walk, roughly twice the side walks.
+    // https://news.mit.edu/2024/mit-security-studies-program-launches-nuclear-security-policy-center-0904
+    // Approximate width (not a surveyed dimension); keep the mapped
+    // centerline and its connections at the sidewalk and transverse walk.
+    if (r.k === 'footway' && p.length === 6 &&
+        p[0] === 83.4 && p[1] === 146.3 && p[2] === 94.9 &&
+        p[3] === 172.9 && p[4] === 95.3 && p[5] === 174) r.w = 5;
     if (p[0] === -64.7 && p[1] === 148.7) {
       r.p = [-64.7,148.7,...pierce(0,3.38)];
     } else if (p[0] === -46.3 && p[1] === 142.6) {
