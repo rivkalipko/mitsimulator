@@ -1,0 +1,35 @@
+name: Cumulative five realism actual browser QA (diagnostic only)
+on:
+  pull_request:
+    paths: ['tests/joint-five-*.py','.github/workflows/joint-five-qa.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [b46, killian]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 64bfd2b757d6284bd4c00dca86d65c934e034fca
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install chromium --with-deps
+      - run: python qa/tests/joint-five-${{ matrix.task }}.py candidate visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joint-five-${{ matrix.task }}
+          path: visual
+          retention-days: 7
