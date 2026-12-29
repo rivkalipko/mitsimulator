@@ -46,3 +46,25 @@ export function presidentsGardenPlants(data) {
   }
   return out;
 }
+
+// Schematic continuous mulch under existing accepted planting clusters. The 
+// photographs show brown mulch and large hostas; the exact bed boundary is 
+// not surveyed. Conservative triangular tiles remain outside paved routes.
+export function presidentsGardenMulch(data,plants=presidentsGardenPlants(data)) {
+  const p=data.A?.find(a=>a.n==="President's Garden")?.p;
+  if(!p||!plants.length)return [];
+  const xs=p.filter((_,i)=>i%2===0),zs=p.filter((_,i)=>i%2);
+  const x0=Math.min(...xs),x1=Math.max(...xs),z0=Math.min(...zs),z1=Math.max(...zs);
+  const nearby=r=>r.p.some((v,i)=>i%2===0&&v>=x0-50&&v<=x1+50&&r.p[i+1]>=z0-50&&r.p[i+1]<=z1+50);
+  const roads=(data.R||[]).filter(nearby),buildings=(data.B||[]).filter(nearby);
+  const clear=(x,z)=>ringContains(x,z,p)&&ringEdgeDistance(x,z,p)>.30 &&
+    !roads.some(r=>{for(let i=0;i<r.p.length-2;i+=2)if(segmentDistance(x,z,...r.p.slice(i,i+4))<(r.w||2)/2+.30)return true;return false;}) &&
+    !buildings.some(b=>ringContains(x,z,b.p)||ringEdgeDistance(x,z,b.p)<.35) &&
+    plants.some(a=>Math.hypot(a.x-x,a.z-z)<1.45);
+  const result=[],s=.48;
+  for(let z=z0;z+s<=z1;z+=s)for(let x=x0;x+s<=x1;x+=s) {
+    const a=[x,z],b=[x+s,z],c=[x+s,z+s],d=[x,z+s],m=[x+s/2,z+s/2];
+    for(const tri of [[a,b,m],[b,c,m],[c,d,m],[d,a,m]])if(tri.every(q=>clear(...q)))result.push(tri);
+  }
+  return result;
+}
