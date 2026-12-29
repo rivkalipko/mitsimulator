@@ -50,24 +50,37 @@ export function eastCampusElm(x,z){
 export function elmBranchPlan(seed,bare=false){
   let state=seed;
   const rnd=()=>{state=state*16807%2147483647;return state/2147483647;};
-  const trunk=[[0,-.2,0,.24],[0,.25,0,.22],[.025,1.7,-.04,.19],
-    [-.09,2.9,.06,.155],[.11,4.5,-.11,.11],[.19,6.4,-.12,.067],[.31,8.3,.08,.016]];
+  const trunk=[[0,-.2,0,.24],[.015,.25,.025,.22],[.08,1.7,-.04,.19],
+    [-.16,2.9,.10,.155],[-.04,4.5,-.11,.11],[.26,6.4,-.18,.067],[.47,8.3,.08,.016]];
   const branches=[],tips=[];
   for(let i=0;i<7;i++){
-    const a=i*2.399+rnd()*.48,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx;
-    const y=3.1+i*.32+rnd()*.3,spread=3.5+rnd()*1.4,rise=5+rnd()*1.7;
-    const root=[0,y,0,.13-i*.009],mid=[dx*.34,y+rise*.31,dz*.34,.058],
-      fork=[dx*spread*.53+sx*.11,y+rise*.70,dz*spread*.53+sz*.11,.045],
-      tip=[dx*spread,y+rise,dz*spread,.01];
-    branches.push([root,mid,fork,tip]);
+    const a=i*2.399+rnd()*.65,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx;
+    const y=2.9+i*.34+rnd()*.28,spread=3.4+rnd()*1.25,rise=4.5+rnd()*1.55;
+    const bend=(rnd()-.5)*1.3;
+    const point=(s,t,r)=>[dx*spread*s+sx*bend*Math.sin(s*Math.PI),y+rise*t,dz*spread*s+sz*bend*Math.sin(s*Math.PI),r];
+    const root=[-.1,y,.04,.135-i*.006],mid=point(.16,.30,.098-i*.004),
+      fork=point(.43,.57,.065-i*.003),upper=point(.74,.82,.038),tip=point(1,1,.011);
+    branches.push([root,mid,fork,upper,tip]);
+    // Uneven side branches emerge at two different heights, diverge and
+    // recur upward. Tips have small further forks instead of parallel spokes.
     for(const sign of [-1,1]){
-      const b=[...mid];b[3]=.048;
-      const p=[fork[0]+sx*sign*.45,fork[1]+.28,fork[2]+sz*sign*.45,.027];
-      const q=[tip[0]*.92+sx*sign*.94,tip[1]+.5+rnd()*.45,tip[2]*.92+sz*sign*.94,.009];
-      if(bare||sign===1)branches.push([b,p,q]);
-      if(bare)tips.push({from:p,to:q,angle:a+sign*.9});
+      const from=sign<0?mid:fork;
+      const b=[...from];b[3]=sign<0?.043:.036;
+      const reach=.83+rnd()*.12, spreadSide=.70+rnd()*.48;
+      const p=[dx*spread*.58+sx*sign*spreadSide*.6,y+rise*.71,dz*spread*.58+sz*sign*spreadSide*.6,.029];
+      const q=[dx*spread*reach+sx*sign*spreadSide,y+rise*.95+.22,dz*spread*reach+sz*sign*spreadSide,.017];
+      const end=[q[0]+sx*sign*.39,q[1]+.55+rnd()*.27,q[2]+sz*sign*.39,.008];
+      branches.push([b,p,q,end]);
+      if(bare){
+        tips.push({from:q,to:end,angle:a+sign*.9});
+        const sideStart=[...p];sideStart[3]=.016;
+        const elbow=[q[0]-sx*sign*.26,q[1]+.17,q[2]-sz*sign*.26,.011];
+        const sideEnd=[q[0]-sx*sign*.74,q[1]+.8,q[2]-sz*sign*.74,.005];
+        branches.push([sideStart,elbow,sideEnd]);
+        tips.push({from:elbow,to:sideEnd,angle:a-sign*.7});
+      }
     }
-    if(bare)tips.push({from:fork,to:tip,angle:a});
+    if(bare)tips.push({from:upper,to:tip,angle:a});
   }
   return {trunk,branches,tips};
 }

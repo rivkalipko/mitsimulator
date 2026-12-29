@@ -184,8 +184,8 @@ function matureTrunkGeometry(seed,h,bare,twigs,elm=false){
   const geos=[curvedLimb(plan.trunk,10),...plan.branches.map(p=>curvedLimb(p,6))];
   if(bare)for(const {from,to,angle} of plan.tips){
     const a=new THREE.Vector3(...from.slice(0,3)),b=new THREE.Vector3(...to.slice(0,3));
-    const spray=new THREE.PlaneGeometry(3.25,3.55);
-    spray.translate(0,1.72,0);spray.rotateY(angle);
+    const spray=new THREE.PlaneGeometry(elm?2.65:3.25,elm?2.95:3.55);
+    spray.translate(0,elm?1.18:1.72,0);spray.rotateY(angle);
     spray.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),b.clone().sub(a).normalize()));
     twigs.push(spray.translate(...b));
   }
