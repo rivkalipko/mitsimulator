@@ -96,6 +96,14 @@ function atriumMaterial(light) {
         illumination *= .88+.13*variation-.23*max(joint.x,joint.y);
         illumination *= .75+.25*smoothstep(.0,.07,1.-edge);
       }
+      // The real atrium's white slab fascias return to subtly warm, dark
+      // recessed soffits (MIT BCS department photograph, Oct 26 2024).
+      // Only the actual underside of a gallery deck gets this finish:
+      // leave walls, fascia and walkable tops unchanged.
+      float soffitY = mod(h.y + .45 + 4.95 * .5, 4.95) - 4.95 * .5;
+      float soffit = (1. - smoothstep(.001,.003,abs(soffitY))) *
+        step(-h.y,-4.) * step(h.y,20.) * smoothstep(.98,1.,-N.y);
+      diffuseColor.rgb *= mix(vec3(1.),vec3(.36,.33,.30),soffit);
       diffuseColor.rgb *= illumination;
       // Preserve a little reflected blue in the amber walls to keep the
       // high-contrast display curve from clipping a color channel.
